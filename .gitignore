@@ -2,3 +2,11 @@
 
 # Frontend build output (built on server / CI; do not commit)
 frontend/dist/
+frontend/node_modules/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
