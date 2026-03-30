@@ -1,0 +1,141 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, or_, and_
+from datetime import datetime
+from app.database import get_db
+from app.deps import get_current_user, Principal
+from app.models import TemplateReview, BusinessWorkspace, UserCapability, InstanceSkillBinding, InstanceMcpBinding
+from app.schemas.review import SubmitReviewRequest, UserReviewResponse
+from app.schemas.common import PaginatedData
+from app.core.exceptions import NotFoundException, ForbiddenException
+from sqlalchemy import func
+
+router = APIRouter(prefix="/reviews", tags=["user-reviews"])
+
+
+@router.post("/submit")
+async def submit_review(
+    data: SubmitReviewRequest,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """用户提交工作区审核"""
+    # 1. 检查能力（如果存在明确禁用记录才拒绝，否则默认允许）
+    capability_result = await db.execute(
+        select(UserCapability).where(
+            UserCapability.org_id == principal.org_id,
+            UserCapability.capability == 'submit_for_review',
+            UserCapability.enabled == False,
+            or_(
+                and_(UserCapability.target_type == 'role', UserCapability.target_id == principal.role),
+                and_(UserCapability.target_type == 'user', UserCapability.target_id == str(principal.user_id))
+            )
+        )
+    )
+    if capability_result.scalar_one_or_none():
+        raise ForbiddenException(message="您没有提交审核的权限")
+
+    # 2. 验证 workspace
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == data.workspace_id,
+            BusinessWorkspace.user_id == principal.user_id,
+            BusinessWorkspace.org_id == principal.org_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    if workspace.type != 'personal_instance':
+        raise ForbiddenException(message="只能分享个人实例类型的工作区")
+
+    # 3. 构建 config_snapshot（简化版，后续可扩展）
+    config_snapshot = {
+        "workspace_name": workspace.name,
+        "workspace_description": workspace.description,
+        "copaw_agent_id": workspace.copaw_agent_id
+    }
+
+    # 4. 构建 skill_snapshots
+    skill_result = await db.execute(
+        select(InstanceSkillBinding).where(InstanceSkillBinding.workspace_id == data.workspace_id)
+    )
+    skill_snapshots = [
+        {
+            "skill_id": b.skill_id,
+            "version": b.installed_version,
+            "relation_type": b.relation_type
+        }
+        for b in skill_result.scalars().all()
+    ]
+
+    # 5. 构建 mcp_snapshots
+    mcp_result = await db.execute(
+        select(InstanceMcpBinding).where(InstanceMcpBinding.workspace_id == data.workspace_id)
+    )
+    mcp_snapshots = [
+        {
+            "mcp_id": b.mcp_id,
+            "relation_type": b.relation_type
+        }
+        for b in mcp_result.scalars().all()
+    ]
+
+    # 6. 创建审核记录
+    review = TemplateReview(
+        org_id=principal.org_id,
+        submitter_id=principal.user_id,
+        source_workspace_id=data.workspace_id,
+        config_snapshot=config_snapshot,
+        skill_snapshots=skill_snapshots,
+        mcp_snapshots=mcp_snapshots,
+        suggested_scope_type=data.suggested_scope_type,
+        suggested_scope_ids=data.suggested_scope_ids,
+        status='pending',
+        created_at=datetime.utcnow()
+    )
+    db.add(review)
+    await db.commit()
+
+    return {"message": "提交成功，等待管理员审核"}
+
+
+@router.get("", response_model=PaginatedData[UserReviewResponse])
+async def list_my_reviews(
+    page: int = 1,
+    page_size: int = 20,
+    status: str = None,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """查询当前用户的审核记录"""
+    query = select(TemplateReview).where(
+        TemplateReview.org_id == principal.org_id,
+        TemplateReview.submitter_id == principal.user_id
+    )
+    if status:
+        query = query.where(TemplateReview.status == status)
+
+    query = query.order_by(TemplateReview.created_at.desc())
+
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
+    reviews = result.scalars().all()
+
+    # 获取 workspace 名称
+    workspace_ids = [r.source_workspace_id for r in reviews]
+    ws_result = await db.execute(
+        select(BusinessWorkspace.id, BusinessWorkspace.name).where(BusinessWorkspace.id.in_(workspace_ids))
+    )
+    workspace_names = {row[0]: row[1] for row in ws_result.all()}
+
+    items = [
+        UserReviewResponse(
+            **{k: v for k, v in r.__dict__.items() if not k.startswith('_')},
+            workspace_name=workspace_names.get(r.source_workspace_id)
+        )
+        for r in reviews
+    ]
+
+    return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)

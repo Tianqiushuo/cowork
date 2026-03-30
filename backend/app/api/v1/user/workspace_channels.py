@@ -1,0 +1,111 @@
+from fastapi import APIRouter, Depends, HTTPException, Request, Path, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.database import get_db
+from app.deps import get_current_user, Principal
+from app.models.workspace import BusinessWorkspace
+from sqlalchemy import select
+
+router = APIRouter(prefix="/workspaces", tags=["workspace-channels"])
+
+
+async def verify_workspace_owner(
+    workspace_id: int,
+    user_id: int,
+    db: AsyncSession
+) -> BusinessWorkspace:
+    """验证用户是 workspace 所有者"""
+    result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == workspace_id,
+            BusinessWorkspace.user_id == user_id,
+            BusinessWorkspace.status == "active"
+        )
+    )
+    workspace = result.scalar_one_or_none()
+    if not workspace:
+        raise HTTPException(status_code=404, detail="Workspace 不存在或无权访问")
+    return workspace
+
+
+@router.get("/{workspace_id}/channels")
+async def get_channels(
+    workspace_id: int = Path(...),
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """获取 workspace 的所有渠道配置"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.get_agent_channels(workspace.copaw_agent_id)
+
+
+@router.get("/{workspace_id}/channels/types")
+async def get_channel_types(
+    workspace_id: int = Path(...),
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """获取可用渠道类型列表"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.get_channel_types(workspace.copaw_agent_id)
+
+
+@router.get("/{workspace_id}/channels/{channel_name}")
+async def get_channel(
+    workspace_id: int = Path(...),
+    channel_name: str = Path(...),
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """获取单个渠道配置"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.get_agent_channel(workspace.copaw_agent_id, channel_name)
+
+
+@router.put("/{workspace_id}/channels/{channel_name}")
+async def update_channel(
+    workspace_id: int = Path(...),
+    channel_name: str = Path(...),
+    config: dict = None,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """更新单个渠道配置"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.update_agent_channel(workspace.copaw_agent_id, channel_name, config)
+
+
+@router.get("/{workspace_id}/channels/weixin/qrcode")
+async def get_weixin_qrcode(
+    workspace_id: int = Path(...),
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """获取微信登录二维码"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.get_weixin_qrcode(workspace.copaw_agent_id)
+
+
+@router.get("/{workspace_id}/channels/weixin/qrcode/status")
+async def get_weixin_qrcode_status(
+    workspace_id: int = Path(...),
+    qrcode: str = Query(...),
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """查询微信扫码状态"""
+    workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    copaw_client = request.app.state.copaw_client
+    return await copaw_client.get_weixin_qrcode_status(workspace.copaw_agent_id, qrcode)
+
+

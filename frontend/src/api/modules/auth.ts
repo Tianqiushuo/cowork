@@ -1,0 +1,16 @@
+import { post, get } from '../request';
+import type { LoginPayload, RegisterPayload, TokenPair, UserInfo } from '../types';
+
+export const authApi = {
+  // 用户
+  login: (data: LoginPayload) => post<TokenPair>('/auth/login', data),
+  register: (data: RegisterPayload) => post<TokenPair>('/auth/register', data),
+  // 管理员
+  adminLogin: (data: LoginPayload) => post<TokenPair>('/auth/admin/login', data),
+  adminRegister: (data: RegisterPayload) => post<TokenPair>('/auth/admin/register', data),
+  canAdminRegister: () => get<{ can_register: boolean }>('/auth/admin/can-register'),
+  // 通用
+  refresh: (refreshToken: string) => post<TokenPair>('/auth/refresh', { refresh_token: refreshToken }),
+  getMe: () => get<UserInfo>('/auth/me'),
+  logout: () => post<void>('/auth/logout'),
+};

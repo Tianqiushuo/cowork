@@ -1,0 +1,42 @@
+.skill-empty-state {
+  padding: 40px 32px;
+  border: 1px solid #e7ebf3;
+  border-radius: 20px;
+  background: radial-gradient(circle at top left, rgba(97, 92, 237, 0.08), transparent 34%), linear-gradient(180deg, #ffffff 0%, #f8faff 100%);
+  text-align: center;
+}
+
+.empty-state-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.empty-state-title {
+  margin: 0 0 10px;
+  font-size: 24px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.empty-state-text {
+  max-width: 640px;
+  margin: 0 auto;
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.empty-state-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+}

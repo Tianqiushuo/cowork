@@ -1,0 +1,20 @@
+import { get, post } from '../../request';
+import type { PaginatedData, ReviewRecord } from '../../types';
+
+export interface SubmitReviewRequest {
+  workspace_id: number;
+  name: string;
+  description?: string;
+  category?: string;
+  suggested_scope_type: 'all' | 'department' | 'users';
+  suggested_scope_ids?: number[];
+}
+
+export const userReviewsApi = {
+  submit: (data: SubmitReviewRequest) => post<{ message: string }>('/user/reviews/submit', data),
+  list: (page = 1, pageSize = 20, status?: string) => {
+    let url = `/user/reviews?page=${page}&page_size=${pageSize}`;
+    if (status) url += `&status=${status}`;
+    return get<PaginatedData<ReviewRecord>>(url);
+  },
+};

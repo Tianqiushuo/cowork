@@ -1,0 +1,53 @@
+from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, Integer, JSON
+from datetime import datetime
+from app.database import Base
+
+
+class PlazaTemplate(Base):
+    __tablename__ = "plaza_template"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    org_id = Column(BigInteger, nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text)
+    avatar_url = Column(String(500))
+    category = Column(String(100))
+    creator_id = Column(BigInteger, nullable=False)
+    creator_type = Column(Enum('admin', 'user'), nullable=False)
+    status = Column(Enum('draft', 'published', 'offline', 'deleted'), nullable=False)
+    usage_mode = Column(Enum('direct_only', 'collectible', 'both'), nullable=False, default='both')
+    current_version = Column(Integer, nullable=False, default=0)
+    expires_at = Column(DateTime)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TemplateVersion(Base):
+    __tablename__ = "template_version"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    template_id = Column(BigInteger, nullable=False, index=True)
+    version = Column(Integer, nullable=False)
+    version_label = Column(String(50))
+    changelog = Column(Text)
+    config_snapshot = Column(JSON, nullable=False)
+    published_at = Column(DateTime)
+    publisher_id = Column(BigInteger, nullable=False)
+
+
+class TemplateSkillBinding(Base):
+    __tablename__ = "template_skill_binding"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    template_version_id = Column(BigInteger, nullable=False, index=True)
+    skill_id = Column(BigInteger, nullable=False)
+    skill_version = Column(Integer, nullable=False)
+
+
+class TemplateMcpBinding(Base):
+    __tablename__ = "template_mcp_binding"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    template_version_id = Column(BigInteger, nullable=False, index=True)
+    mcp_id = Column(BigInteger, nullable=False)
+    config_snapshot = Column(JSON, nullable=False)

@@ -1,0 +1,103 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: dc-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:-dc_root_2024}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-digital_colleague}
+      MYSQL_CHARSET: utf8mb4
+    ports:
+      - "127.0.0.1:${PORT_MYSQL:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: dc-redis
+    restart: always
+    ports:
+      - "127.0.0.1:${PORT_REDIS:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  copaw:
+    image: agentscope/copaw:latest
+    container_name: dc-copaw
+    restart: always
+    environment:
+      - COPAW_AUTH_ENABLED=false
+      - COPAW_PORT=8088
+    ports:
+      - "127.0.0.1:${PORT_COPAW:-8088}:8088"
+    volumes:
+      - copaw_data:/app/working
+      - copaw_secrets:/app/working.secret
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dc-backend
+    restart: always
+    environment:
+      - MYSQL_HOST=${MYSQL_HOST:-mysql}
+      - MYSQL_PORT=${MYSQL_PORT_INTERNAL:-3306}
+      - MYSQL_USER=${MYSQL_USER:-root}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-dc_root_2024}
+      - MYSQL_DB=${MYSQL_DATABASE:-digital_colleague}
+      - REDIS_URL=redis://redis:6379/0
+      - COPAW_BASE_URL=http://copaw:8088
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - AES_ENCRYPTION_KEY=${AES_ENCRYPTION_KEY}
+      - STORAGE_ROOT=/data/storage
+    ports:
+      - "127.0.0.1:${PORT_BACKEND:-8000}:8000"
+    volumes:
+      - storage_data:/data/storage
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: dc-nginx
+    restart: always
+    ports:
+      - "${PORT_NGINX:-80}:80"
+    volumes:
+      - ./nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+    environment:
+      - BACKEND_PORT=${PORT_BACKEND:-8000}
+    depends_on:
+      - backend
+
+volumes:
+  mysql_data:
+  redis_data:
+  copaw_data:
+  copaw_secrets:
+  storage_data:

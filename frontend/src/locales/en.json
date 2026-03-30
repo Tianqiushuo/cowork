@@ -1,0 +1,93 @@
+{
+  "app_name": "Digital Colleague Platform",
+  "login": {
+    "title": "Login",
+    "email": "Email",
+    "password": "Password",
+    "submit": "Login",
+    "error": "Invalid email or password",
+    "tab_login": "Login",
+    "tab_register": "Register",
+    "register_submit": "Register",
+    "register_error": "Registration failed",
+    "email_taken": "This email is already registered",
+    "password_min": "Password must be at least 6 characters",
+    "confirm_password": "Confirm Password",
+    "password_mismatch": "Passwords do not match"
+  },
+  "nav": {
+    "plaza": "Plaza",
+    "chat": "Chat",
+    "workspaces": "My Workspaces",
+    "assets": "My Assets",
+    "reviews": "Reviews",
+    "settings": "Settings"
+  },
+  "admin": {
+    "dashboard": "Dashboard",
+    "templates": "Templates",
+    "skills": "Global Skills",
+    "mcps": "Global MCPs",
+    "permissions": "Permissions",
+    "users": "Users",
+    "departments": "Departments",
+    "models": "LLM Models",
+    "reviews": "Reviews",
+    "audit_logs": "Audit Logs"
+  },
+  "plaza": {
+    "title": "Plaza",
+    "start_chat": "Start Chat",
+    "empty": "No templates available",
+    "collect": "Collect",
+    "collected": "Collected",
+    "collect_success": "Collected, added to My Workspaces",
+    "collect_fail": "Collection failed"
+  },
+  "chat": {
+    "new_session": "New Chat",
+    "input_placeholder": "Type a message...",
+    "send": "Send",
+    "stop": "Stop"
+  },
+  "workspace": {
+    "title": "My Workspaces",
+    "template_direct": "Template Direct",
+    "personal_instance": "Personal Instance",
+    "empty": "No workspaces",
+    "create": "New Agent",
+    "create_title": "Create Custom Agent",
+    "source_plaza": "From Plaza",
+    "source_custom": "Custom",
+    "enter_chat": "Chat",
+    "configure": "Configure",
+    "name_placeholder": "Enter agent name",
+    "desc_placeholder": "Enter description (optional)",
+    "create_success": "Created successfully",
+    "create_fail": "Creation failed",
+    "sidebar_chat": "Chat",
+    "sidebar_workspace": "Workspace Files",
+    "sidebar_skills": "Skills",
+    "sidebar_mcp": "MCP",
+    "sidebar_config": "Agent Config",
+    "sidebar_memory": "Memory",
+    "sidebar_models": "Models",
+    "sidebar_sessions": "Sessions"
+  },
+  "common": {
+    "create": "Create",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "loading": "Loading...",
+    "success": "Success",
+    "error": "Error",
+    "name": "Name",
+    "description": "Description",
+    "status": "Status",
+    "actions": "Actions",
+    "search": "Search"
+  }
+}

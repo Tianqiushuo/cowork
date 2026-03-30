@@ -1,0 +1,149 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from datetime import datetime
+from app.database import get_db
+from app.deps import require_admin, Principal
+from app.models import TemplateReview, PlazaTemplate, TemplateVersion, Permission, BusinessWorkspace, User
+from app.schemas.review import ReviewResponse, ReviewDetailResponse, ReviewApproveRequest, ReviewRejectRequest
+from app.schemas.common import PaginatedData
+from app.core.exceptions import NotFoundException
+from sqlalchemy import func
+
+router = APIRouter(prefix="/reviews", tags=["admin-reviews"])
+
+
+@router.get("", response_model=PaginatedData[ReviewResponse])
+async def list_reviews(page: int = 1, page_size: int = 20, status: str = None,
+                       principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    query = select(TemplateReview).where(TemplateReview.org_id == principal.org_id)
+    if status:
+        query = query.where(TemplateReview.status == status)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
+    items = [ReviewResponse.model_validate(r) for r in result.scalars().all()]
+    return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
+
+
+@router.get("/{review_id}", response_model=ReviewDetailResponse)
+async def get_review(review_id: int, principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(TemplateReview).where(TemplateReview.id == review_id))
+    review = result.scalar_one_or_none()
+    if not review:
+        raise NotFoundException("审核记录不存在")
+
+    # 获取提交者和工作区信息
+    user_result = await db.execute(select(User).where(User.id == review.submitter_id))
+    submitter = user_result.scalar_one_or_none()
+
+    ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == review.source_workspace_id))
+    workspace = ws_result.scalar_one_or_none()
+
+    return ReviewDetailResponse(
+        **ReviewResponse.model_validate(review).model_dump(),
+        config_snapshot=review.config_snapshot,
+        skill_snapshots=review.skill_snapshots,
+        mcp_snapshots=review.mcp_snapshots,
+        suggested_scope_type=review.suggested_scope_type,
+        suggested_scope_ids=review.suggested_scope_ids,
+        submitter_name=submitter.name if submitter else None,
+        workspace_name=workspace.name if workspace else None,
+    )
+
+
+@router.post("/{review_id}/approve")
+async def approve_review(review_id: int, body: ReviewApproveRequest,
+                         principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(TemplateReview).where(TemplateReview.id == review_id))
+    review = result.scalar_one_or_none()
+    if not review:
+        raise NotFoundException("审核记录不存在")
+
+    # 获取源工作区信息
+    ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == review.source_workspace_id))
+    workspace = ws_result.scalar_one_or_none()
+
+    # 获取提交用户信息（用于显示"来自XX分享"）
+    user_result = await db.execute(select(User).where(User.id == review.submitter_id))
+    submitter = user_result.scalar_one_or_none()
+
+    # 创建模板
+    template_name = review.config_snapshot.get('workspace_name') or workspace.name if workspace else f"模板 #{review.id}"
+    template_desc = review.config_snapshot.get('workspace_description') or workspace.description if workspace else ""
+
+    # 在描述中添加来源信息
+    if submitter:
+        template_desc = f"来自 {submitter.name} 分享\n\n{template_desc}" if template_desc else f"来自 {submitter.name} 分享"
+
+    template = PlazaTemplate(
+        org_id=review.org_id,
+        name=template_name,
+        description=template_desc,
+        creator_id=review.submitter_id,
+        creator_type='user',
+        status='published',
+        usage_mode='both',
+        current_version=1,
+        created_at=datetime.utcnow(),
+        updated_at=datetime.utcnow()
+    )
+    db.add(template)
+    await db.flush()
+
+    # 创建版本
+    version = TemplateVersion(
+        template_id=template.id,
+        version=1,
+        config_snapshot=review.config_snapshot,
+        published_at=datetime.utcnow(),
+        publisher_id=principal.user_id
+    )
+    db.add(version)
+
+    # 创建权限
+    if review.suggested_scope_type == 'all':
+        perm = Permission(
+            org_id=review.org_id,
+            asset_type='template',
+            asset_id=template.id,
+            grantee_type='all',
+            grantee_id='__ALL__',
+            created_at=datetime.utcnow()
+        )
+        db.add(perm)
+    elif review.suggested_scope_type == 'department' and review.suggested_scope_ids:
+        for dept_id in review.suggested_scope_ids:
+            perm = Permission(
+                org_id=review.org_id,
+                asset_type='template',
+                asset_id=template.id,
+                grantee_type='department',
+                grantee_id=str(dept_id),
+                created_at=datetime.utcnow()
+            )
+            db.add(perm)
+
+    # 更新审核记录
+    review.status = 'approved'
+    review.reviewer_id = principal.user_id
+    review.review_comment = body.comment
+    review.reviewed_at = datetime.utcnow()
+    review.result_template_id = template.id
+
+    await db.commit()
+    return {"message": "已通过", "template_id": template.id}
+
+
+@router.post("/{review_id}/reject")
+async def reject_review(review_id: int, body: ReviewRejectRequest,
+                        principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(TemplateReview).where(TemplateReview.id == review_id))
+    review = result.scalar_one_or_none()
+    if not review:
+        raise NotFoundException("审核记录不存在")
+    review.status = 'rejected'
+    review.reviewer_id = principal.user_id
+    review.review_comment = body.comment
+    review.reviewed_at = datetime.utcnow()
+    await db.commit()
+    return {"message": "已拒绝"}

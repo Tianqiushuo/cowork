@@ -1,0 +1,217 @@
+import logging
+import httpx
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form
+from fastapi.responses import StreamingResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.database import get_db
+from app.deps import get_current_user, Principal
+from app.schemas.chat import ChatRequest, ChatStopRequest
+from app.models import BusinessWorkspace, Session
+from app.core.exceptions import NotFoundException, ForbiddenException
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/chat", tags=["user-chat"])
+
+
+@router.post("")
+async def send_message(
+    body: ChatRequest,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """发送消息（SSE 流式响应）"""
+    copaw_client = request.app.state.copaw_client
+
+    # 1. 校验 workspace 归属
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == body.workspace_id,
+            BusinessWorkspace.user_id == principal.user_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    # 2. 校验 session 归属
+    sess_result = await db.execute(
+        select(Session).where(
+            Session.id == body.session_id,
+            Session.workspace_id == body.workspace_id,
+            Session.status == 'active'
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise NotFoundException("会话不存在")
+
+    # 2.6. 如果会话还没标题，从用户消息中提取
+    if not session.title:
+        try:
+            first_input = body.input[0] if body.input else None
+            if first_input:
+                content = first_input.get("content", "")
+                if isinstance(content, list):
+                    text_parts = [p.get("text", "") for p in content if p.get("type") == "text"]
+                    text = " ".join(text_parts)
+                else:
+                    text = str(content)
+                if text:
+                    session.title = text[:50]
+                    await db.commit()
+        except Exception:
+            pass
+
+    # 3. 构建 CoPaw AgentRequest
+    copaw_request = {
+        "input": body.input,
+        "session_id": session.copaw_session_id,
+        "user_id": session.copaw_user_id,
+        "channel": "console",
+        "stream": True,
+        "reconnect": False,
+    }
+
+    # 如果是 IM 会话，添加 meta 信息以便 console channel 转发
+    if session.session_source_type != "web":
+        chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
+        copaw_request["meta"] = {"wecom_chatid": chatid}
+        logger.info(f"IM session detected: source_type={session.session_source_type}, copaw_session_id={session.copaw_session_id}, chatid={chatid}")
+
+    logger.info(f"Sending to CoPaw: {copaw_request}")
+
+    # 4. 调用 CoPaw 流式接口
+    copaw_response = await copaw_client.chat_stream(workspace.copaw_agent_id, copaw_request)
+
+    # 5. 透传 SSE 流
+    async def event_generator():
+        try:
+            async for chunk in copaw_response.aiter_bytes():
+                yield chunk
+        except Exception as e:
+            logger.error(f"SSE stream error: {e}")
+            yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
+        finally:
+            await copaw_response.aclose()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/stop")
+async def stop_chat(
+    body: ChatStopRequest,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """中断回复"""
+    copaw_client = request.app.state.copaw_client
+
+    # 校验 workspace 归属
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == body.workspace_id,
+            BusinessWorkspace.user_id == principal.user_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    # 校验 session 归属
+    sess_result = await db.execute(
+        select(Session).where(
+            Session.id == body.session_id,
+            Session.workspace_id == body.workspace_id
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise NotFoundException("会话不存在")
+
+    # 转发到 CoPaw
+    result = await copaw_client.stop_chat(workspace.copaw_agent_id, session.copaw_chat_id)
+    return result
+
+
+@router.post("/upload")
+async def upload_file(
+    workspace_id: int = Form(...),
+    file: UploadFile = File(...),
+    request: Request = None,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传附件文件，转发给 CoPaw 的 console/upload 接口"""
+    copaw_client = request.app.state.copaw_client
+
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == workspace_id,
+            BusinessWorkspace.user_id == principal.user_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    file_content = await file.read()
+    headers = {}
+    if copaw_client.service_secret:
+        headers["Authorization"] = f"Bearer {copaw_client.service_secret}"
+
+    async with httpx.AsyncClient(base_url=copaw_client.base_url, timeout=30.0) as client:
+        response = await client.post(
+            f"/api/agents/{workspace.copaw_agent_id}/console/upload",
+            files={"file": (file.filename, file_content, file.content_type)},
+            headers=headers,
+        )
+        return response.json()
+
+
+@router.get("/files/{workspace_id}/{filename:path}")
+async def get_file(
+    workspace_id: int,
+    filename: str,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """代理访问 CoPaw 存储的附件文件"""
+    copaw_client = request.app.state.copaw_client
+
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == workspace_id,
+            BusinessWorkspace.user_id == principal.user_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    headers = {}
+    if copaw_client.service_secret:
+        headers["Authorization"] = f"Bearer {copaw_client.service_secret}"
+
+    async with httpx.AsyncClient(base_url=copaw_client.base_url, timeout=30.0) as client:
+        response = await client.get(
+            f"/api/agents/{workspace.copaw_agent_id}/console/files/{filename}",
+            headers=headers,
+        )
+        return Response(
+            content=response.content,
+            status_code=response.status_code,
+            media_type=response.headers.get("content-type", "application/octet-stream"),
+        )

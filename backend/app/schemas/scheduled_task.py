@@ -1,0 +1,96 @@
+from pydantic import BaseModel, Field
+from typing import Optional, Union
+from datetime import datetime
+
+
+# Schedule config types
+class OnceScheduleConfig(BaseModel):
+    datetime: str
+
+
+class DailyScheduleConfig(BaseModel):
+    time: str
+    weekdays: list[int]
+
+
+class IntervalScheduleConfig(BaseModel):
+    interval_hours: int
+    weekdays: list[int]
+
+
+ScheduleConfig = Union[OnceScheduleConfig, DailyScheduleConfig, IntervalScheduleConfig]
+
+
+# Request schemas
+class ScheduledTaskCreate(BaseModel):
+    task_name: str = Field(..., max_length=200)
+    task_description: str
+    target_session_id: int
+    schedule_type: str = Field(..., pattern="^(once|daily|interval)$")
+    schedule_config: dict
+
+
+class ScheduledTaskUpdate(BaseModel):
+    task_name: Optional[str] = Field(None, max_length=200)
+    task_description: Optional[str] = None
+    target_session_id: Optional[int] = None
+    schedule_type: Optional[str] = Field(None, pattern="^(once|daily|interval)$")
+    schedule_config: Optional[dict] = None
+
+
+# Response schemas
+class ScheduledTaskResponse(BaseModel):
+    id: int
+    workspace_id: int
+    target_session_id: int
+    task_name: str
+    task_description: str
+    schedule_type: str
+    schedule_config: dict
+    cron_expr: str
+    next_run_at: Optional[datetime]
+    status: str
+    source: str
+    last_run_at: Optional[datetime]
+    last_run_status: Optional[str]
+    run_count: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ScheduledTaskListItem(BaseModel):
+    id: int
+    task_name: str
+    schedule_type: str
+    next_run_at: Optional[datetime]
+    status: str
+    source: str
+    last_run_status: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# Internal API schemas
+class InternalScheduledTaskCreate(BaseModel):
+    task_name: str = Field(..., max_length=200)
+    task_description: str
+    target_session_id: Optional[int] = None
+    copaw_session_id: Optional[str] = None
+    schedule_type: str = Field(..., pattern="^(once|daily|interval)$")
+    schedule_config: dict
+
+
+class SessionInfo(BaseModel):
+    id: int
+    copaw_session_id: Optional[str]
+    title: Optional[str]
+    session_source_type: str
+    status: str
+
+    class Config:
+        from_attributes = True

@@ -1,0 +1,22 @@
+server {
+      listen 8888;
+      server_name _;
+
+      location / {
+          root /root/cowork-sundray/frontend/dist;
+          try_files $uri $uri/ /index.html;
+      }
+
+      location /api/ {
+          proxy_pass http://127.0.0.1:8001;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_buffering off;
+          proxy_cache off;
+          proxy_read_timeout 300s;
+      }
+
+      location /health {
+          proxy_pass http://127.0.0.1:8001/health;
+      }
+  }

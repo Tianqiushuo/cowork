@@ -1,0 +1,45 @@
+from fastapi import APIRouter
+from app.api.v1 import auth, internal, internal_scheduled_tasks
+from app.api.v1.admin import templates, users, departments, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
+from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
+
+api_router = APIRouter(prefix="/api/v1")
+api_router.include_router(auth.router)
+
+# Admin routes
+admin_router = APIRouter(prefix="/admin", tags=["admin"])
+admin_router.include_router(templates.router)
+admin_router.include_router(users.router)
+admin_router.include_router(departments.router)
+admin_router.include_router(models.router)
+admin_router.include_router(models.model_entries_router)
+admin_router.include_router(dashboard.router)
+admin_router.include_router(admin_skills.router)
+admin_router.include_router(admin_mcps.router)
+admin_router.include_router(admin_reviews.router)
+admin_router.include_router(sandbox.router)
+api_router.include_router(admin_router)
+
+# User routes
+user_router = APIRouter(prefix="/user", tags=["user"])
+user_router.include_router(plaza.router)
+user_router.include_router(workspaces.router)
+user_router.include_router(chat.router)
+user_router.include_router(sessions.router)
+user_router.include_router(workspace_models.router)
+user_router.include_router(workspace_memory.router)
+user_router.include_router(notifications.router)
+user_router.include_router(user_skills.router)
+user_router.include_router(user_mcps.router)
+user_router.include_router(workspace_skills.router)
+user_router.include_router(workspace_mcps.router)
+user_router.include_router(workspace_files.router)
+user_router.include_router(workspace_config.router)
+user_router.include_router(user_reviews.router)
+user_router.include_router(workspace_channels.router)
+user_router.include_router(workspace_crons.router)
+api_router.include_router(user_router)
+
+# Internal routes
+api_router.include_router(internal.router)
+api_router.include_router(internal_scheduled_tasks.router)
