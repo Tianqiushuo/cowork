@@ -155,8 +155,6 @@ async def upload_workspace(
 ):
     """上传文件到工作区 docs 目录"""
     ws = await _get_workspace(workspace_id, principal, db)
-    if ws.type == 'template_direct':
-        raise ForbiddenException(message="模板直用不允许上传文件")
 
     workspace_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
     if path:
@@ -182,8 +180,6 @@ async def create_folder(
 ):
     """创建文件夹"""
     ws = await _get_workspace(workspace_id, principal, db)
-    if ws.type == 'template_direct':
-        raise ForbiddenException(message="模板直用不允许创建文件夹")
 
     folder_name = body.get("name", "").strip()
     path = body.get("path", "").strip()
@@ -208,8 +204,6 @@ async def rename_file(
 ):
     """重命名文件或文件夹"""
     ws = await _get_workspace(workspace_id, principal, db)
-    if ws.type == 'template_direct':
-        raise ForbiddenException(message="模板直用不允许重命名")
 
     old_name = body.get("old_name", "").strip()
     new_name = body.get("new_name", "").strip()
@@ -239,8 +233,6 @@ async def delete_file(
     """删除文件或文件夹"""
     import shutil
     ws = await _get_workspace(workspace_id, principal, db)
-    if ws.type == 'template_direct':
-        raise ForbiddenException(message="模板直用不允许删除")
 
     file_path = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs/{filename}")
     if not file_path.exists():
