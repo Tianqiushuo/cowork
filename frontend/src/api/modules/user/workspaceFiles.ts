@@ -27,11 +27,26 @@ export const workspaceFilesApi = {
     return { blob, filename };
   },
 
-  upload: async (wid: number, file: File) => {
+  upload: async (wid: number, file: File, path?: string) => {
     const formData = new FormData();
     formData.append('file', file);
+    if (path) formData.append('path', path);
     return post<{ success: boolean; message: string }>(`/user/workspaces/${wid}/upload`, formData);
   },
+
+  mkdir: (wid: number, name: string, path?: string) =>
+    post<{ success: boolean; message: string }>(`/user/workspaces/${wid}/mkdir`, { name, path }),
+
+  rename: (wid: number, oldName: string, newName: string) =>
+    post<{ success: boolean; message: string }>(`/user/workspaces/${wid}/rename`, { old_name: oldName, new_name: newName }),
+
+  delete: (wid: number, filename: string) =>
+    fetch(`/api/v1/user/workspaces/${wid}/files/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${JSON.parse(localStorage.getItem('dc-auth-storage') || '{}')?.state?.accessToken || ''}`
+      }
+    }).then(r => r.json()),
 
   getSystemPromptFiles: (wid: number) => get<string[]>(`/user/workspaces/${wid}/system-prompt-files`),
 

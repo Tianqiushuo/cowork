@@ -22,6 +22,9 @@ class WorkspaceService:
         """准备 workspace 目录并返回路径"""
         workspace_dir = os.path.join(WORKSPACE_ROOT, str(org_id), str(workspace_id))
         os.makedirs(workspace_dir, exist_ok=True)
+        # 创建 docs 目录用于用户文档交互
+        docs_dir = os.path.join(workspace_dir, "docs")
+        os.makedirs(docs_dir, exist_ok=True)
         return workspace_dir
 
     async def use_template(self, user_id: int, org_id: int, template_id: int) -> UseTemplateResponse:
