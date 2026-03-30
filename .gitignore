@@ -4,6 +4,9 @@
 frontend/dist/
 frontend/node_modules/
 
+# CoPaw: setuptools metadata (pip install -e / build; must not be committed)
+CoPaw/src/copaw.egg-info/
+
 # Python
 __pycache__/
 *.py[cod]
