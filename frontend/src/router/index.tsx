@@ -40,7 +40,9 @@ import CronsPage from '@/pages/user/WorkspaceDetail/CronsPage';
 
 function RoleRedirect() {
   const user = useAuthStore((s) => s.user);
-  if (user?.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
+  // AuthGuard 已保证有 user 才进子路由；此处再兜底，避免竞态下跳转丢 SSO query
+  if (!user) return null;
+  if (user.role === 'admin') return <Navigate to="/admin/dashboard" replace />;
   return <Navigate to="/user/plaza" replace />;
 }
 

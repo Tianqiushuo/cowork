@@ -17,6 +17,7 @@ export interface TokenPair {
 export interface UserInfo {
   id: number;
   org_id: number;
+  user_code?: string | null;
   name: string;
   email: string | null;
   role: 'admin' | 'user';

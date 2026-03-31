@@ -2,6 +2,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Layout, Menu, Button, Dropdown, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/stores/authStore';
+import { getIdtLoginTo } from '@/api/request';
 import { useAppStore } from '@/stores/appStore';
 import {
   AppstoreOutlined,
@@ -68,7 +69,7 @@ export default function AdminLayout() {
           <Dropdown menu={{
             items: [
               { key: 'user-portal', icon: <AppstoreOutlined />, label: '员工端', onClick: () => navigate('/user/plaza') },
-              { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { clearAuth(); navigate('/login'); } },
+              { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { clearAuth(); localStorage.removeItem('dc-auth-storage'); window.location.assign(getIdtLoginTo()); } },
             ],
           }}>
             <Button type="text" icon={<UserOutlined />}>{user?.name}</Button>

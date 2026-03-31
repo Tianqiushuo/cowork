@@ -2,6 +2,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Layout, Menu, Button, Dropdown } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/stores/authStore';
+import { getIdtLoginTo } from '@/api/request';
 import { UserOutlined, LogoutOutlined, SettingOutlined } from '@ant-design/icons';
 
 const { Header, Content } = Layout;
@@ -22,7 +23,7 @@ export default function UserLayout() {
 
   const dropdownItems = [
     ...(user?.role === 'admin' ? [{ key: 'admin', icon: <SettingOutlined />, label: '管理后台', onClick: () => navigate('/admin/dashboard') }] : []),
-    { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { clearAuth(); navigate('/login'); } },
+    { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: () => { clearAuth(); localStorage.removeItem('dc-auth-storage'); window.location.assign(getIdtLoginTo()); } },
   ];
 
   return (

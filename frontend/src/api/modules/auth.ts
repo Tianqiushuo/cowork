@@ -12,5 +12,8 @@ export const authApi = {
   // 通用
   refresh: (refreshToken: string) => post<TokenPair>('/auth/refresh', { refresh_token: refreshToken }),
   getMe: () => get<UserInfo>('/auth/me'),
+  /** 刚 setTokens 后立刻请求时用，避免 persist 尚未写入 localStorage 导致首包无 Authorization */
+  getMeWithAccessToken: (accessToken: string) =>
+    get<UserInfo>('/auth/me', { accessToken }),
   logout: () => post<void>('/auth/logout'),
 };

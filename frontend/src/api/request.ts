@@ -1,4 +1,5 @@
 import { getApiUrl } from './config';
+import { useAuthStore } from '@/stores/authStore';
 
 export class ApiError extends Error {
   code: number;
@@ -11,6 +12,8 @@ export class ApiError extends Error {
 }
 
 function getToken(): string | null {
+  const fromStore = useAuthStore.getState().accessToken;
+  if (fromStore) return fromStore;
   try {
     const raw = localStorage.getItem('dc-auth-storage');
     if (!raw) return null;
@@ -22,6 +25,8 @@ function getToken(): string | null {
 }
 
 function getRefreshToken(): string | null {
+  const fromStore = useAuthStore.getState().refreshToken;
+  if (fromStore) return fromStore;
   try {
     const raw = localStorage.getItem('dc-auth-storage');
     if (!raw) return null;
@@ -32,16 +37,36 @@ function getRefreshToken(): string | null {
   }
 }
 
-export function buildHeaders(method: string, isFormData = false): Record<string, string> {
+export type RequestOptions = { accessToken?: string };
+
+export function buildHeaders(
+  method: string,
+  isFormData = false,
+  accessTokenOverride?: string | null,
+): Record<string, string> {
   const headers: Record<string, string> = {};
   if (method !== 'GET' && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
-  const token = getToken();
+  const token =
+    accessTokenOverride !== undefined && accessTokenOverride !== null
+      ? accessTokenOverride || null
+      : getToken();
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
+}
+
+/** 供 `<Navigate to={...}>` / `location.assign`：本地 hostname 含 localhost/127.0.0.1 时带 state=当前前端 origin */
+export function getIdtLoginTo(): string {
+  const url = getApiUrl('/auth/login_idt');
+  if (typeof window === 'undefined') return url;
+  const h = window.location.hostname;
+  const isLocalDev = h.includes('127.0.0.1') || h.includes('localhost');
+  return isLocalDev
+    ? `${url}?state=${encodeURIComponent(window.location.origin)}`
+    : url;
 }
 
 async function handleRefresh(): Promise<boolean> {
@@ -65,18 +90,19 @@ async function handleRefresh(): Promise<boolean> {
       parsed.state.refreshToken = data.refresh_token;
       localStorage.setItem('dc-auth-storage', JSON.stringify(parsed));
     }
+    useAuthStore.getState().setTokens(data.access_token, data.refresh_token);
     return true;
   } catch {
     return false;
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
   const url = getApiUrl(path);
   const isFormData = body instanceof FormData;
   const res = await fetch(url, {
     method,
-    headers: buildHeaders(method, isFormData),
+    headers: buildHeaders(method, isFormData, opts?.accessToken ?? undefined),
     body: isFormData ? body : (body ? JSON.stringify(body) : undefined),
   });
 
@@ -94,34 +120,35 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
         return retryData.data ?? retryData;
       }
     }
-    // Clear auth and redirect
+    // Clear auth 后走 IDT 单点（与 store 一起清，避免只清 localStorage 导致状态分裂）
+    useAuthStore.getState().clearAuth();
     localStorage.removeItem('dc-auth-storage');
-    window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname)}`;
+    window.location.assign(getIdtLoginTo());
     throw new ApiError(40100, '未认证');
   }
 
   const data = await res.json();
 
-  // Unwrap { code, message, data } response
-  if (data.code !== undefined && data.code !== 0) {
-    throw new ApiError(data.code, data.message, data.data);
+  // 仅把「数字型」code 当作统一错误包（如 AppException）；用户资料里的 code 为工号 string，不能按此判断
+  if (typeof data.code === 'number' && data.code !== 0) {
+    throw new ApiError(data.code, String(data.message ?? ''), data.data);
   }
 
   return data.data ?? data;
 }
 
-export function get<T>(path: string): Promise<T> {
-  return request<T>('GET', path);
+export function get<T>(path: string, opts?: RequestOptions): Promise<T> {
+  return request<T>('GET', path, undefined, opts);
 }
 
-export function post<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>('POST', path, body);
+export function post<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+  return request<T>('POST', path, body, opts);
 }
 
-export function put<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>('PUT', path, body);
+export function put<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+  return request<T>('PUT', path, body, opts);
 }
 
-export function del<T>(path: string): Promise<T> {
-  return request<T>('DELETE', path);
+export function del<T>(path: string, opts?: RequestOptions): Promise<T> {
+  return request<T>('DELETE', path, undefined, opts);
 }
