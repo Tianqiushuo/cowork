@@ -16,12 +16,34 @@ router = APIRouter(prefix="/reviews", tags=["admin-reviews"])
 @router.get("", response_model=PaginatedData[ReviewResponse])
 async def list_reviews(page: int = 1, page_size: int = 20, status: str = None,
                        principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    query = select(TemplateReview).where(TemplateReview.org_id == principal.org_id)
+    base = select(TemplateReview).where(TemplateReview.org_id == principal.org_id)
     if status:
-        query = query.where(TemplateReview.status == status)
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+        base = base.where(TemplateReview.status == status)
+    total = await db.scalar(select(func.count()).select_from(base.subquery()))
+    query = base.order_by(TemplateReview.created_at.desc())
     result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
-    items = [ReviewResponse.model_validate(r) for r in result.scalars().all()]
+    reviews = result.scalars().all()
+    if not reviews:
+        return PaginatedData(items=[], total=total or 0, page=page, page_size=page_size)
+
+    workspace_ids = {r.source_workspace_id for r in reviews}
+    submitter_ids = {r.submitter_id for r in reviews}
+    ws_result = await db.execute(
+        select(BusinessWorkspace.id, BusinessWorkspace.name).where(BusinessWorkspace.id.in_(workspace_ids))
+    )
+    workspace_names = {row[0]: row[1] for row in ws_result.all()}
+    user_result = await db.execute(select(User.id, User.name).where(User.id.in_(submitter_ids)))
+    submitter_names = {row[0]: row[1] for row in user_result.all()}
+
+    items = [
+        ReviewResponse.model_validate(r).model_copy(
+            update={
+                "workspace_name": workspace_names.get(r.source_workspace_id),
+                "submitter_name": submitter_names.get(r.submitter_id),
+            }
+        )
+        for r in reviews
+    ]
     return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
 
 

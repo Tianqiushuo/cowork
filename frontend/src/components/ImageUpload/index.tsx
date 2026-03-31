@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Upload, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { UploadFile, UploadProps } from 'antd';
@@ -12,6 +12,10 @@ export default function ImageUpload({ value, onChange }: ImageUploadProps) {
   const [fileList, setFileList] = useState<UploadFile[]>(
     value ? [{ uid: '-1', name: 'image', status: 'done', url: value }] : []
   );
+
+  useEffect(() => {
+    setFileList(value ? [{ uid: '-1', name: 'image', status: 'done', url: value }] : []);
+  }, [value]);
 
   const handleChange: UploadProps['onChange'] = ({ fileList: newFileList }) => {
     setFileList(newFileList);

@@ -1,20 +1,40 @@
 import { useState, useEffect } from 'react';
-import { Modal, Form, Input, Select, InputNumber, Space, Button, message } from 'antd';
+import { Modal, Form, Input, Select, InputNumber, Button, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import ImageUpload from '@/components/ImageUpload';
 import { userReviewsApi } from '@/api/modules/user/reviews';
+import type { Workspace } from '@/api/types';
+import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
 import styles from './index.module.css';
 
 interface ShareWorkspaceModalProps {
   open: boolean;
-  workspaceId: number;
-  workspaceName?: string;
+  /** 当前要分享的工作区；用于预填创建时写入的展示信息 */
+  workspace: Workspace | null;
   onClose: () => void;
   onSuccess?: () => void;
 }
 
-export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, onClose, onSuccess }: ShareWorkspaceModalProps) {
+function defaultShareFormValues(ws: Workspace | null) {
+  const cfg = ws?.instance_config;
+  const tags =
+    Array.isArray(cfg?.app_tags) && cfg.app_tags.length > 0 ? cfg.app_tags : ['智能问数'];
+  const questions = Array.isArray(cfg?.example_questions) ? cfg.example_questions : undefined;
+  return {
+    name: ws?.name ?? '',
+    description: ws?.description ?? '',
+    app_category: cfg?.app_category,
+    app_tags: tags,
+    app_icon_url: ws?.avatar_url || undefined,
+    display_order: cfg?.display_order,
+    welcome_content: cfg?.welcome_content,
+    example_questions: questions && questions.length > 0 ? questions : undefined,
+  };
+}
+
+export default function ShareWorkspaceModal({ open, workspace, onClose, onSuccess }: ShareWorkspaceModalProps) {
+  const workspaceId = workspace?.id ?? 0;
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
@@ -43,13 +63,10 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
   };
 
   useEffect(() => {
-    if (open) {
-      form.setFieldsValue({
-        name: workspaceName || '',
-        app_tags: ['智能问数'],
-      });
+    if (open && workspace) {
+      form.setFieldsValue(defaultShareFormValues(workspace));
     }
-  }, [open, workspaceName, form]);
+  }, [open, workspace, form]);
 
   const handleSubmit = async () => {
     try {
@@ -109,13 +126,12 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
         </Form.Item>
 
         <Form.Item name="app_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
-          <Select placeholder="请选择应用分类">
-            <Select.Option value="大市场">大市场</Select.Option>
-            <Select.Option value="供应链">供应链</Select.Option>
-            <Select.Option value="财经">财经</Select.Option>
-            <Select.Option value="人资">人资</Select.Option>
-            <Select.Option value="办公">办公</Select.Option>
-            <Select.Option value="其他">其他</Select.Option>
+          <Select placeholder="请选择应用分类" allowClear={false}>
+            {APP_CATEGORY_VALUES.map((v) => (
+              <Select.Option key={v} value={v}>
+                {v}
+              </Select.Option>
+            ))}
           </Select>
         </Form.Item>
 
@@ -148,15 +164,22 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
             {(fields, { add, remove }) => (
               <>
                 {fields.map((field) => (
-                  <Space key={field.key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...field} name={[field.name, 'title']} noStyle>
-                      <Input placeholder="短标题" style={{ width: 120 }} />
-                    </Form.Item>
-                    <Form.Item {...field} name={[field.name, 'content']} noStyle>
-                      <Input placeholder="提示内容" style={{ width: 280 }} />
-                    </Form.Item>
-                    <Button onClick={() => remove(field.name)}>删除</Button>
-                  </Space>
+                  <div
+                    key={field.key}
+                    style={{ display: 'flex', gap: 8, alignItems: 'flex-start', width: '100%', marginBottom: 8 }}
+                  >
+                    <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
+                      <Form.Item {...field} name={[field.name, 'title']} noStyle>
+                        <Input placeholder="短标题" style={{ width: '100%' }} />
+                      </Form.Item>
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Form.Item {...field} name={[field.name, 'content']} noStyle>
+                        <Input placeholder="提示内容" style={{ width: '100%' }} />
+                      </Form.Item>
+                    </div>
+                    <Button style={{ flexShrink: 0 }} onClick={() => remove(field.name)}>删除</Button>
+                  </div>
                 ))}
                 {fields.length < 6 && (
                   <Button type="dashed" onClick={() => add()} block>

@@ -33,7 +33,7 @@ async def create_workspace(
     """自建 Agent → 创建空白 personal_instance"""
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
-    return await service.create_custom_workspace(principal.user_id, principal.org_id, data.name, data.description)
+    return await service.create_custom_workspace(principal.user_id, principal.org_id, data)
 
 
 @router.post("/use-template/{template_id}", response_model=UseTemplateResponse)

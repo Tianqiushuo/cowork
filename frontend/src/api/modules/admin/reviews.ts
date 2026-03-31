@@ -1,5 +1,5 @@
 import { get, post } from '../../request';
-import type { PaginatedData, ReviewRecord } from '../../types';
+import type { PaginatedData, ReviewRecord, UserReviewDetail } from '../../types';
 
 export const adminReviewsApi = {
   list: (page = 1, pageSize = 20, status?: string) => {
@@ -7,7 +7,7 @@ export const adminReviewsApi = {
     if (status) url += `&status=${status}`;
     return get<PaginatedData<ReviewRecord>>(url);
   },
-  get: (id: number) => get<ReviewRecord>(`/admin/reviews/${id}`),
+  get: (id: number) => get<UserReviewDetail>(`/admin/reviews/${id}`),
   approve: (id: number, comment?: string) => post<void>(`/admin/reviews/${id}/approve`, { comment }),
   reject: (id: number, comment: string) => post<void>(`/admin/reviews/${id}/reject`, { comment }),
 };

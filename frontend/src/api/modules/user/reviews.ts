@@ -1,5 +1,5 @@
 import { get, post } from '../../request';
-import type { PaginatedData, ReviewRecord } from '../../types';
+import type { PaginatedData, ReviewRecord, UserReviewDetail } from '../../types';
 
 export interface SubmitReviewRequest {
   workspace_id: number;
@@ -17,4 +17,5 @@ export const userReviewsApi = {
     if (status) url += `&status=${status}`;
     return get<PaginatedData<ReviewRecord>>(url);
   },
+  get: (id: number) => get<UserReviewDetail>(`/user/reviews/${id}`),
 };

@@ -24,6 +24,10 @@ class UserReviewResponse(BaseModel):
     submitter_id: int
     source_workspace_id: int
     workspace_name: str | None = None
+    name: str | None = None
+    app_category: str | None = None
+    app_tags: list[str] | None = None
+    app_icon_url: str | None = None
     status: str
     reviewer_id: int | None
     review_comment: str | None
@@ -35,11 +39,33 @@ class UserReviewResponse(BaseModel):
         from_attributes = True
 
 
+class UserReviewDetailResponse(UserReviewResponse):
+    description: str | None = None
+    config_snapshot: dict | None = None
+    skill_snapshots: list | None = None
+    mcp_snapshots: list | None = None
+    suggested_scope_type: str | None = None
+    suggested_scope_ids: list[str] | None = None
+    display_order: int | None = None
+    app_link: str | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None
+
+    class Config:
+        from_attributes = True
+
+
 class ReviewResponse(BaseModel):
     id: int
     org_id: int
     submitter_id: int
     source_workspace_id: int
+    workspace_name: str | None = None
+    submitter_name: str | None = None
+    name: str | None = None
+    app_category: str | None = None
+    app_tags: list[str] | None = None
+    app_icon_url: str | None = None
     status: str
     reviewer_id: int | None
     review_comment: str | None

@@ -2,7 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime
 from app.models import BusinessWorkspace, PlazaTemplate, TemplateVersion, ModelEntry, ModelProvider
-from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse
+from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
 from app.services.sync_service import CoPawSyncService
 from app.core.exceptions import NotFoundException, ConflictException
@@ -190,16 +190,25 @@ class WorkspaceService:
             is_new=True
         )
 
-    async def create_custom_workspace(self, user_id: int, org_id: int, name: str, description: str | None = None) -> UseTemplateResponse:
+    async def create_custom_workspace(self, user_id: int, org_id: int, data: CreateWorkspaceRequest) -> UseTemplateResponse:
         """自建空白 personal_instance"""
+        instance_config = {
+            "app_category": data.app_category,
+            "app_tags": data.app_tags,
+            "display_order": data.display_order,
+            "welcome_content": data.welcome_content,
+            "example_questions": data.example_questions or [],
+        }
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
             copaw_agent_id="",
             type='personal_instance',
             source_template_id=None,
-            name=name,
-            description=description,
+            name=data.name,
+            description=data.description,
+            avatar_url=data.app_icon_url,
+            instance_config=instance_config,
             sync_status='syncing',
             status='active',
             created_at=datetime.utcnow(),
@@ -210,8 +219,8 @@ class WorkspaceService:
 
         workspace_dir = self._prepare_workspace_dir(org_id, workspace.id)
         agent_result = await self.copaw.create_agent(
-            name=name,
-            description=description or "",
+            name=data.name,
+            description=data.description or "",
             workspace_dir=workspace_dir
         )
         workspace.copaw_agent_id = agent_result['id']

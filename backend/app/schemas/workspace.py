@@ -7,6 +7,8 @@ class WorkspaceResponse(BaseModel):
     type: str
     name: str | None
     description: str | None
+    avatar_url: str | None = None
+    instance_config: dict | None = None
     source_template_id: int | None
     template_name: str | None = None
     copaw_agent_id: str
@@ -27,3 +29,9 @@ class UseTemplateResponse(BaseModel):
 class CreateWorkspaceRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
+    app_category: str = Field(..., min_length=1, max_length=50)
+    app_tags: list[str] = Field(..., min_length=1)
+    app_icon_url: str = Field(..., min_length=1, max_length=500)
+    display_order: int | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None

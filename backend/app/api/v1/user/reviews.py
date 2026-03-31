@@ -5,7 +5,7 @@ from datetime import datetime
 from app.database import get_db
 from app.deps import get_current_user, Principal
 from app.models import TemplateReview, BusinessWorkspace, UserCapability, InstanceSkillBinding, InstanceMcpBinding
-from app.schemas.review import SubmitReviewRequest, UserReviewResponse
+from app.schemas.review import SubmitReviewRequest, UserReviewResponse, UserReviewDetailResponse
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException, ForbiddenException
 from sqlalchemy import func
@@ -140,11 +140,38 @@ async def list_my_reviews(
     workspace_names = {row[0]: row[1] for row in ws_result.all()}
 
     items = [
-        UserReviewResponse(
-            **{k: v for k, v in r.__dict__.items() if not k.startswith('_')},
-            workspace_name=workspace_names.get(r.source_workspace_id)
+        UserReviewResponse.model_validate(r).model_copy(
+            update={"workspace_name": workspace_names.get(r.source_workspace_id)}
         )
         for r in reviews
     ]
 
     return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
+
+
+@router.get("/{review_id}", response_model=UserReviewDetailResponse)
+async def get_my_review_detail(
+    review_id: int,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """当前用户单条审核详情（含提交时的完整快照）"""
+    result = await db.execute(
+        select(TemplateReview).where(
+            TemplateReview.id == review_id,
+            TemplateReview.org_id == principal.org_id,
+            TemplateReview.submitter_id == principal.user_id,
+        )
+    )
+    review = result.scalar_one_or_none()
+    if not review:
+        raise NotFoundException("审核记录不存在")
+
+    ws_result = await db.execute(
+        select(BusinessWorkspace.name).where(BusinessWorkspace.id == review.source_workspace_id)
+    )
+    workspace_name = ws_result.scalar_one_or_none()
+
+    return UserReviewDetailResponse.model_validate(review).model_copy(
+        update={"workspace_name": workspace_name}
+    )

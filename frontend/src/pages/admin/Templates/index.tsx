@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card, Table, Button, Space, Tag, message, Popconfirm } from 'antd';
+import { Card, Table, Button, Space, Tag, Image, message, Popconfirm } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
 import type { Template } from '@/api/types';
@@ -46,16 +46,70 @@ export default function TemplatesList() {
   };
 
   const columns: ColumnsType<Template> = [
-    { title: t('common.name'), dataIndex: 'name', key: 'name' },
-    { title: '分类', dataIndex: 'category', key: 'category' },
-    { title: t('common.status'), dataIndex: 'status', key: 'status',
+    { title: '模板名称', dataIndex: 'name', key: 'name', ellipsis: true, width: 160 },
+    {
+      title: '应用分类',
+      dataIndex: 'app_category',
+      key: 'app_category',
+      width: 100,
+      render: (c: string | null | undefined) => c || '—',
+    },
+    {
+      title: '应用标签',
+      dataIndex: 'app_tags',
+      key: 'app_tags',
+      width: 200,
+      render: (tags: string[] | null | undefined) =>
+        tags?.length ? (
+          <Space size={[0, 4]} wrap>
+            {tags.map((x) => (
+              <Tag key={x}>{x}</Tag>
+            ))}
+          </Space>
+        ) : (
+          '—'
+        ),
+    },
+    {
+      title: '应用图标',
+      key: 'app_icon',
+      width: 88,
+      align: 'center',
+      render: (_: unknown, record: Template) => {
+        const url = record.app_icon_url || record.avatar_url;
+        if (!url) return '—';
+        return (
+          <Image
+            src={url}
+            alt=""
+            width={40}
+            height={40}
+            style={{ objectFit: 'cover', borderRadius: 4, display: 'block' }}
+            preview={false}
+          />
+        );
+      },
+    },
+    {
+      title: t('common.status'),
+      dataIndex: 'status',
+      key: 'status',
+      width: 100,
       render: (s: string) => <Tag color={statusColors[s]}>{s}</Tag>,
     },
-    { title: '版本', dataIndex: 'current_version', key: 'version', render: (v: number) => `v${v}` },
-    { title: '创建时间', dataIndex: 'created_at', key: 'created_at',
+    { title: '版本', dataIndex: 'current_version', key: 'version', width: 72, render: (v: number) => `v${v}` },
+    {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width: 120,
       render: (d: string) => new Date(d).toLocaleDateString(),
     },
-    { title: t('common.actions'), key: 'actions',
+    {
+      title: t('common.actions'),
+      key: 'actions',
+      width: 220,
+      fixed: 'right',
       render: (_: unknown, record: Template) => (
         <Space>
           <Button size="small" onClick={() => navigate(`/admin/templates/${record.id}/edit`)}>
@@ -63,11 +117,15 @@ export default function TemplatesList() {
           </Button>
           {record.status === 'published' && (
             <Popconfirm title="确定下线？" onConfirm={() => handleOffline(record.id)}>
-              <Button size="small" danger>下线</Button>
+              <Button size="small" danger>
+                下线
+              </Button>
             </Popconfirm>
           )}
           <Popconfirm title="确定删除？" onConfirm={() => handleDelete(record.id)}>
-            <Button size="small" danger>{t('common.delete')}</Button>
+            <Button size="small" danger>
+              {t('common.delete')}
+            </Button>
           </Popconfirm>
         </Space>
       ),
@@ -82,6 +140,7 @@ export default function TemplatesList() {
         dataSource={data}
         loading={loading}
         pagination={{ current: page, total, pageSize: 20, onChange: setPage }}
+        scroll={{ x: 1280 }}
       />
     </Card>
   );

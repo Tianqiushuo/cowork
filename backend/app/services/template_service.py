@@ -133,7 +133,7 @@ class TemplateService:
         if not template:
             raise NotFoundException("模板不存在")
 
-        if data.name:
+        if data.name is not None:
             template.name = data.name
         if data.description is not None:
             template.description = data.description
@@ -141,6 +141,21 @@ class TemplateService:
             template.category = data.category
         if data.avatar_url is not None:
             template.avatar_url = data.avatar_url
+        if data.app_category is not None:
+            template.app_category = data.app_category
+            template.category = data.app_category
+        if data.app_tags is not None:
+            template.app_tags = data.app_tags
+        if data.app_icon_url is not None:
+            template.app_icon_url = data.app_icon_url
+        if data.display_order is not None:
+            template.display_order = data.display_order
+        if data.app_link is not None:
+            template.app_link = data.app_link
+        if data.welcome_content is not None:
+            template.welcome_content = data.welcome_content
+        if data.example_questions is not None:
+            template.example_questions = data.example_questions
 
         template.updated_at = datetime.utcnow()
         await self.db.commit()

@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Row, Col, Card, Tag, Typography, Empty, Spin, Button, Modal, Form, Input, message, Popconfirm } from 'antd';
+import { Row, Col, Card, Tag, Typography, Empty, Spin, Button, Modal, Form, Input, Select, InputNumber, message, Popconfirm } from 'antd';
 import { PlusOutlined, MessageOutlined, SettingOutlined, ShareAltOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import ShareWorkspaceModal from '@/components/ShareWorkspaceModal';
+import ImageUpload from '@/components/ImageUpload';
+import shareFormStyles from '@/components/ShareWorkspaceModal/index.module.css';
 import type { Workspace } from '@/api/types';
+import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
 
 export default function WorkspacesPage() {
   const { t } = useTranslation();
@@ -26,6 +29,35 @@ export default function WorkspacesPage() {
   };
 
   useEffect(() => { load(); }, []);
+
+  const createFormLayout = {
+    labelCol: { flex: '0 0 6em' },
+    wrapperCol: { flex: 1, minWidth: 0 },
+  } as const;
+
+  const createModalStyles = {
+    content: {
+      maxHeight: '80vh',
+      display: 'flex',
+      flexDirection: 'column' as const,
+      overflow: 'hidden',
+    },
+    body: {
+      flex: 1,
+      minHeight: 0,
+      overflowY: 'auto' as const,
+      paddingTop: 32,
+      paddingRight: 32,
+    },
+  };
+
+  useEffect(() => {
+    if (modalOpen) {
+      form.setFieldsValue({
+        app_tags: ['智能问数'],
+      });
+    }
+  }, [modalOpen, form]);
 
   const handleCreate = async () => {
     try {
@@ -123,21 +155,98 @@ export default function WorkspacesPage() {
         onOk={handleCreate}
         onCancel={() => { setModalOpen(false); form.resetFields(); }}
         confirmLoading={creating}
+        width={720}
+        centered
+        styles={createModalStyles}
       >
-        <Form form={form} layout="vertical">
-          <Form.Item name="name" label={t('common.name')} rules={[{ required: true, message: t('workspace.name_placeholder') }]}>
-            <Input placeholder={t('workspace.name_placeholder')} />
+        <Form
+          className={shareFormStyles.form}
+          form={form}
+          layout="horizontal"
+          labelAlign="right"
+          colon={false}
+          labelWrap
+          {...createFormLayout}
+        >
+          <Form.Item
+            name="name"
+            label={t('workspace.template_name')}
+            rules={[{ required: true, message: t('workspace.template_name_placeholder') }]}
+          >
+            <Input placeholder={t('workspace.template_name_placeholder')} />
           </Form.Item>
+
           <Form.Item name="description" label={t('common.description')}>
-            <Input.TextArea placeholder={t('workspace.desc_placeholder')} rows={3} />
+            <Input.TextArea rows={3} placeholder="请输入描述（可选）" />
+          </Form.Item>
+
+          <Form.Item name="app_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
+            <Select placeholder="请选择应用分类" allowClear={false}>
+              {APP_CATEGORY_VALUES.map((v) => (
+                <Select.Option key={v} value={v}>
+                  {v}
+                </Select.Option>
+              ))}
+            </Select>
+          </Form.Item>
+
+          <Form.Item name="app_tags" label="应用标签" rules={[{ required: true, message: '请选择或输入标签' }]}>
+            <Select mode="tags" placeholder="选择或输入标签，按回车新增">
+              <Select.Option value="智能问数">智能问数</Select.Option>
+              <Select.Option value="移动办公">移动办公</Select.Option>
+              <Select.Option value="数字助理">数字助理</Select.Option>
+            </Select>
+          </Form.Item>
+
+          <Form.Item name="app_icon_url" label="应用图标" rules={[{ required: true, message: '请上传应用图标' }]}>
+            <ImageUpload />
+          </Form.Item>
+
+          <Form.Item name="display_order" label="展示排序">
+            <InputNumber placeholder="数字越小越靠前" style={{ width: '100%' }} />
+          </Form.Item>
+
+          <Form.Item name="welcome_content" label="欢迎内容">
+            <Input.TextArea rows={4} placeholder="欢迎页内容 支持 Markdown 格式，新对话时展示" />
+          </Form.Item>
+
+          <Form.Item label="示例问题">
+            <Form.List name="example_questions">
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map((field) => (
+                    <div
+                      key={field.key}
+                      style={{ display: 'flex', gap: 8, alignItems: 'flex-start', width: '100%', marginBottom: 8 }}
+                    >
+                      <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
+                        <Form.Item {...field} name={[field.name, 'title']} noStyle>
+                          <Input placeholder="短标题" style={{ width: '100%' }} />
+                        </Form.Item>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Form.Item {...field} name={[field.name, 'content']} noStyle>
+                          <Input placeholder="提示内容" style={{ width: '100%' }} />
+                        </Form.Item>
+                      </div>
+                      <Button style={{ flexShrink: 0 }} onClick={() => remove(field.name)}>删除</Button>
+                    </div>
+                  ))}
+                  {fields.length < 6 && (
+                    <Button type="dashed" onClick={() => add()} block>
+                      添加示例问题（最多6个）
+                    </Button>
+                  )}
+                </>
+              )}
+            </Form.List>
           </Form.Item>
         </Form>
       </Modal>
 
       <ShareWorkspaceModal
         open={!!shareTarget}
-        workspaceId={shareTarget?.id ?? 0}
-        workspaceName={shareTarget?.name || undefined}
+        workspace={shareTarget}
         onClose={() => setShareTarget(null)}
       />
     </div>

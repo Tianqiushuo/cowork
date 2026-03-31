@@ -4,6 +4,7 @@ import { Card, Form, Input, Button, message, Space, Spin, Select, InputNumber } 
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
 import ImageUpload from '@/components/ImageUpload';
+import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
 
 const { TextArea } = Input;
 
@@ -36,10 +37,14 @@ export default function TemplateEditor() {
       .finally(() => setLoading(false));
   }, [id, form, navigate]);
 
-  const onFinish = async (values: Record<string, any>) => {
+  const onFinish = async (values: Record<string, unknown>) => {
     setSaving(true);
     try {
-      await adminTemplatesApi.update(Number(id), values);
+      const appCategory = values.app_category as string | undefined;
+      await adminTemplatesApi.update(Number(id), {
+        ...values,
+        category: appCategory ?? null,
+      });
       message.success(t('common.success'));
       navigate('/admin/templates');
     } catch {
@@ -60,17 +65,13 @@ export default function TemplateEditor() {
         <Form.Item label={t('common.description')} name="description">
           <TextArea rows={3} placeholder="模板描述" />
         </Form.Item>
-        <Form.Item label="分类" name="category">
-          <Input placeholder="如: 数据分析、客服、写作" />
-        </Form.Item>
-        <Form.Item label="应用分类" name="app_category">
-          <Select placeholder="请选择应用分类">
-            <Select.Option value="大市场">大市场</Select.Option>
-            <Select.Option value="供应链">供应链</Select.Option>
-            <Select.Option value="财经">财经</Select.Option>
-            <Select.Option value="人资">人资</Select.Option>
-            <Select.Option value="办公">办公</Select.Option>
-            <Select.Option value="其他">其他</Select.Option>
+        <Form.Item label="应用分类" name="app_category" rules={[{ required: true, message: '请选择应用分类' }]}>
+          <Select placeholder="请选择应用分类" allowClear showSearch optionFilterProp="children">
+            {APP_CATEGORY_VALUES.map((v) => (
+              <Select.Option key={v} value={v}>
+                {v}
+              </Select.Option>
+            ))}
           </Select>
         </Form.Item>
         <Form.Item label="应用标签" name="app_tags">
