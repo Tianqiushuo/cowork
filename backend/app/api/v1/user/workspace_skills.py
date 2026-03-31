@@ -91,7 +91,7 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
     # 权限检查
     perm_svc = PermissionService(db)
     has_perm = await perm_svc.check_permission(
-        principal.org_id, principal.user_id, principal.department_ids, 'skill', skill_id
+        principal.org_id, principal.user_id, principal.dept_hierarchy, 'skill', skill_id
     )
     if not has_perm:
         raise ForbiddenException("无权安装此 Skill", 40301)

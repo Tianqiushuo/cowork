@@ -8,7 +8,7 @@ class SubmitReviewRequest(BaseModel):
     description: str | None = None
     category: str | None = None
     suggested_scope_type: str = 'department'  # 'all' | 'department' | 'users'
-    suggested_scope_ids: list[int] | None = None
+    suggested_scope_ids: list[str] | None = None
     app_category: str
     app_tags: list[str]
     app_icon_url: str

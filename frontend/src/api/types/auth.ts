@@ -21,5 +21,7 @@ export interface UserInfo {
   name: string;
   email: string | null;
   role: 'admin' | 'user';
-  department_ids: number[];
+  dept_hierarchy: string[];
+  dept_id?: string | null;
+  dept_name?: string | null;
 }

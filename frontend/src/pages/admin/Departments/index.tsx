@@ -1,69 +1,47 @@
 import { useState, useEffect } from 'react';
-import { Card, Tree, Button, Modal, Form, Input, InputNumber, message, Empty, Spin } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Card, Tree, Empty, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { adminDepartmentsApi } from '@/api/modules/admin/departments';
-import type { Department } from '@/api/types';
+import { adminHrmSysDeptApi } from '@/api/modules/admin/hrmSysDept';
+import type { HrmSysDeptOrgNode } from '@/api/modules/admin/hrmSysDept';
 
-function toTreeNodes(depts: Department[]): { title: string; key: number; children?: ReturnType<typeof toTreeNodes> }[] {
-  return depts.map((d) => ({ title: d.name, key: d.id, children: d.children?.length ? toTreeNodes(d.children) : undefined }));
+function toTreeNodes(
+  nodes: HrmSysDeptOrgNode[],
+): { title: string; key: string; children?: ReturnType<typeof toTreeNodes> }[] {
+  return nodes.map((d) => ({
+    title: d.name ?? d.dept_id,
+    key: d.dept_id,
+    children: d.children?.length ? toTreeNodes(d.children) : undefined,
+  }));
 }
 
 export default function DepartmentsPage() {
   const { t } = useTranslation();
-  const [tree, setTree] = useState<Department[]>([]);
+  const [tree, setTree] = useState<HrmSysDeptOrgNode[]>([]);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selectedKey, setSelectedKey] = useState<number | null>(null);
-  const [form] = Form.useForm();
 
   const load = async () => {
     setLoading(true);
-    try { setTree(await adminDepartmentsApi.getTree()); } catch { /* ignore */ }
+    try {
+      setTree(await adminHrmSysDeptApi.getOrgTree());
+    } catch {
+      setTree([]);
+    }
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
-
-  const handleCreate = async (values: Record<string, unknown>) => {
-    try {
-      await adminDepartmentsApi.create({ ...values, parent_id: selectedKey });
-      message.success(t('common.success'));
-      setModalOpen(false);
-      form.resetFields();
-      load();
-    } catch { message.error(t('common.error')); }
-  };
-
-  const handleDelete = async () => {
-    if (!selectedKey) return;
-    try {
-      await adminDepartmentsApi.delete(selectedKey);
-      message.success(t('common.success'));
-      setSelectedKey(null);
-      load();
-    } catch { message.error(t('common.error')); }
-  };
+  useEffect(() => {
+    load();
+  }, []);
 
   if (loading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
 
   return (
-    <Card title={t('admin.departments')}
-      extra={<>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)} style={{ marginRight: 8 }}>添加子部门</Button>
-        {selectedKey && <Button danger onClick={handleDelete}>删除选中</Button>}
-      </>}
-    >
-      {tree.length === 0 ? <Empty /> : (
-        <Tree treeData={toTreeNodes(tree)} defaultExpandAll onSelect={(keys) => setSelectedKey(keys[0] as number || null)} />
+    <Card title={t('admin.departments')}>
+      {tree.length === 0 ? (
+        <Empty />
+      ) : (
+        <Tree treeData={toTreeNodes(tree)} showLine expandAction="click" />
       )}
-      <Modal title="创建部门" open={modalOpen} onCancel={() => setModalOpen(false)} onOk={() => form.submit()}>
-        <Form form={form} layout="vertical" onFinish={handleCreate}>
-          <Form.Item label="部门名称" name="name" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item label="排序" name="sort_order" initialValue={0}><InputNumber /></Form.Item>
-          {selectedKey && <p style={{ color: '#999' }}>将创建在选中部门下</p>}
-        </Form>
-      </Modal>
     </Card>
   );
 }

@@ -28,4 +28,6 @@ class UserInfoResponse(BaseModel):
     name: str
     email: str | None
     role: str
-    department_ids: list[int]
+    dept_hierarchy: list[str] = []
+    dept_id: str | None = None
+    dept_name: str | None = None

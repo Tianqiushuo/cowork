@@ -13,7 +13,9 @@ class Principal:
     user_id: int
     org_id: int
     role: str
-    department_ids: list[int]
+    dept_hierarchy: list[str]
+    dept_id: str | None = None
+    dept_name: str | None = None
     source: str = 'web'
 
 
@@ -35,8 +37,9 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> Principal:
     from app.core.security import decode_token
-    from app.models import User, UserDepartment
+    from app.models import User
     from sqlalchemy import select
+    from app.services.hrm_sys_user_service import HrmSysUserService
 
     if not authorization:
         raise UnauthorizedException("缺少认证令牌")
@@ -60,16 +63,23 @@ async def get_current_user(
     if not user:
         raise UnauthorizedException("用户不存在或已禁用")
 
-    # Get departments
-    dept_result = await db.execute(select(UserDepartment.department_id).where(UserDepartment.user_id == user_id))
-    department_ids = [row[0] for row in dept_result.all()]
+    hrm_svc = HrmSysUserService(db)
+    hrm = await hrm_svc.get_by_code(user.user_code or "")
+    dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm)
+    if hrm:
+        dept_id = (hrm.dept_id or "").strip() or None
+        dept_name = (hrm.dept_name or "").strip() or None
+    else:
+        dept_id, dept_name = None, None
 
     return Principal(
         user_id=user_id,
         org_id=org_id,
         role=role,
-        department_ids=department_ids,
-        source='web'
+        dept_hierarchy=dept_hierarchy,
+        dept_id=dept_id,
+        dept_name=dept_name,
+        source='web',
     )
 
 

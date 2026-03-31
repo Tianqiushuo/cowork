@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from app.models import User, UserDepartment, Organization
+from app.models import User, Organization
 from app.services.hrm_sys_user_service import HrmSysUserService
 from app.schemas.auth import TokenResponse, UserInfoResponse
 from app.core.security import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
@@ -255,10 +255,14 @@ class IdentityService:
         if not user:
             raise NotFoundException("用户不存在")
 
-        dept_result = await self.db.execute(
-            select(UserDepartment.department_id).where(UserDepartment.user_id == user_id)
-        )
-        department_ids = [row[0] for row in dept_result.all()]
+        hrm_svc = HrmSysUserService(self.db)
+        hrm = await hrm_svc.get_by_code(user.user_code or "")
+        dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm)
+        if hrm:
+            dept_id = (hrm.dept_id or "").strip() or None
+            dept_name = (hrm.dept_name or "").strip() or None
+        else:
+            dept_id, dept_name = None, None
 
         return UserInfoResponse(
             id=user.id,
@@ -267,5 +271,7 @@ class IdentityService:
             name=user.name,
             email=user.email,
             role=user.role,
-            department_ids=department_ids,
+            dept_hierarchy=dept_hierarchy,
+            dept_id=dept_id,
+            dept_name=dept_name,
         )

@@ -7,7 +7,7 @@ export interface SubmitReviewRequest {
   description?: string;
   category?: string;
   suggested_scope_type: 'all' | 'department' | 'users';
-  suggested_scope_ids?: number[];
+  suggested_scope_ids?: string[];
 }
 
 export const userReviewsApi = {

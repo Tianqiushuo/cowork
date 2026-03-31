@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from app.api.v1 import auth, internal, internal_scheduled_tasks, upload
-from app.api.v1.admin import templates, users, departments, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
-from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
+from app.api.v1.admin import templates, hrm_sys_user_controller, hrm_sys_dept_controller, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
+from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons, hrm_sys_dept_controller as user_hrm_sys_dept_controller
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
@@ -10,8 +10,8 @@ api_router.include_router(upload.router)
 # Admin routes
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 admin_router.include_router(templates.router)
-admin_router.include_router(users.router)
-admin_router.include_router(departments.router)
+admin_router.include_router(hrm_sys_user_controller.router)
+admin_router.include_router(hrm_sys_dept_controller.router)
 admin_router.include_router(models.router)
 admin_router.include_router(models.model_entries_router)
 admin_router.include_router(dashboard.router)
@@ -37,6 +37,7 @@ user_router.include_router(workspace_mcps.router)
 user_router.include_router(workspace_files.router)
 user_router.include_router(workspace_config.router)
 user_router.include_router(user_reviews.router)
+user_router.include_router(user_hrm_sys_dept_controller.router)
 user_router.include_router(workspace_channels.router)
 user_router.include_router(workspace_crons.router)
 api_router.include_router(user_router)

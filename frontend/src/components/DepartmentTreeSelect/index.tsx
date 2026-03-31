@@ -1,28 +1,35 @@
 import { useState, useEffect } from 'react';
 import { TreeSelect } from 'antd';
-import { adminDepartmentsApi } from '@/api/modules/admin/departments';
-import type { Department } from '@/api/types';
+import { userHrmSysDeptApi } from '@/api/modules/user/hrmSysDept';
+import type { HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
 
 interface DepartmentTreeSelectProps {
-  value?: number[];
-  onChange?: (value: number[]) => void;
+  value?: string[];
+  onChange?: (value: string[]) => void;
   multiple?: boolean;
   placeholder?: string;
 }
 
-function toTreeData(depts: Department[]): { title: string; value: number; children?: ReturnType<typeof toTreeData> }[] {
-  return depts.map((d) => ({
-    title: d.name,
-    value: d.id,
+function toTreeData(
+  nodes: HrmSysDeptOrgNode[],
+): { title: string; value: string; children?: ReturnType<typeof toTreeData> }[] {
+  return nodes.map((d) => ({
+    title: d.name?.trim() ? d.name : d.dept_id,
+    value: d.dept_id,
     children: d.children?.length ? toTreeData(d.children) : undefined,
   }));
 }
 
-export default function DepartmentTreeSelect({ value, onChange, multiple = true, placeholder = '选择部门' }: DepartmentTreeSelectProps) {
+export default function DepartmentTreeSelect({
+  value,
+  onChange,
+  multiple = true,
+  placeholder = '选择部门',
+}: DepartmentTreeSelectProps) {
   const [treeData, setTreeData] = useState<ReturnType<typeof toTreeData>>([]);
 
   useEffect(() => {
-    adminDepartmentsApi.getTree().then((tree) => setTreeData(toTreeData(tree))).catch(() => {});
+    userHrmSysDeptApi.getOrgTree().then((tree) => setTreeData(toTreeData(tree))).catch(() => {});
   }, []);
 
   return (
@@ -32,8 +39,10 @@ export default function DepartmentTreeSelect({ value, onChange, multiple = true,
       treeData={treeData}
       multiple={multiple}
       placeholder={placeholder}
-      treeDefaultExpandAll
+      treeExpandAction="click"
       allowClear
+      showSearch
+      treeNodeFilterProp="title"
       style={{ width: '100%' }}
     />
   );

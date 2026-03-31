@@ -38,7 +38,14 @@ class PermissionService:
         result = await self.db.execute(query)
         return [PermissionResponse.model_validate(p) for p in result.scalars().all()]
 
-    async def check_permission(self, org_id: int, user_id: int, department_ids: list[int], asset_type: str, asset_id: int) -> bool:
+    async def check_permission(
+        self,
+        org_id: int,
+        user_id: int,
+        dept_hierarchy: list[str],
+        asset_type: str,
+        asset_id: int,
+    ) -> bool:
         result = await self.db.execute(
             select(Permission).where(Permission.org_id == org_id, Permission.asset_type == asset_type, Permission.asset_id == asset_id)
         )
@@ -47,6 +54,6 @@ class PermissionService:
                 return True
             if perm.grantee_type == 'user' and perm.grantee_id == str(user_id):
                 return True
-            if perm.grantee_type == 'department' and int(perm.grantee_id) in department_ids:
+            if perm.grantee_type == 'department' and perm.grantee_id in dept_hierarchy:
                 return True
         return False
