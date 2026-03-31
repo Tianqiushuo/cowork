@@ -244,6 +244,62 @@ export default function ConfigPage() {
           </Form.Item>
         </Card>
 
+        {/* ===== 记忆摘要配置 ===== */}
+        <Card title="记忆摘要配置" style={{ marginBottom: 16 }}>
+          <Form.Item
+            label="启用记忆摘要"
+            name={['memory_summary', 'memory_summary_enabled']}
+            valuePropName="checked"
+            tooltip="启用后，Agent会自动检索长期记忆"
+          >
+            <Switch />
+          </Form.Item>
+
+          <Form.Item
+            label="强制记忆搜索"
+            name={['memory_summary', 'force_memory_search']}
+            valuePropName="checked"
+            tooltip="强制在每次对话时搜索记忆"
+          >
+            <Switch />
+          </Form.Item>
+
+          <Form.Item
+            label="强制搜索最大结果数"
+            name={['memory_summary', 'force_max_results']}
+            tooltip="强制搜索时返回的最大记忆条目数"
+            rules={[
+              { required: true, message: '强制搜索最大结果数为必填项' },
+              { type: 'number', min: 1, message: '最小值为 1' },
+            ]}
+          >
+            <InputNumber style={{ width: '100%' }} min={1} step={1} placeholder="请输入最大结果数" />
+          </Form.Item>
+
+          <Form.Item
+            label="强制搜索最小相似度分数"
+            name={['memory_summary', 'force_min_score']}
+            tooltip="记忆搜索结果的最小相似度阈值（0-1）"
+            rules={[{ required: true, message: '强制搜索最小相似度分数为必填项' }]}
+          >
+            <SliderWithValue
+              min={0}
+              max={1}
+              step={0.05}
+              marks={{ 0: '0', 0.5: '0.5', 1: '1' }}
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="启动时重建记忆索引"
+            name={['memory_summary', 'rebuild_memory_index_on_start']}
+            valuePropName="checked"
+            tooltip="Agent启动时是否重建记忆向量索引"
+          >
+            <Switch />
+          </Form.Item>
+        </Card>
+
         <div style={{ textAlign: 'right' }}>
           <Button onClick={fetchConfig} style={{ marginRight: 8 }}>重置</Button>
           <Button type="primary" onClick={handleSave} loading={saving} disabled={isReadOnly}>保存</Button>
