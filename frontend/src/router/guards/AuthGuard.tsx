@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Spin } from 'antd';
 import { useAuthStore } from '@/stores/authStore';
 import { authApi } from '@/api/modules/auth';
@@ -79,6 +79,12 @@ export default function AuthGuard() {
     }
   }, [isAuthenticated, user, setUser, ssoBooting, tokenFromQuery]);
 
+  useEffect(() => {
+    // getIdtLoginTo() 是后端接口路径，不应使用 <Navigate> 走前端路由，否则会在 SPA 内循环跳转
+    if (!storageReady || isAuthenticated || tokenFromQuery) return;
+    window.location.assign(getIdtLoginTo());
+  }, [storageReady, isAuthenticated, tokenFromQuery]);
+
   if (!storageReady) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
@@ -88,14 +94,11 @@ export default function AuthGuard() {
   }
 
   if (!isAuthenticated) {
-    if (tokenFromQuery) {
-      return (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
-          <Spin size="large" />
-        </div>
-      );
-    }
-    return <Navigate to={getIdtLoginTo()} replace />;
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+        <Spin size="large" />
+      </div>
+    );
   }
 
   // 已登录但尚未拉到 user（含 URL 带 token 的 SSO）：禁止先渲染 / → RoleRedirect 跳到 /user/plaza 弄丢 query
