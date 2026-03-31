@@ -9,6 +9,7 @@ interface FileInfo {
 }
 
 export const workspaceFilesApi = {
+  // ========== 文件管理器用（docs目录） ==========
   list: (wid: number) => get<FileInfo[]>(`/user/workspaces/${wid}/files`),
 
   read: (wid: number, filename: string) =>
@@ -17,6 +18,24 @@ export const workspaceFilesApi = {
   write: (wid: number, filename: string, content: string) =>
     put<void>(`/user/workspaces/${wid}/files/${encodeURIComponent(filename)}`, { content }),
 
+  delete: (wid: number, filename: string) =>
+    fetch(`/api/v1/user/workspaces/${wid}/files/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${JSON.parse(localStorage.getItem('dc-auth-storage') || '{}')?.state?.accessToken || ''}`
+      }
+    }).then(r => r.json()),
+
+  // ========== 工作区文件页面用（根目录核心文件） ==========
+  listCore: (wid: number) => get<FileInfo[]>(`/user/workspaces/${wid}/core-files`),
+
+  readCore: (wid: number, filename: string) =>
+    get<{ content: string }>(`/user/workspaces/${wid}/core-files/${encodeURIComponent(filename)}`),
+
+  writeCore: (wid: number, filename: string, content: string) =>
+    put<void>(`/user/workspaces/${wid}/core-files/${encodeURIComponent(filename)}`, { content }),
+
+  // ========== 通用功能 ==========
   download: async (wid: number) => {
     const response = await fetch(`/api/v1/user/workspaces/${wid}/download`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
@@ -39,14 +58,6 @@ export const workspaceFilesApi = {
 
   rename: (wid: number, oldName: string, newName: string) =>
     post<{ success: boolean; message: string }>(`/user/workspaces/${wid}/rename`, { old_name: oldName, new_name: newName }),
-
-  delete: (wid: number, filename: string) =>
-    fetch(`/api/v1/user/workspaces/${wid}/files/${encodeURIComponent(filename)}`, {
-      method: 'DELETE',
-      headers: {
-        'Authorization': `Bearer ${JSON.parse(localStorage.getItem('dc-auth-storage') || '{}')?.state?.accessToken || ''}`
-      }
-    }).then(r => r.json()),
 
   getSystemPromptFiles: (wid: number) => get<string[]>(`/user/workspaces/${wid}/system-prompt-files`),
 

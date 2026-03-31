@@ -7,6 +7,7 @@ correctly in a multi-agent environment.
 """
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any
 
 # Context variable to store the current agent's workspace directory
 current_workspace_dir: ContextVar[Path | None] = ContextVar(
@@ -31,6 +32,31 @@ def set_current_workspace_dir(workspace_dir: Path | None) -> None:
         workspace_dir: Path to the agent's workspace directory.
     """
     current_workspace_dir.set(workspace_dir)
+
+
+# Context variable to store the current agent's sandbox instance
+current_sandbox: ContextVar[Any] = ContextVar(
+    "current_sandbox",
+    default=None,
+)
+
+
+def get_current_sandbox() -> Any:
+    """Get the current agent's sandbox instance from context.
+
+    Returns:
+        The current agent's sandbox instance, or None if not set.
+    """
+    return current_sandbox.get()
+
+
+def set_current_sandbox(sandbox: Any) -> None:
+    """Set the current agent's sandbox instance in context.
+
+    Args:
+        sandbox: The sandbox instance to set.
+    """
+    current_sandbox.set(sandbox)
 
 
 # Context variable to store the recent_max_bytes limit
