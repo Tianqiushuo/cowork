@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, UploadFile, File
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -34,10 +34,40 @@ async def list_files(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """列出工作区文件"""
+    """列出工作区 docs 目录下的所有文件（递归）"""
+    from datetime import datetime
     ws = await _get_workspace(workspace_id, principal, db)
-    copaw = request.app.state.copaw_client
-    return await copaw.list_agent_files(ws.copaw_agent_id)
+    docs_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
+
+    if not docs_dir.exists():
+        return []
+
+    files = []
+    for file_path in docs_dir.rglob('*'):
+        if file_path == docs_dir:
+            continue
+        stat = file_path.stat()
+        relative_path = file_path.relative_to(docs_dir.parent)
+        if file_path.is_file():
+            files.append({
+                "filename": str(relative_path),
+                "path": str(file_path),
+                "size": stat.st_size,
+                "type": "file",
+                "created_time": datetime.fromtimestamp(stat.st_ctime).isoformat(),
+                "modified_time": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            })
+        elif file_path.is_dir():
+            files.append({
+                "filename": str(relative_path),
+                "path": str(file_path),
+                "size": 0,
+                "type": "folder",
+                "created_time": datetime.fromtimestamp(stat.st_ctime).isoformat(),
+                "modified_time": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            })
+
+    return files
 
 
 @router.get("/files/{filename:path}")
@@ -48,10 +78,27 @@ async def read_file(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """读取工作区文件"""
+    """读取工作区 docs 目录下的文件"""
+    from fastapi.responses import FileResponse
+    import mimetypes
     ws = await _get_workspace(workspace_id, principal, db)
-    copaw = request.app.state.copaw_client
-    return await copaw.get_agent_file(ws.copaw_agent_id, filename)
+    file_path = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs/{filename}")
+
+    if not file_path.exists() or not file_path.is_file():
+        raise NotFoundException("文件不存在")
+
+    # 文本文件返回JSON
+    text_extensions = ['.txt', '.md', '.json', '.xml', '.csv', '.log', '.py', '.js', '.ts', '.html', '.css']
+    if any(filename.lower().endswith(ext) for ext in text_extensions):
+        try:
+            content = file_path.read_text(encoding='utf-8')
+            return {"content": content}
+        except UnicodeDecodeError:
+            raise BadRequestException("文件编码错误，无法预览")
+
+    # 其他文件直接返回文件流
+    media_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    return FileResponse(file_path, media_type=media_type)
 
 
 @router.put("/files/{filename:path}")
@@ -102,34 +149,101 @@ async def download_workspace(
 async def upload_workspace(
     workspace_id: int,
     file: UploadFile = File(...),
+    path: str = Form(""),
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """上传 ZIP 到工作区"""
+    """上传文件到工作区 docs 目录"""
     ws = await _get_workspace(workspace_id, principal, db)
-    if ws.type == 'template_direct':
-        raise ForbiddenException(message="模板直用不允许上传文件")
 
-    if not file.filename.endswith('.zip'):
-        raise BadRequestException("只支持 ZIP 格式")
-
-    workspace_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}")
+    workspace_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
+    if path:
+        workspace_dir = workspace_dir / path
     workspace_dir.mkdir(parents=True, exist_ok=True)
 
     content = await file.read()
     if len(content) > 100 * 1024 * 1024:  # 100MB
         raise BadRequestException("文件大小不能超过 100MB")
 
-    try:
-        with zipfile.ZipFile(io.BytesIO(content), 'r') as zf:
-            for name in zf.namelist():
-                if '..' in name or name.startswith('/'):
-                    raise BadRequestException("ZIP 文件包含非法路径")
-            zf.extractall(workspace_dir)
-    except zipfile.BadZipFile:
-        raise BadRequestException("无效的 ZIP 文件")
+    file_path = workspace_dir / file.filename
+    file_path.write_bytes(content)
 
-    return {"success": True, "message": "上传成功"}
+    return {"success": True, "message": "上传成功", "filename": file.filename}
+
+
+@router.post("/mkdir")
+async def create_folder(
+    workspace_id: int,
+    body: dict,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """创建文件夹"""
+    ws = await _get_workspace(workspace_id, principal, db)
+
+    folder_name = body.get("name", "").strip()
+    path = body.get("path", "").strip()
+    if not folder_name:
+        raise BadRequestException("文件夹名称不能为空")
+
+    base_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
+    if path:
+        base_dir = base_dir / path
+    folder_path = base_dir / folder_name
+    folder_path.mkdir(parents=True, exist_ok=True)
+
+    return {"success": True, "message": "创建成功"}
+
+
+@router.post("/rename")
+async def rename_file(
+    workspace_id: int,
+    body: dict,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """重命名文件或文件夹"""
+    ws = await _get_workspace(workspace_id, principal, db)
+
+    old_name = body.get("old_name", "").strip()
+    new_name = body.get("new_name", "").strip()
+    if not old_name or not new_name:
+        raise BadRequestException("文件名不能为空")
+
+    base_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
+    old_path = base_dir / old_name
+    new_path = base_dir / new_name
+
+    if not old_path.exists():
+        raise NotFoundException("文件不存在")
+    if new_path.exists():
+        raise BadRequestException("目标文件已存在")
+
+    old_path.rename(new_path)
+    return {"success": True, "message": "重命名成功"}
+
+
+@router.delete("/files/{filename:path}")
+async def delete_file(
+    workspace_id: int,
+    filename: str,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """删除文件或文件夹"""
+    import shutil
+    ws = await _get_workspace(workspace_id, principal, db)
+
+    file_path = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs/{filename}")
+    if not file_path.exists():
+        raise NotFoundException("文件不存在")
+
+    if file_path.is_dir():
+        shutil.rmtree(file_path)
+    else:
+        file_path.unlink()
+
+    return {"success": True, "message": "删除成功"}
 
 
 @router.get("/system-prompt-files")

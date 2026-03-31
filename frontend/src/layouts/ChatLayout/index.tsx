@@ -3,7 +3,7 @@ import { useParams, useNavigate, Outlet } from 'react-router-dom';
 import { Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography } from 'antd';
 import {
   ArrowLeftOutlined, AppstoreOutlined, ApiOutlined, ClockCircleOutlined,
-  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined,
+  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined, FolderOutlined,
 } from '@ant-design/icons';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import { workspaceModelsApi } from '@/api/modules/user/workspaceModels';
@@ -12,6 +12,7 @@ import { workspaceMcpsApi } from '@/api/modules/user/workspaceMcps';
 import { workspaceCronsApi } from '@/api/modules/user/workspaceCrons';
 import { workspaceMemoryApi } from '@/api/modules/user/workspaceMemory';
 import MarkdownEditor from '@/components/MarkdownEditor';
+import { FileManagerDrawer } from '@/components/FileManagerDrawer';
 import type { Workspace, ModelEntry, SkillBinding, McpBinding, SkillMarketItem, ScheduledTask } from '@/api/types';
 
 export interface ChatContext {
@@ -264,6 +265,7 @@ export default function ChatLayout() {
   const navigate = useNavigate();
   const wid = Number(workspaceId);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
 
   useEffect(() => {
     workspacesApi.getWorkspace(wid).then(setWorkspace).catch(() => {});
@@ -276,6 +278,9 @@ export default function ChatLayout() {
   // 导致 options 变化，AgentScopeRuntimeWebUI 重新初始化，消息丢失
   const headerExtra = useMemo(() => (
     <Space size={8}>
+      <Button size="small" icon={<FolderOutlined />} onClick={() => setFileDrawerOpen(true)}>
+        文件
+      </Button>
       <ModelSelector wid={wid} />
       {isPersonal && <SettingsPanel wid={wid} />}
       <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/user/workspaces')}>
@@ -287,6 +292,11 @@ export default function ChatLayout() {
   return (
     <div style={{ height: '100vh', width: '100%' }}>
       <Outlet context={{ workspaceId: wid, workspace, headerExtra } satisfies ChatContext} />
+      <FileManagerDrawer
+        open={fileDrawerOpen}
+        onClose={() => setFileDrawerOpen(false)}
+        workspaceId={wid}
+      />
     </div>
   );
 }

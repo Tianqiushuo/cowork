@@ -3,7 +3,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { message, Space } from 'antd';
+import { message, Space, Button } from 'antd';
+import { FolderOutlined } from '@ant-design/icons';
 import {
   AgentScopeRuntimeWebUI,
   type IAgentScopeRuntimeWebUIRef,
@@ -20,6 +21,7 @@ import { chatApi } from '@/api/modules/user/chat';
 import { PlatformSessionApi } from '@/pages/user/Chat/sessionApi';
 import { ModelSelector } from '@/layouts/ChatLayout';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
+import { FileManagerDrawer } from '@/components/FileManagerDrawer';
 
 interface CustomWindow extends Window {
   currentSessionId?: string;
@@ -70,6 +72,7 @@ export default function WorkspaceChatPage() {
   const currentPlatformIdRef = useRef<number | null>(null);
   const sessionIdMap = useRef<Map<string, number>>(new Map());
   const sessionApi = useMemo(() => new PlatformSessionApi(workspaceId), [workspaceId]);
+  const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
 
   useEffect(() => {
     sessionApi.setChatRef(chatRef);
@@ -226,6 +229,12 @@ export default function WorkspaceChatPage() {
 
   const headerExtra = useMemo(() => (
     <Space size={8}>
+      <Button
+        icon={<FolderOutlined />}
+        onClick={() => setFileDrawerOpen(true)}
+      >
+        文件
+      </Button>
       <ModelSelector wid={workspaceId} />
     </Space>
   ), [workspaceId]);
@@ -277,6 +286,11 @@ export default function WorkspaceChatPage() {
       <div style={{ flex: 1, minHeight: 0 }}>
         <AgentScopeRuntimeWebUI ref={chatRef} options={options} />
       </div>
+      <FileManagerDrawer
+        open={fileDrawerOpen}
+        onClose={() => setFileDrawerOpen(false)}
+        workspaceId={workspaceId}
+      />
     </div>
   );
 }
