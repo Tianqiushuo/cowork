@@ -176,12 +176,17 @@ async def post_console_upload(
     request: Request,
     file: UploadFile = File(..., description="File to attach"),
 ) -> dict:
-    """Save to workspace docs directory."""
+    """Save to console channel media_dir."""
 
     workspace = await get_agent_for_request(request)
-    # 保存到 docs/ 目录
-    docs_dir = Path(workspace.workspace_dir) / "docs"
-    docs_dir.mkdir(parents=True, exist_ok=True)
+    console_channel = await workspace.channel_manager.get_channel("console")
+    if console_channel is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Channel Console not found",
+        )
+    media_dir = console_channel.media_dir
+    media_dir.mkdir(parents=True, exist_ok=True)
     data = await file.read()
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
@@ -192,7 +197,7 @@ async def post_console_upload(
     safe_name = _safe_filename(file.filename or "file")
     stored_name = f"{uuid.uuid4().hex}_{safe_name}"
 
-    path = (docs_dir / stored_name).resolve()
+    path = (media_dir / stored_name).resolve()
     path.write_bytes(data)
     return {
         "url": path,

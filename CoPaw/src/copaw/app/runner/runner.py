@@ -77,9 +77,6 @@ class AgentRunner(Runner):
         self._workspace: Any = None  # Workspace instance for control commands
         self.memory_manager: BaseMemoryManager | None = None
         self._task_tracker = task_tracker  # Task tracker for background tasks
-        self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
-        self._sandbox_last_activity = 0.0  # Last query timestamp
-        self._sandbox_in_use = False  # True while query_handler is running
 
     def set_chat_manager(self, chat_manager):
         """Set chat manager for auto-registration.
@@ -104,130 +101,6 @@ class AgentRunner(Runner):
             workspace: Workspace instance
         """
         self._workspace = workspace
-
-    # ---- Sandbox lifecycle ------------------------------------------------
-
-    def _init_sandbox(self) -> None:
-        """Create and start a per-workspace sandbox container."""
-        import threading
-
-        try:
-            from agentscope_runtime.sandbox.box.sandbox import Sandbox
-
-            sandbox = Sandbox(
-                workspace_dir=str(
-                    self.workspace_dir if self.workspace_dir else WORKING_DIR
-                ),
-            )
-            sandbox.__enter__()
-            self._sandbox = sandbox
-            self._sandbox_last_activity = time.time()
-            logger.info(
-                "Sandbox ready for agent %s (container: %s)",
-                self.agent_id,
-                sandbox.sandbox_id,
-            )
-            # Start background TTL monitor
-            threading.Thread(
-                target=self._sandbox_ttl_monitor,
-                daemon=True,
-                name=f"sandbox-ttl-{self.agent_id}",
-            ).start()
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.error(
-                "Failed to start sandbox for agent %s: %s",
-                self.agent_id,
-                exc,
-            )
-
-    def _sandbox_ttl_monitor(self) -> None:
-        """Background thread: destroy sandbox when idle > TTL."""
-        import os as _os
-
-        ttl = int(_os.getenv("COPAW_SANDBOX_TTL", "300"))
-        check_interval = max(ttl // 4, 15)
-
-        while self._sandbox is not None:
-            time.sleep(check_interval)
-
-            # Renew while a query is running (TTL/2 cadence is guaranteed
-            # because check_interval <= TTL/4).
-            if self._sandbox_in_use:
-                self._sandbox_last_activity = time.time()
-                continue
-
-            idle = time.time() - self._sandbox_last_activity
-            if idle >= ttl:
-                logger.info(
-                    "Sandbox TTL expired for agent %s (idle %.0fs), "
-                    "destroying container.",
-                    self.agent_id,
-                    idle,
-                )
-                self._destroy_sandbox()
-                break
-
-    def _destroy_sandbox(self) -> None:
-        """Stop and release the sandbox container."""
-        if self._sandbox is not None:
-            try:
-                self._sandbox.__exit__(None, None, None)
-            except Exception as exc:  # pylint: disable=broad-except
-                logger.warning(
-                    "Error stopping sandbox for agent %s: %s",
-                    self.agent_id,
-                    exc,
-                )
-            self._sandbox = None
-
-    async def _ensure_sandbox(self) -> None:
-        """Lazily init sandbox on first query, or recreate after TTL/kill."""
-        import os
-        if os.getenv("COPAW_SANDBOX_ENABLED", "").lower() not in ("1", "true"):
-            return
-
-        # Fast check: if sandbox exists, verify container is still alive.
-        if self._sandbox is not None:
-            alive = await asyncio.to_thread(self._is_container_alive)
-            if alive:
-                return
-            logger.warning(
-                "Sandbox container dead for agent %s, recreating...",
-                self.agent_id,
-            )
-            self._destroy_sandbox()
-
-        logger.info("Starting sandbox for agent %s...", self.agent_id)
-        await asyncio.to_thread(self._init_sandbox)
-
-    def _is_container_alive(self) -> bool:
-        """Check if the sandbox container is still running (fast Docker API)."""
-        try:
-            info = self._sandbox.get_info()
-            if not info:
-                return False
-            # get_info returns a dict with container details
-            container_id = info.get("container_id")
-            if not container_id:
-                return False
-            status = self._sandbox.manager_api.client.get_status(container_id)
-            return status == "running"
-        except Exception:
-            return False
-
-    def stop_sandbox(self) -> None:
-        """Stop the sandbox container if running."""
-        if self._sandbox is not None:
-            try:
-                self._sandbox.__exit__(None, None, None)
-                logger.info("Sandbox stopped for agent %s", self.agent_id)
-            except Exception as exc:  # pylint: disable=broad-except
-                logger.warning(
-                    "Error stopping sandbox for agent %s: %s",
-                    self.agent_id,
-                    exc,
-                )
-            self._sandbox = None
 
     _APPROVAL_TIMEOUT_SECONDS = TOOL_GUARD_APPROVAL_TIMEOUT_SECONDS
 
@@ -333,16 +206,6 @@ class AgentRunner(Runner):
         """
         Handle agent query.
         """
-        # Lazy sandbox init: create container on first query, or recreate
-        # after TTL expiry.
-        await self._ensure_sandbox()
-        self._sandbox_in_use = True
-        self._sandbox_last_activity = time.time()
-
-        # Set sandbox in context so shell tools can use it.
-        from ...config.context import set_current_sandbox
-        set_current_sandbox(self._sandbox)
-
         logger.debug(
             f"AgentRunner.query_handler called: agent_id={self.agent_id}, "
             f"msgs={msgs}, request={request}",
@@ -544,10 +407,6 @@ class AgentRunner(Runner):
                 ) + e.args[1:]
             raise
         finally:
-            # Release sandbox in-use flag and refresh TTL.
-            self._sandbox_in_use = False
-            self._sandbox_last_activity = time.time()
-
             if agent is not None and session_state_loaded:
                 await self.session.save_session_state(
                     session_id=session_id,

@@ -1,22 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Context variables for agent workspace directory and sandbox.
+"""Context variable for agent workspace directory.
 
-This module provides context variables to pass the agent's workspace
-directory and sandbox instance to tool functions.
+This module provides a context variable to pass the agent's workspace
+directory to tool functions, allowing them to resolve relative paths
+correctly in a multi-agent environment.
 """
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
 
 # Context variable to store the current agent's workspace directory
 current_workspace_dir: ContextVar[Path | None] = ContextVar(
     "current_workspace_dir",
-    default=None,
-)
-
-# Context variable to store the current agent's sandbox instance
-current_sandbox: ContextVar[Any] = ContextVar(
-    "current_sandbox",
     default=None,
 )
 
@@ -39,11 +33,26 @@ def set_current_workspace_dir(workspace_dir: Path | None) -> None:
     current_workspace_dir.set(workspace_dir)
 
 
-def get_current_sandbox() -> Any:
-    """Get the current agent's sandbox instance from context."""
-    return current_sandbox.get()
+# Context variable to store the recent_max_bytes limit
+current_recent_max_bytes: ContextVar[int | None] = ContextVar(
+    "current_recent_max_bytes",
+    default=None,
+)
 
 
-def set_current_sandbox(sandbox: Any) -> None:
-    """Set the current agent's sandbox instance in context."""
-    current_sandbox.set(sandbox)
+def get_current_recent_max_bytes() -> int | None:
+    """Get the current agent's recent_max_bytes limit from context.
+
+    Returns:
+        Byte limit for recent tool output truncation, or None if not set.
+    """
+    return current_recent_max_bytes.get()
+
+
+def set_current_recent_max_bytes(max_bytes: int | None) -> None:
+    """Set the current agent's recent_max_bytes limit in context.
+
+    Args:
+        max_bytes: Byte limit for recent tool output truncation.
+    """
+    current_recent_max_bytes.set(max_bytes)

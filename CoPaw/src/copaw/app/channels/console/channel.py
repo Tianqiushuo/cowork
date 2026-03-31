@@ -580,7 +580,6 @@ class ConsoleChannel(BaseChannel):
     ) -> None:
         """
         Send content parts — prints to stdout and pushes to frontend store.
-        If meta contains wecom info, also forward to wecom channel.
         """
         self._print_parts(parts)
         sid = (meta or {}).get("session_id")
@@ -588,23 +587,6 @@ class ConsoleChannel(BaseChannel):
             body = self._parts_to_text(parts, meta)
             if body.strip():
                 await push_store_append(sid, body.strip())
-
-        # Forward to wecom channel if this is a wecom session
-        m = meta or {}
-        if m.get("wecom_chatid") or m.get("wecom_frame"):
-            logger.info(f"Detected wecom session, attempting to forward. meta={m}")
-            if self._workspace and hasattr(self._workspace, "channel_manager"):
-                wecom_channel = await self._workspace.channel_manager.get_channel("wecom")
-                logger.info(f"Got wecom_channel: {wecom_channel}, enabled: {wecom_channel.enabled if wecom_channel else None}")
-                if wecom_channel and wecom_channel.enabled:
-                    try:
-                        logger.info(f"Forwarding to wecom: to_handle={to_handle}, parts={len(parts)}")
-                        await wecom_channel.send_content_parts(to_handle, parts, meta)
-                        logger.info("Successfully forwarded to wecom")
-                    except Exception as e:
-                        logger.warning(f"Failed to forward to wecom: {e}", exc_info=True)
-            else:
-                logger.warning(f"Cannot forward: workspace={self._workspace}, has_channel_manager={hasattr(self._workspace, 'channel_manager') if self._workspace else False}")
 
     # ── lifecycle ───────────────────────────────────────────────────
 

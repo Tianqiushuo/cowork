@@ -5,7 +5,6 @@
 
 import asyncio
 import locale
-import logging
 import os
 import signal
 import subprocess
@@ -19,8 +18,6 @@ from agentscope.tool import ToolResponse
 
 from ...constant import WORKING_DIR
 from ...config.context import get_current_workspace_dir
-
-logger = logging.getLogger(__name__)
 
 
 def _kill_process_tree_win32(pid: int) -> None:
@@ -208,63 +205,6 @@ async def execute_shell_command(
     """
 
     cmd = (command or "").strip()
-
-    # Route through sandbox container when enabled.
-    if os.getenv("COPAW_SANDBOX_ENABLED", "").lower() in ("1", "true"):
-        from ...config.context import get_current_sandbox, set_current_sandbox
-
-        sandbox = get_current_sandbox()
-        if sandbox is None:
-            return ToolResponse(
-                content=[
-                    TextBlock(
-                        type="text",
-                        text="Sandbox is not available. Shell execution "
-                        "is disabled for security.",
-                    )
-                ],
-            )
-
-        for attempt in range(2):
-            try:
-                raw = await asyncio.to_thread(
-                    sandbox.call_tool, "run_shell_command", {"command": cmd},
-                )
-                text_parts = []
-                if isinstance(raw, dict):
-                    for item in raw.get("content", []):
-                        if isinstance(item, dict) and "text" in item:
-                            text_parts.append(item["text"])
-                text = "\n".join(text_parts) if text_parts else str(raw)
-                return ToolResponse(
-                    content=[TextBlock(type="text", text=text)],
-                )
-            except Exception as exc:
-                if attempt == 0:
-                    # Container may be dead. Destroy and recreate.
-                    logger.warning(
-                        "Sandbox call failed, recreating: %s", exc,
-                    )
-                    from ...app.runner._sandbox_recovery import (
-                        recover_sandbox,
-                    )
-                    sandbox = await recover_sandbox()
-                    if sandbox is None:
-                        return ToolResponse(
-                            content=[
-                                TextBlock(
-                                    type="text",
-                                    text=f"Sandbox error: {exc}",
-                                )
-                            ],
-                        )
-                    set_current_sandbox(sandbox)
-                    continue
-                return ToolResponse(
-                    content=[
-                        TextBlock(type="text", text=f"Sandbox error: {exc}")
-                    ],
-                )
 
     # Use current workspace_dir from context, fallback to WORKING_DIR
     if cwd is not None:
