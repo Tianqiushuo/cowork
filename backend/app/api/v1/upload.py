@@ -1,5 +1,5 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
-import requests
+import httpx
 from datetime import datetime
 
 router = APIRouter(prefix="/upload", tags=["upload"])
@@ -30,7 +30,8 @@ async def upload_image(file: UploadFile = File(...)):
         "fileName": file_name,
     }
 
-    response = requests.post(UPLOAD_CONFIG["upload_url"], files=files, data=data, timeout=60)
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(UPLOAD_CONFIG["upload_url"], files=files, data=data)
 
     if response.status_code != 200:
         raise HTTPException(status_code=500, detail="上传失败")

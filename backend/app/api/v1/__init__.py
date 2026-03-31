@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, internal, internal_scheduled_tasks, upload
+from app.api.v1 import auth, upload, internal, internal_scheduled_tasks
 from app.api.v1.admin import templates, hrm_sys_user_controller, hrm_sys_dept_controller, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
 from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons, hrm_sys_dept_controller as user_hrm_sys_dept_controller
 
