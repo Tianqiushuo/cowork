@@ -4,6 +4,13 @@ export interface Template {
   description: string | null;
   avatar_url: string | null;
   category: string | null;
+  app_category: string | null;
+  app_tags: string[] | null;
+  app_icon_url: string | null;
+  display_order: number | null;
+  app_link: string | null;
+  welcome_content: string | null;
+  example_questions: Array<Record<string, unknown>> | null;
   status: string;
   usage_mode: string;
   current_version: number;
