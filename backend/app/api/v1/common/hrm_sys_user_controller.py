@@ -41,3 +41,4 @@ async def disable_user(
 ):
     await UserService(db).disable_user(user_id)
     return {"message": "ok"}
+

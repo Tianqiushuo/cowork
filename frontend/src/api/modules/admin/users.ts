@@ -9,9 +9,9 @@ export const adminUsersApi = {
     });
     if (role) params.set('role', role);
     if (keyword?.trim()) params.set('keyword', keyword.trim());
-    return get<PaginatedData<User>>(`/admin/hrm-sys-user?${params.toString()}`);
+    return get<PaginatedData<User>>(`/common/hrm-sys-user?${params.toString()}`);
   },
   updateRole: (id: number, data: { role: 'admin' | 'user' }) =>
-    put<User>(`/admin/hrm-sys-user/${id}/role`, data),
-  disable: (id: number) => put<void>(`/admin/hrm-sys-user/${id}/disable`),
+    put<User>(`/common/hrm-sys-user/${id}/role`, data),
+  disable: (id: number) => put<void>(`/common/hrm-sys-user/${id}/disable`),
 };

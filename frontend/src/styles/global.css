@@ -11,3 +11,29 @@ html, body, #root {
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
+
+/* 响应式布局变量：桌面默认，小屏覆盖（Plaza / UserLayout 等共用） */
+:root {
+  --dc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --dc-header-pad-x: 24px;
+  --dc-content-pad-x: 24px;
+  --dc-content-pad-y: 24px;
+  --dc-plaza-gap: 16px;
+  --dc-plaza-title-fs: 22px;
+  --dc-plaza-title-lh: 1.35;
+  --dc-plaza-card-radius: 12px;
+  --dc-plaza-avatar-size: 32px;
+  --dc-plaza-meta-gap: 12px;
+}
+
+@media (max-width: 767px) {
+  :root {
+    --dc-header-pad-x: 12px;
+    --dc-content-pad-x: 12px;
+    --dc-content-pad-y: 16px;
+    --dc-plaza-gap: 12px;
+    --dc-plaza-title-fs: clamp(1.125rem, 4.5vw, 1.375rem);
+    --dc-plaza-avatar-size: 28px;
+    --dc-plaza-meta-gap: 10px;
+  }
+}

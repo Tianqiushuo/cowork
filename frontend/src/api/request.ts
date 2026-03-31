@@ -37,7 +37,7 @@ function getRefreshToken(): string | null {
   }
 }
 
-export type RequestOptions = { accessToken?: string };
+export type RequestOptions = { accessToken?: string; signal?: AbortSignal };
 
 export function buildHeaders(
   method: string,
@@ -100,11 +100,15 @@ async function handleRefresh(): Promise<boolean> {
 async function request<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
   const url = getApiUrl(path);
   const isFormData = body instanceof FormData;
-  const res = await fetch(url, {
+  const fetchInit: RequestInit = {
     method,
     headers: buildHeaders(method, isFormData, opts?.accessToken ?? undefined),
     body: isFormData ? body : (body ? JSON.stringify(body) : undefined),
-  });
+  };
+  if (opts?.signal) {
+    fetchInit.signal = opts.signal;
+  }
+  const res = await fetch(url, fetchInit);
 
   // Handle 401 with token refresh
   if (res.status === 401) {

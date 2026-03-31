@@ -42,7 +42,11 @@
     "collect": "Collect",
     "collected": "Collected",
     "collect_success": "Collected, added to My Workspaces",
-    "collect_fail": "Collection failed"
+    "collect_fail": "Collection failed",
+    "load_fail": "Failed to load",
+    "no_description": "No description",
+    "create_workspace_fail": "Failed to create workspace",
+    "all": "All"
   },
   "chat": {
     "new_session": "New Chat",

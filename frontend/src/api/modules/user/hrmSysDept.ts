@@ -9,5 +9,5 @@ export interface HrmSysDeptOrgNode {
 }
 
 export const userHrmSysDeptApi = {
-  getOrgTree: () => get<HrmSysDeptOrgNode[]>('/user/hrm-sys-dept/org-tree'),
+  getOrgTree: () => get<HrmSysDeptOrgNode[]>('/common/hrm-sys-dept/org-tree'),
 };

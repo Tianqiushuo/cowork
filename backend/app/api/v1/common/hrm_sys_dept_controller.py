@@ -17,3 +17,4 @@ async def get_hrm_org_tree_for_user(
     """HRM 部门组织树（只读），供分享工作区等场景选择部门。"""
     tree = await HrmSysDeptService(db).get_org_tree()
     return [HrmDeptOrgNodeResponse.model_validate(n) for n in tree]
+

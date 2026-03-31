@@ -42,7 +42,11 @@
     "collect": "收藏",
     "collected": "已收藏",
     "collect_success": "收藏成功，已添加到我的工作区",
-    "collect_fail": "收藏失败"
+    "collect_fail": "收藏失败",
+    "load_fail": "加载失败",
+    "no_description": "暂无描述",
+    "create_workspace_fail": "创建工作区失败",
+    "all": "全部"
   },
   "chat": {
     "new_session": "新建会话",

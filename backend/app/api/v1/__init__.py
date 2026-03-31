@@ -1,16 +1,27 @@
 from fastapi import APIRouter
 from app.api.v1 import auth, upload, internal, internal_scheduled_tasks
-from app.api.v1.admin import templates, hrm_sys_user_controller, hrm_sys_dept_controller, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
-from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons, hrm_sys_dept_controller as user_hrm_sys_dept_controller
+from app.api.v1.common import (
+    sys_dict_controller,
+    hrm_sys_user_controller,
+    hrm_sys_dept_controller as user_hrm_sys_dept_controller,
+)
+from app.api.v1.admin import templates, hrm_sys_dept_controller, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
+from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
 api_router.include_router(upload.router)
 
+# Common routes
+common_router = APIRouter(prefix="/common", tags=["common"])
+common_router.include_router(sys_dict_controller.router)
+common_router.include_router(hrm_sys_user_controller.router)
+common_router.include_router(user_hrm_sys_dept_controller.router)
+api_router.include_router(common_router)
+
 # Admin routes
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 admin_router.include_router(templates.router)
-admin_router.include_router(hrm_sys_user_controller.router)
 admin_router.include_router(hrm_sys_dept_controller.router)
 admin_router.include_router(models.router)
 admin_router.include_router(models.model_entries_router)
@@ -37,7 +48,6 @@ user_router.include_router(workspace_mcps.router)
 user_router.include_router(workspace_files.router)
 user_router.include_router(workspace_config.router)
 user_router.include_router(user_reviews.router)
-user_router.include_router(user_hrm_sys_dept_controller.router)
 user_router.include_router(workspace_channels.router)
 user_router.include_router(workspace_crons.router)
 api_router.include_router(user_router)

@@ -1,0 +1,122 @@
+.plaza {
+  --plaza-gap: var(--dc-plaza-gap, 16px);
+  --plaza-title-fs: var(--dc-plaza-title-fs, 22px);
+  --plaza-title-lh: var(--dc-plaza-title-lh, 1.35);
+  --plaza-card-radius: var(--dc-plaza-card-radius, 12px);
+  --plaza-avatar-size: var(--dc-plaza-avatar-size, 32px);
+  --plaza-meta-gap: var(--dc-plaza-meta-gap, 12px);
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.title {
+  font-size: var(--plaza-title-fs);
+  line-height: var(--plaza-title-lh);
+  margin-bottom: var(--plaza-gap) !important;
+  word-break: break-word;
+}
+
+.tabsWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: var(--plaza-gap);
+}
+
+.tabBtn {
+  border-radius: 8px;
+}
+
+.tabBtnActive {
+  box-shadow: 0 4px 10px rgb(22 119 255 / 18%);
+}
+
+.grid {
+  width: 100%;
+}
+
+/* 与全局 --dc-plaza-gap 对齐：用 gutter 变量需通过 style 注入，此处仅保证换行间距 */
+.grid :global(.ant-row) {
+  row-gap: var(--plaza-gap);
+}
+
+.card {
+  border-radius: var(--plaza-card-radius);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.card :global(.ant-card-body) {
+  flex: 1;
+  min-height: 0;
+}
+
+.card :global(.ant-card-meta) {
+  align-items: flex-start;
+  gap: var(--plaza-meta-gap);
+}
+
+.card :global(.ant-card-meta-avatar) {
+  padding-inline-end: 0;
+}
+
+.card :global(.ant-card-meta-title) {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.card :global(.ant-card-actions) {
+  flex-wrap: wrap;
+}
+
+.card :global(.ant-card-actions > li) {
+  flex: 1 1 auto;
+  min-width: min(100%, 140px);
+}
+
+@media (max-width: 575px) {
+  .tabsWrap {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+
+  .tabBtn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .card :global(.ant-card-actions) {
+    flex-direction: column;
+  }
+
+  .card :global(.ant-card-actions > li) {
+    width: 100% !important;
+    min-width: 100%;
+    border-inline-end: 0 !important;
+    border-bottom: 1px solid var(--ant-color-split, #f0f0f0);
+  }
+
+  .card :global(.ant-card-actions > li:last-child) {
+    border-bottom: 0;
+  }
+}
+
+.avatarIcon {
+  font-size: var(--plaza-avatar-size) !important;
+  color: var(--ant-color-primary, #1677ff);
+}
+
+.starCollected {
+  color: var(--ant-color-warning, #faad14);
+}
+
+.loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 40vh;
+  padding-bottom: var(--dc-safe-bottom, 0);
+}
