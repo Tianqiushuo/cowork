@@ -6,6 +6,7 @@ logs/
 # Frontend build output (built on server / CI; do not commit)
 frontend/dist/
 frontend/node_modules/
+frontend/tsconfig.tsbuildinfo
 
 # CoPaw: setuptools metadata (pip install -e / build; must not be committed)
 CoPaw/src/copaw.egg-info/
