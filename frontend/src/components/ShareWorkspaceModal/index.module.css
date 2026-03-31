@@ -1,0 +1,19 @@
+/* 必填星号不占排版宽度，避免与选填项标签右边界错位 */
+.form :global(.ant-form-item-label) {
+  padding-inline-start: 12px;
+}
+
+.form :global(.ant-form-item-label > label) {
+  position: relative;
+}
+
+.form :global(.ant-form-item-label > label.ant-form-item-required::before) {
+  position: absolute;
+  display: inline-block;
+  margin-inline-end: 0 !important;
+  /* 相对标签左缘向左收出整块 * 的宽度，再留 6px 空隙，避免与右对齐文字叠在一起 */
+  inset-inline-start: 0;
+  transform: translateX(calc(-100% - 6px));
+  top: 0.35em;
+  line-height: 1;
+}
