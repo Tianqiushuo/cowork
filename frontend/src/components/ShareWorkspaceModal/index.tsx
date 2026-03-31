@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Modal, Form, Input, Radio, Select, InputNumber, Space, Button, message } from 'antd';
+import { Modal, Form, Input, Select, InputNumber, Space, Button, message } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import ImageUpload from '@/components/ImageUpload';
 import { userReviewsApi } from '@/api/modules/user/reviews';
+import styles from './index.module.css';
 
 interface ShareWorkspaceModalProps {
   open: boolean;
@@ -17,16 +18,36 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
-  const [scopeType, setScopeType] = useState<string>('department');
+  /** 标签列约 5 个汉字宽；输入区占满剩余宽度 */
+  const formItemLayout = {
+    labelCol: { flex: '0 0 6em' },
+    wrapperCol: { flex: 1, minWidth: 0 },
+  } as const;
+
+  /** 弹框整体不超过视口 80%，仅中间区域滚动，标题与底部按钮固定 */
+  const modalStyles = {
+    content: {
+      maxHeight: '80vh',
+      display: 'flex',
+      flexDirection: 'column' as const,
+      overflow: 'hidden',
+    },
+    body: {
+      flex: 1,
+      minHeight: 0,
+      overflowY: 'auto' as const,
+      /* 首行与标题区留白加大；右侧与滚动条留出间距（antd 默认约 24px） */
+      paddingTop: 32,
+      paddingRight: 32,
+    },
+  };
 
   useEffect(() => {
     if (open) {
       form.setFieldsValue({
         name: workspaceName || '',
-        suggested_scope_type: 'department',
         app_tags: ['智能问数'],
       });
-      setScopeType('department');
     }
   }, [open, workspaceName, form]);
 
@@ -37,6 +58,7 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
       await userReviewsApi.submit({
         workspace_id: workspaceId,
         ...values,
+        suggested_scope_type: 'department',
       });
       message.success(t('workspace.share_success'));
       form.resetFields();
@@ -52,14 +74,28 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
 
   return (
     <Modal
-      title={t('workspace.share_title')}
+      title={
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>{t('workspace.share_title')}</span>
+        </div>
+      }
       open={open}
       onOk={handleSubmit}
       onCancel={onClose}
       confirmLoading={loading}
-      width={520}
+      width={720}
+      styles={modalStyles}
+      centered
     >
-      <Form form={form} layout="vertical">
+      <Form
+        className={styles.form}
+        form={form}
+        layout="horizontal"
+        labelAlign="right"
+        colon={false}
+        labelWrap
+        {...formItemLayout}
+      >
         <Form.Item
           name="name"
           label={t('workspace.template_name')}
@@ -103,11 +139,11 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
           <Input placeholder="https://..." />
         </Form.Item>
 
-        <Form.Item name="welcome_content" label="欢迎页内容">
-          <Input.TextArea rows={4} placeholder="支持 Markdown 格式，新对话时展示" />
+        <Form.Item name="welcome_content" label="欢迎内容">
+          <Input.TextArea rows={4} placeholder="欢迎页内容 支持 Markdown 格式，新对话时展示" />
         </Form.Item>
 
-        <Form.Item label="示例问题（最多6个）">
+        <Form.Item label="示例问题">
           <Form.List name="example_questions">
             {(fields, { add, remove }) => (
               <>
@@ -124,7 +160,7 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
                 ))}
                 {fields.length < 6 && (
                   <Button type="dashed" onClick={() => add()} block>
-                    添加示例问题
+                    添加示例问题（最多6个）
                   </Button>
                 )}
               </>
@@ -132,22 +168,13 @@ export default function ShareWorkspaceModal({ open, workspaceId, workspaceName, 
           </Form.List>
         </Form.Item>
 
-        <Form.Item name="suggested_scope_type" label={t('workspace.visible_scope')}>
-          <Radio.Group onChange={(e) => setScopeType(e.target.value)}>
-            <Radio value="all">{t('workspace.scope_all')}</Radio>
-            <Radio value="department">{t('workspace.scope_department')}</Radio>
-          </Radio.Group>
+        <Form.Item
+          name="suggested_scope_ids"
+          label={t('workspace.select_departments')}
+          rules={[{ required: true, message: '请选择部门' }]}
+        >
+          <DepartmentTreeSelect />
         </Form.Item>
-
-        {scopeType === 'department' && (
-          <Form.Item
-            name="suggested_scope_ids"
-            label={t('workspace.select_departments')}
-            rules={[{ required: true, message: '请选择部门' }]}
-          >
-            <DepartmentTreeSelect />
-          </Form.Item>
-        )}
       </Form>
     </Modal>
   );

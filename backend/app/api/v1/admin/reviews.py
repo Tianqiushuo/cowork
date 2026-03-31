@@ -48,6 +48,15 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
         suggested_scope_ids=review.suggested_scope_ids,
         submitter_name=submitter.name if submitter else None,
         workspace_name=workspace.name if workspace else None,
+        name=review.name,
+        description=review.description,
+        app_category=review.app_category,
+        app_tags=review.app_tags,
+        app_icon_url=review.app_icon_url,
+        display_order=review.display_order,
+        app_link=review.app_link,
+        welcome_content=review.welcome_content,
+        example_questions=review.example_questions,
     )
 
 
@@ -68,8 +77,8 @@ async def approve_review(review_id: int, body: ReviewApproveRequest,
     submitter = user_result.scalar_one_or_none()
 
     # 创建模板
-    template_name = review.config_snapshot.get('workspace_name') or workspace.name if workspace else f"模板 #{review.id}"
-    template_desc = review.config_snapshot.get('workspace_description') or workspace.description if workspace else ""
+    template_name = review.name or review.config_snapshot.get('workspace_name') or (workspace.name if workspace else f"模板 #{review.id}")
+    template_desc = review.description or review.config_snapshot.get('workspace_description') or (workspace.description if workspace else "")
 
     # 在描述中添加来源信息
     if submitter:
@@ -79,6 +88,15 @@ async def approve_review(review_id: int, body: ReviewApproveRequest,
         org_id=review.org_id,
         name=template_name,
         description=template_desc,
+        avatar_url=review.app_icon_url,
+        category=review.app_category,
+        app_category=review.app_category,
+        app_tags=review.app_tags,
+        app_icon_url=review.app_icon_url,
+        display_order=review.display_order,
+        app_link=review.app_link,
+        welcome_content=review.welcome_content,
+        example_questions=review.example_questions,
         creator_id=review.submitter_id,
         creator_type='user',
         status='published',

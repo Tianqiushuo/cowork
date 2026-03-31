@@ -59,6 +59,15 @@ class ReviewDetailResponse(ReviewResponse):
     suggested_scope_ids: list | None = None
     submitter_name: str | None = None
     workspace_name: str | None = None
+    name: str | None = None
+    description: str | None = None
+    app_category: str | None = None
+    app_tags: list[str] | None = None
+    app_icon_url: str | None = None
+    display_order: int | None = None
+    app_link: str | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None
 
 
 class ReviewApproveRequest(BaseModel):
