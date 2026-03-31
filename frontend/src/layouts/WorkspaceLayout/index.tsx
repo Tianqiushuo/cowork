@@ -4,8 +4,9 @@ import { Layout, Menu, Typography, Spin, Button } from 'antd';
 import {
   MessageOutlined, FolderOutlined, AppstoreOutlined, ApiOutlined,
   SettingOutlined, RobotOutlined, DatabaseOutlined, TeamOutlined,
-  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined,
+  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined, MenuOutlined,
 } from '@ant-design/icons';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import type { Workspace } from '@/api/types';
@@ -40,6 +41,8 @@ export default function WorkspaceLayout() {
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loading, setLoading] = useState(true);
+  const isMobile = useIsMobile();
+  const [siderCollapsed, setSiderCollapsed] = useState(true);
 
   useEffect(() => {
     workspacesApi.getWorkspace(wid)
@@ -77,6 +80,11 @@ export default function WorkspaceLayout() {
     <Layout style={{ height: '100vh' }}>
       <Sider
         width={240}
+        collapsible
+        collapsed={isMobile ? siderCollapsed : false}
+        collapsedWidth={isMobile ? 0 : 80}
+        trigger={null}
+        breakpoint="md"
         style={{
           background: '#fff',
           borderRight: '1px solid #f0f0f0',
@@ -111,7 +119,20 @@ export default function WorkspaceLayout() {
           style={{ border: 'none', flex: 1, overflow: 'auto' }}
         />
       </Sider>
-      <Content style={{ overflow: 'auto', background: '#f5f5f5' }}>
+      <Content style={{ overflow: 'auto', background: '#f5f5f5', position: 'relative' }}>
+        {isMobile && (
+          <Button
+            type="primary"
+            icon={<MenuOutlined />}
+            onClick={() => setSiderCollapsed(!siderCollapsed)}
+            style={{
+              position: 'fixed',
+              top: 16,
+              left: 16,
+              zIndex: 1000,
+            }}
+          />
+        )}
         <Outlet context={{ workspaceId: wid, workspace } satisfies WorkspaceContext} />
       </Content>
     </Layout>

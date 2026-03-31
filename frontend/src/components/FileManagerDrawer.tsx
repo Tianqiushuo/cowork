@@ -3,6 +3,7 @@ import { UploadOutlined, ReloadOutlined, FileOutlined, FolderOutlined, DownloadO
 import { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { workspaceFilesApi } from '@/api/modules/user/workspaceFiles';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -27,6 +28,7 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
   const [newName, setNewName] = useState('');
   const [mkdirVisible, setMkdirVisible] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     if (open) {
@@ -215,7 +217,7 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
         placement="right"
         onClose={onClose}
         open={open}
-        width={window.innerWidth > 768 ? 600 : '100%'}
+        width={isMobile ? '100%' : 600}
         extra={
           <Space size={8}>
             <Button size="small" icon={<FolderOutlined />} onClick={handleCreateFolder}>
@@ -341,7 +343,7 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
             )}
           </Space>
         ) : null}
-        width={800}
+        width={isMobile ? '100%' : 800}
       >
         {previewType === 'image' ? (
           <Image src={previewContent} style={{ maxWidth: '100%' }} />

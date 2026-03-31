@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { message, Space, Button } from 'antd';
 import { FolderOutlined } from '@ant-design/icons';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import {
   AgentScopeRuntimeWebUI,
   type IAgentScopeRuntimeWebUIRef,
@@ -73,6 +74,7 @@ export default function WorkspaceChatPage() {
   const sessionIdMap = useRef<Map<string, number>>(new Map());
   const sessionApi = useMemo(() => new PlatformSessionApi(workspaceId), [workspaceId]);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     sessionApi.setChatRef(chatRef);
@@ -228,13 +230,13 @@ export default function WorkspaceChatPage() {
   }, [workspaceId, sessionApi, persistStreamSession]);
 
   const headerExtra = useMemo(() => (
-    <Space size={8}>
+    <Space size={isMobile ? 4 : 8}>
       <Button size="small" icon={<FolderOutlined />} onClick={() => setFileDrawerOpen(true)}>
-        文件
+        {!isMobile && '文件'}
       </Button>
       <ModelSelector wid={workspaceId} />
     </Space>
-  ), [workspaceId]);
+  ), [workspaceId, isMobile]);
 
   const options = useMemo((): IAgentScopeRuntimeWebUIOptions => ({
     theme: { rightHeader: headerExtra },
