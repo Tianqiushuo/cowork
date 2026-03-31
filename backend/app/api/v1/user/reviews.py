@@ -92,6 +92,15 @@ async def submit_review(
         mcp_snapshots=mcp_snapshots,
         suggested_scope_type=data.suggested_scope_type,
         suggested_scope_ids=data.suggested_scope_ids,
+        name=data.name,
+        description=data.description,
+        app_category=data.app_category,
+        app_tags=data.app_tags,
+        app_icon_url=data.app_icon_url,
+        display_order=data.display_order,
+        app_link=data.app_link,
+        welcome_content=data.welcome_content,
+        example_questions=data.example_questions,
         status='pending',
         created_at=datetime.utcnow()
     )

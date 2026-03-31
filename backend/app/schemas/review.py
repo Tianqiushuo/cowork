@@ -9,6 +9,13 @@ class SubmitReviewRequest(BaseModel):
     category: str | None = None
     suggested_scope_type: str = 'department'  # 'all' | 'department' | 'users'
     suggested_scope_ids: list[int] | None = None
+    app_category: str
+    app_tags: list[str]
+    app_icon_url: str
+    display_order: int | None = None
+    app_link: str | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None
 
 
 class UserReviewResponse(BaseModel):

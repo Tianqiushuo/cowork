@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, JSON
+from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, JSON, Integer
 from datetime import datetime
 from app.database import Base
 
@@ -20,4 +20,13 @@ class TemplateReview(Base):
     review_comment = Column(Text)
     result_template_id = Column(BigInteger)
     reviewed_at = Column(DateTime)
+    name = Column(String(200))
+    description = Column(Text)
+    app_category = Column(String(50))
+    app_tags = Column(JSON)
+    app_icon_url = Column(String(500))
+    display_order = Column(Integer)
+    app_link = Column(String(500))
+    welcome_content = Column(Text)
+    example_questions = Column(JSON)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

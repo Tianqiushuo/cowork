@@ -1,10 +1,11 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, internal, internal_scheduled_tasks
+from app.api.v1 import auth, internal, internal_scheduled_tasks, upload
 from app.api.v1.admin import templates, users, departments, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
 from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
+api_router.include_router(upload.router)
 
 # Admin routes
 admin_router = APIRouter(prefix="/admin", tags=["admin"])

@@ -12,6 +12,13 @@ class TemplateCreateRequest(BaseModel):
     skill_bindings: list[dict] = []
     mcp_bindings: list[dict] = []
     permissions: list[dict] = [{"grantee_type": "all", "grantee_id": "__ALL__"}]
+    app_category: str
+    app_tags: list[str]
+    app_icon_url: str
+    display_order: int | None = None
+    app_link: str | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None
 
 
 class TemplateUpdateRequest(BaseModel):
@@ -19,6 +26,13 @@ class TemplateUpdateRequest(BaseModel):
     description: str | None = None
     category: str | None = None
     avatar_url: str | None = None
+    app_category: str | None = None
+    app_tags: list[str] | None = None
+    app_icon_url: str | None = None
+    display_order: int | None = None
+    app_link: str | None = None
+    welcome_content: str | None = None
+    example_questions: list[dict] | None = None
 
 
 class TemplateResponse(BaseModel):
@@ -32,6 +46,13 @@ class TemplateResponse(BaseModel):
     current_version: int
     creator_id: int
     creator_type: str
+    app_category: str | None
+    app_tags: list[str] | None
+    app_icon_url: str | None
+    display_order: int | None
+    app_link: str | None
+    welcome_content: str | None
+    example_questions: list[dict] | None
     created_at: datetime
     updated_at: datetime
 

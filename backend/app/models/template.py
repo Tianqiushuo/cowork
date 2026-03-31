@@ -18,6 +18,13 @@ class PlazaTemplate(Base):
     usage_mode = Column(Enum('direct_only', 'collectible', 'both'), nullable=False, default='both')
     current_version = Column(Integer, nullable=False, default=0)
     expires_at = Column(DateTime)
+    app_category = Column(String(50))
+    app_tags = Column(JSON)
+    app_icon_url = Column(String(500))
+    display_order = Column(Integer)
+    app_link = Column(String(500))
+    welcome_content = Column(Text)
+    example_questions = Column(JSON)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
