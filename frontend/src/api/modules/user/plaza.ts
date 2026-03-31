@@ -7,6 +7,8 @@ export const plazaApi = {
       `/user/plaza/templates?page=${page}&page_size=${pageSize}`,
       opts,
     ),
+  listTemplatesAll: (opts?: RequestOptions) =>
+    get<Template[]>('/user/plaza/template-cards', opts),
   getTemplate: (id: number) =>
     get<TemplateDetail>(`/user/plaza/templates/${id}`),
 };

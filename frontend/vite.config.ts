@@ -16,6 +16,12 @@ export default defineConfig({
         target: `http://localhost:${process.env.PORT_BACKEND || 8000}`,
         changeOrigin: true,
       },
+      // 静态资源代理：/static/sundray-portal/... -> itminio.sangfor.com/sundray-portal/...
+      '/static/': {
+        target: 'http://itminio.sangfor.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/static\//, '/'),
+      },
     },
   },
 });

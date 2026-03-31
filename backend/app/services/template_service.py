@@ -1,13 +1,39 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime
-from app.models import PlazaTemplate, TemplateVersion, TemplateSkillBinding, TemplateMcpBinding, Permission
+from app.models import PlazaTemplate, TemplateVersion, TemplateSkillBinding, TemplateMcpBinding, Permission, BusinessWorkspace
 from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse, PublishVersionRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
 
 
 class TemplateService:
+    async def _with_collect_meta(self, org_id: int, templates: list[PlazaTemplate], user_id: int | None) -> list[TemplateResponse]:
+        collected_map: dict[int, int] = {}
+        if user_id is not None and templates:
+            template_ids = [t.id for t in templates]
+            collected_result = await self.db.execute(
+                select(BusinessWorkspace.id, BusinessWorkspace.source_template_id).where(
+                    BusinessWorkspace.org_id == org_id,
+                    BusinessWorkspace.user_id == user_id,
+                    BusinessWorkspace.type == 'personal_instance',
+                    BusinessWorkspace.status == 'active',
+                    BusinessWorkspace.source_template_id.in_(template_ids),
+                )
+            )
+            for workspace_id, source_template_id in collected_result.all():
+                if source_template_id is not None:
+                    collected_map[int(source_template_id)] = int(workspace_id)
+
+        items: list[TemplateResponse] = []
+        for t in templates:
+            payload = TemplateResponse.model_validate(t).model_dump()
+            ws_id = collected_map.get(int(t.id))
+            payload["is_collected"] = ws_id is not None
+            payload["collected_workspace_id"] = ws_id
+            items.append(TemplateResponse.model_validate(payload))
+        return items
+
     def __init__(self, db: AsyncSession):
         self.db = db
 
@@ -57,7 +83,14 @@ class TemplateService:
         await self.db.refresh(template)
         return TemplateResponse.model_validate(template)
 
-    async def list_templates(self, org_id: int, page: int = 1, page_size: int = 20, status: str = None) -> PaginatedData:
+    async def list_templates(
+        self,
+        org_id: int,
+        page: int = 1,
+        page_size: int = 20,
+        status: str = None,
+        user_id: int | None = None,
+    ) -> PaginatedData:
         query = select(PlazaTemplate).where(PlazaTemplate.org_id == org_id)
         if status:
             query = query.where(PlazaTemplate.status == status)
@@ -70,9 +103,18 @@ class TemplateService:
         # Paginate
         query = query.offset((page - 1) * page_size).limit(page_size)
         result = await self.db.execute(query)
-        items = [TemplateResponse.model_validate(t) for t in result.scalars().all()]
+        templates = result.scalars().all()
+        items = await self._with_collect_meta(org_id, templates, user_id)
 
         return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
+
+    async def list_templates_all(self, org_id: int, status: str = None, user_id: int | None = None) -> list[TemplateResponse]:
+        query = select(PlazaTemplate).where(PlazaTemplate.org_id == org_id)
+        if status:
+            query = query.where(PlazaTemplate.status == status)
+        result = await self.db.execute(query)
+        templates = result.scalars().all()
+        return await self._with_collect_meta(org_id, templates, user_id)
 
     async def get_template(self, template_id: int, org_id: int) -> TemplateDetailResponse:
         result = await self.db.execute(

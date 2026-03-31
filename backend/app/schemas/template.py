@@ -53,6 +53,8 @@ class TemplateResponse(BaseModel):
     app_link: str | None
     welcome_content: str | None
     example_questions: list[dict] | None
+    is_collected: bool = False
+    collected_workspace_id: int | None = None
     created_at: datetime
     updated_at: datetime
 

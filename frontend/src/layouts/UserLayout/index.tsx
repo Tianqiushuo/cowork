@@ -52,7 +52,11 @@ export default function UserLayout() {
   const contentStyle: CSSProperties = {
     padding: `var(--dc-content-pad-y, 24px) var(--dc-content-pad-x, 24px)`,
     paddingBottom: `calc(var(--dc-content-pad-y, 24px) + var(--dc-safe-bottom, 0px))`,
-    background: '#f5f5f5',
+    background: 'transparent',
+    backgroundImage: 'url(/static/sundray-portal/cowork/20260303/tmpw2z3v2kp_20260303091749.png)',
+    backgroundSize: 'cover',
+    backgroundPosition: 'center',
+    backgroundAttachment: 'fixed',
     minHeight: 'calc(100vh - 64px)',
   };
 
@@ -74,6 +78,9 @@ export default function UserLayout() {
             marginRight: isMobileNav ? 8 : 48,
             cursor: 'pointer',
             flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
             maxWidth: isMobileNav ? '42vw' : 'none',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -81,7 +88,22 @@ export default function UserLayout() {
           }}
           onClick={() => navigate('/user/plaza')}
         >
-          {t('app_name')}
+          <div
+            aria-hidden
+            style={{
+              width: isMobileNav ? 36 : 40,
+              height: isMobileNav ? 36 : 40,
+              flexShrink: 0,
+              backgroundImage: 'url(https://prm.epass.sundray.com/img/sun_logo.0e5960b7.png)',
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              backgroundPositionX: 0,
+              backgroundRepeat: 'no-repeat',
+            }}
+          />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {t('app_name')}
+          </span>
         </div>
         {!isMobileNav && (
           <Menu

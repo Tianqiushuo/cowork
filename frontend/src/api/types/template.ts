@@ -11,6 +11,8 @@ export interface Template {
   app_link: string | null;
   welcome_content: string | null;
   example_questions: Array<Record<string, unknown>> | null;
+  is_collected?: boolean;
+  collected_workspace_id?: number | null;
   status: string;
   usage_mode: string;
   current_version: number;
