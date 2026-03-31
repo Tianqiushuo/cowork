@@ -229,10 +229,7 @@ export default function WorkspaceChatPage() {
 
   const headerExtra = useMemo(() => (
     <Space size={8}>
-      <Button
-        icon={<FolderOutlined />}
-        onClick={() => setFileDrawerOpen(true)}
-      >
+      <Button size="small" icon={<FolderOutlined />} onClick={() => setFileDrawerOpen(true)}>
         文件
       </Button>
       <ModelSelector wid={workspaceId} />

@@ -217,8 +217,10 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
         open={open}
         width={window.innerWidth > 768 ? 600 : '100%'}
         extra={
-          <Space>
-            <Button icon={<FolderOutlined />} onClick={handleCreateFolder}>新建</Button>
+          <Space size={8}>
+            <Button size="small" icon={<FolderOutlined />} onClick={handleCreateFolder}>
+              新建
+            </Button>
             <Upload
               showUploadList={false}
               customRequest={async ({ file }) => {
@@ -231,9 +233,11 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
                 }
               }}
             >
-              <Button icon={<UploadOutlined />}>上传</Button>
+              <Button size="small" icon={<UploadOutlined />}>
+                上传
+              </Button>
             </Upload>
-            <Button icon={<ReloadOutlined />} onClick={loadFiles} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={loadFiles} />
           </Space>
         }
       >
