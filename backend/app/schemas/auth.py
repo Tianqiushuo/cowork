@@ -24,6 +24,7 @@ class RefreshRequest(BaseModel):
 class UserInfoResponse(BaseModel):
     id: int
     org_id: int
+    user_code: str | None = None
     name: str
     email: str | None
     role: str

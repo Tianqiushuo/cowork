@@ -40,8 +40,16 @@ class CoPawSyncException(AppException):
         super().__init__(50200, message)
 
 
+def _app_code_to_http_status(code: int | str) -> int:
+    try:
+        c = int(code)
+    except (TypeError, ValueError):
+        return 500
+    return max(100, min(599, c // 100))
+
+
 async def app_exception_handler(request: Request, exc: AppException):
     return JSONResponse(
-        status_code=exc.code // 100,
+        status_code=_app_code_to_http_status(exc.code),
         content={"code": exc.code, "message": exc.message, "data": exc.data},
     )

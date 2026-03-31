@@ -76,5 +76,5 @@ async def get_current_user(
 async def require_admin(principal: Principal = Depends(get_current_user)) -> Principal:
     from app.core.exceptions import ForbiddenException
     if principal.role != "admin":
-        raise ForbiddenException(40304, "仅管理员可操作")
+        raise ForbiddenException(message="仅管理员可操作", code=40304)
     return principal

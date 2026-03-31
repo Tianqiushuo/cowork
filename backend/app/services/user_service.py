@@ -8,6 +8,13 @@ from app.core.security import hash_password
 from app.core.exceptions import NotFoundException, ConflictException
 
 
+def _normalize_user_code(code: str | None) -> str | None:
+    if code is None:
+        return None
+    c = code.strip()
+    return c[:10] if c else None
+
+
 class UserService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -33,8 +40,17 @@ class UserService:
         existing = await self.db.execute(select(User).where(User.org_id == org_id, User.email == data.email))
         if existing.scalar_one_or_none():
             raise ConflictException(message="该邮箱已存在")
-        user = User(org_id=org_id, email=data.email, name=data.name, role=data.role, phone=data.phone,
-                    password_hash=hash_password(data.password), status='active', created_at=datetime.utcnow())
+        user = User(
+            org_id=org_id,
+            user_code=_normalize_user_code(data.user_code),
+            email=data.email,
+            name=data.name,
+            role=data.role,
+            phone=data.phone,
+            password_hash=hash_password(data.password),
+            status='active',
+            created_at=datetime.utcnow(),
+        )
         self.db.add(user)
         await self.db.flush()
         for dept_id in data.department_ids:
@@ -52,6 +68,8 @@ class UserService:
             raise NotFoundException("用户不存在")
         if data.name is not None:
             user.name = data.name
+        if data.user_code is not None:
+            user.user_code = _normalize_user_code(data.user_code)
         if data.phone is not None:
             user.phone = data.phone
         if data.role is not None:

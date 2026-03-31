@@ -8,6 +8,7 @@ class User(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     org_id = Column(BigInteger, nullable=False, index=True)
+    user_code = Column(String(10), nullable=True)
     email = Column(String(200), unique=True)
     phone = Column(String(20))
     name = Column(String(100), nullable=False)

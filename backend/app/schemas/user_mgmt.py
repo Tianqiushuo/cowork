@@ -5,6 +5,7 @@ from datetime import datetime
 class UserResponse(BaseModel):
     id: int
     org_id: int
+    user_code: str | None = None
     email: str | None
     phone: str | None
     name: str
@@ -23,12 +24,14 @@ class UserCreateRequest(BaseModel):
     name: str
     password: str
     role: str = "user"
+    code: str | None = None
     phone: str | None = None
     department_ids: list[int] = []
 
 
 class UserUpdateRequest(BaseModel):
     name: str | None = None
+    user_code: str | None = None
     phone: str | None = None
     role: str | None = None
     department_ids: list[int] | None = None

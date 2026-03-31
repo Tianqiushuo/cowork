@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     # Organization
     DEFAULT_ORG_ID: int = 1
 
+    # ── IDTrust OAuth2（浏览器走本系统的 GET /api/v1/auth/login_idt）────────
+    # 客户端凭证，须在 IDTrust 控制台登记与下方 PUBLIC 一致的 redirect_uri
+    IDT_CLIENT_ID: str = "2173430380"
+    IDT_CLIENT_SECRET: str = "1a1ebb6b433b29323fddd6597e84597b"
+    IDT_AUTH_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/authorize"
+    IDT_TOKEN_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/token"
+    IDT_USER_INFO_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/get_user_info"
+    # 第一步未带 state 时：OAuth redirect_uri = {本字段}/api/v1/auth/login_idt（须与控制台完全一致）
+    IDT_PUBLIC_API_BASE: str = "https://agent-sundray.atrust.sangfor.com"
+
     @property
     def database_url(self) -> str:
         return f"mysql+asyncmy://{self.MYSQL_USER}:{self.MYSQL_PASSWORD}@{self.MYSQL_HOST}:{self.MYSQL_PORT}/{self.MYSQL_DB}"
