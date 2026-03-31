@@ -69,7 +69,8 @@ export const useWorkspaceFiles = (workspaceId: number) => {
   const fetchFiles = async (latestEnabledFiles?: string[]) => {
     try {
       const enabled = Array.isArray(latestEnabledFiles) ? latestEnabledFiles : await fetchEnabledFiles();
-      const fileList = await workspaceFilesApi.list(workspaceId);
+      // 使用 core-files API 获取根目录核心文件
+      const fileList = await workspaceFilesApi.listCore(workspaceId);
       const sortedFiles = sortFilesByEnabled(fileList as unknown as MarkdownFile[], enabled);
       setFiles(sortedFiles);
       if (fileList.length > 0) {
@@ -95,7 +96,8 @@ export const useWorkspaceFiles = (workspaceId: number) => {
     setSelectedFile(file);
     setLoading(true);
     try {
-      const data = await workspaceFilesApi.read(workspaceId, file.filename);
+      // 使用 core-files API 读取核心文件
+      const data = await workspaceFilesApi.readCore(workspaceId, file.filename);
       setFileContent(data.content);
       setOriginalContent(data.content);
     } catch (error) {
@@ -110,7 +112,8 @@ export const useWorkspaceFiles = (workspaceId: number) => {
     if (!selectedFile) return;
     setLoading(true);
     try {
-      await workspaceFilesApi.write(workspaceId, selectedFile.filename, fileContent);
+      // 使用 core-files API 保存核心文件
+      await workspaceFilesApi.writeCore(workspaceId, selectedFile.filename, fileContent);
       setOriginalContent(fileContent);
       message.success("保存成功");
       fetchFiles();
@@ -161,7 +164,8 @@ export const useWorkspaceFiles = (workspaceId: number) => {
       setOriginalContent("");
       setExpandedMemory(false);
       const enabled = await fetchEnabledFiles();
-      const fileList = await workspaceFilesApi.list(workspaceId);
+      // 使用 core-files API
+      const fileList = await workspaceFilesApi.listCore(workspaceId);
       const sortedFiles = sortFilesByEnabled(fileList as unknown as MarkdownFile[], enabled);
       setFiles(sortedFiles);
       if (fileList.length > 0) {
@@ -214,6 +218,3 @@ export const useWorkspaceFiles = (workspaceId: number) => {
     handleReorderFiles,
   };
 };
-
-
-

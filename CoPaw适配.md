@@ -461,6 +461,440 @@ backend/
 
 ---
 
+## CoPaw 沙盒功能修复适配
+
+### 问题描述
+
+CoPaw 升级后（当前版本对比 CoPaw_old），**沙盒（Sandbox）功能被完全删除**，导致工具调用（shell 命令、文件操作等）直接在宿主机执行，存在严重安全隐患：
+
+1. **无隔离执行**：Agent 的工具调用直接在宿主机通过 `subprocess` 执行
+2. **配置失效**：虽然 `.env` 中保留了 `COPAW_SANDBOX_ENABLED=1`，但代码中只用于修改显示路径
+3. **安全风险**：提示词注入或恶意指令直接威胁宿主机
+
+### 解决方案
+
+从 CoPaw_old 恢复沙盒功能代码，确保工具调用在 Docker 容器中执行。
+
+**核心原则**：沙盒启用但不可用时，**必须失败**而不是回退到宿主机执行。
+
+---
+
+### 修改文件列表
+
+1. `CoPaw/src/copaw/app/runner/_sandbox_recovery.py` - **新增** - 沙盒故障恢复模块
+2. `CoPaw/src/copaw/config/context.py` - **修改** - 添加沙盒上下文变量
+3. `CoPaw/src/copaw/agents/tools/shell.py` - **修改** - 添加沙盒路由逻辑
+4. `CoPaw/src/copaw/agents/tools/file_io.py` - **可选修改** - 如需沙盒化文件操作
+5. `CoPaw/src/copaw/app/runner/runner.py` - **修改** - 添加沙盒生命周期管理
+
+---
+
+### 修改 1：_sandbox_recovery.py（新增文件）
+
+**文件路径：** `CoPaw/src/copaw/app/runner/_sandbox_recovery.py`
+
+**来源：** 从 `CoPaw_old/src/copaw/app/runner/_sandbox_recovery.py` 复制
+
+**功能：** 当沙盒容器崩溃或不可用时，销毁并重建沙盒容器
+
+**关键代码：**
+```python
+async def recover_sandbox() -> Any:
+    """Destroy the current runner's sandbox and recreate it."""
+    from ..agent_context import get_current_agent_id
+    agent_id = get_current_agent_id()
+    # ... 通过 MultiAgentManager 获取当前 runner，销毁并重建沙盒
+    runner._destroy_sandbox()
+    await asyncio.to_thread(runner._init_sandbox)
+    return runner._sandbox
+```
+
+**安全要点：**
+- 恢复失败时返回 `None`，调用方必须处理失败情况
+- 不允许回退到宿主机执行
+
+---
+
+### 修改 2：context.py - 添加沙盒上下文变量
+
+**文件路径：** `CoPaw/src/copaw/config/context.py`
+
+**位置：** 在 `current_recent_max_bytes` 之前添加
+
+**修改内容：**
+```python
+from typing import Any
+
+# Context variable to store the current agent's sandbox instance
+current_sandbox: ContextVar[Any] = ContextVar(
+    "current_sandbox",
+    default=None,
+)
+
+
+def get_current_sandbox() -> Any:
+    """Get the current agent's sandbox instance from context."""
+    return current_sandbox.get()
+
+
+def set_current_sandbox(sandbox: Any) -> None:
+    """Set the current agent's sandbox instance in context."""
+    current_sandbox.set(sandbox)
+```
+
+**作用：**
+- 通过 `ContextVar` 在同一会话中传递沙盒实例
+- 工具函数通过 `get_current_sandbox()` 获取当前沙盒
+
+---
+
+### 修改 3：shell.py - 添加沙盒路由逻辑
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/shell.py`
+
+**修改 1：添加 logging 导入（确保存在）**
+```python
+import logging  # 确保这行存在
+logger = logging.getLogger(__name__)
+```
+
+**修改 2：在 `execute_shell_command()` 开头添加沙盒路由**
+
+**位置：** `cmd = (command or "").strip()` 之后
+
+**修改内容：**
+```python
+    cmd = (command or "").strip()
+
+    # Route through sandbox container when enabled.
+    if os.getenv("COPAW_SANDBOX_ENABLED", "").lower() in ("1", "true"):
+        from ...config.context import get_current_sandbox, set_current_sandbox
+
+        sandbox = get_current_sandbox()
+        if sandbox is None:
+            # 安全失败：沙盒未初始化，返回错误而不是回退
+            return ToolResponse(
+                content=[
+                    TextBlock(
+                        type="text",
+                        text="Sandbox is not available. Shell execution "
+                        "is disabled for security.",
+                    ),
+                ],
+            )
+
+        for attempt in range(2):
+            try:
+                # 在沙盒容器中执行命令
+                raw = await asyncio.to_thread(
+                    sandbox.call_tool, "run_shell_command", {"command": cmd},
+                )
+                text_parts = []
+                if isinstance(raw, dict):
+                    for item in raw.get("content", []):
+                        if isinstance(item, dict) and "text" in item:
+                            text_parts.append(item["text"])
+                text = "\n".join(text_parts) if text_parts else str(raw)
+                return ToolResponse(
+                    content=[TextBlock(type="text", text=text)],
+                )
+            except Exception as exc:
+                if attempt == 0:
+                    # 第一次失败：尝试恢复沙盒
+                    logger.warning("Sandbox call failed, recreating: %s", exc)
+                    from ...app.runner._sandbox_recovery import recover_sandbox
+                    sandbox = await recover_sandbox()
+                    if sandbox is None:
+                        # 恢复失败，返回错误
+                        return ToolResponse(
+                            content=[
+                                TextBlock(
+                                    type="text",
+                                    text=f"Sandbox error: {exc}",
+                                )
+                            ],
+                        )
+                    set_current_sandbox(sandbox)
+                    continue
+                # 第二次失败：返回错误
+                return ToolResponse(
+                    content=[
+                        TextBlock(type="text", text=f"Sandbox error: {exc}")
+                    ],
+                )
+
+    # 只有沙盒未启用时才走本地执行
+```
+
+**安全要点：**
+- 沙盒启用但 `sandbox is None` → 返回错误
+- 沙盒调用失败 → 尝试恢复（最多2次），恢复失败 → 返回错误
+- **绝不回退到宿主机执行**
+
+---
+
+### 修改 4：runner.py - 添加沙盒生命周期管理
+
+**文件路径：** `CoPaw/src/copaw/app/runner/runner.py`
+
+**修改 1：`__init__` 方法添加沙盒字段**
+
+**位置：** 第 79 行之后
+
+```python
+        self._task_tracker = task_tracker
+        self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
+        self._sandbox_last_activity = 0.0  # Last query timestamp
+        self._sandbox_in_use = False  # True while query_handler is running
+```
+
+**修改 2：添加沙盒生命周期方法**
+
+**位置：** `_is_approval()` 函数之后，`_resolve_pending_approval()` 之前
+
+```python
+    # ---- Sandbox lifecycle ------------------------------------------------
+
+    def _init_sandbox(self) -> None:
+        """Create and start a per-workspace sandbox container."""
+        import threading
+        from agentscope_runtime.sandbox.box.sandbox import Sandbox
+
+        sandbox = Sandbox(
+            workspace_dir=str(self.workspace_dir if self.workspace_dir else WORKING_DIR),
+        )
+        sandbox.__enter__()
+        self._sandbox = sandbox
+        self._sandbox_last_activity = time.time()
+        logger.info("Sandbox ready for agent %s (container: %s)", self.agent_id, sandbox.sandbox_id)
+        # Start background TTL monitor
+        threading.Thread(
+            target=self._sandbox_ttl_monitor,
+            daemon=True,
+            name=f"sandbox-ttl-{self.agent_id}",
+        ).start()
+
+    def _sandbox_ttl_monitor(self) -> None:
+        """Background thread: destroy sandbox when idle > TTL."""
+        ttl = int(os.getenv("COPAW_SANDBOX_TTL", "300"))
+        check_interval = max(ttl // 4, 15)
+        while self._sandbox is not None:
+            time.sleep(check_interval)
+            if self._sandbox_in_use:
+                self._sandbox_last_activity = time.time()
+                continue
+            idle = time.time() - self._sandbox_last_activity
+            if idle >= ttl:
+                logger.info("Sandbox TTL expired for agent %s (idle %.0fs), destroying.", self.agent_id, idle)
+                self._destroy_sandbox()
+                break
+
+    def _destroy_sandbox(self) -> None:
+        """Stop and release the sandbox container."""
+        if self._sandbox is not None:
+            try:
+                self._sandbox.__exit__(None, None, None)
+            except Exception as exc:
+                logger.warning("Error stopping sandbox for agent %s: %s", self.agent_id, exc)
+            self._sandbox = None
+
+    async def _ensure_sandbox(self) -> None:
+        """Lazily init sandbox on first query, or recreate after TTL/kill."""
+        if os.getenv("COPAW_SANDBOX_ENABLED", "").lower() not in ("1", "true"):
+            return
+        if self._sandbox is not None:
+            alive = await asyncio.to_thread(self._is_container_alive)
+            if alive:
+                return
+            logger.warning("Sandbox container dead for agent %s, recreating...", self.agent_id)
+            self._destroy_sandbox()
+        logger.info("Starting sandbox for agent %s...", self.agent_id)
+        await asyncio.to_thread(self._init_sandbox)
+
+    def _is_container_alive(self) -> bool:
+        """Check if the sandbox container is still running."""
+        try:
+            info = self._sandbox.get_info()
+            if not info:
+                return False
+            container_id = info.get("container_id")
+            if not container_id:
+                return False
+            status = self._sandbox.manager_api.client.get_status(container_id)
+            return status == "running"
+        except Exception:
+            return False
+
+    def stop_sandbox(self) -> None:
+        """Stop the sandbox container if running."""
+        if self._sandbox is not None:
+            try:
+                self._sandbox.__exit__(None, None, None)
+            except Exception as exc:
+                logger.warning("Error stopping sandbox for agent %s: %s", self.agent_id, exc)
+            self._sandbox = None
+```
+
+**修改 3：`query_handler` 开头添加沙盒初始化**
+
+**位置：** `query_handler()` 方法开头
+
+```python
+    async def query_handler(self, msgs, request: AgentRequest = None, **kwargs):
+        """Handle agent query."""
+        # Lazy sandbox init: create container on first query
+        await self._ensure_sandbox()
+        self._sandbox_in_use = True
+        self._sandbox_last_activity = time.time()
+
+        # Set sandbox in context so shell tools can use it
+        from ...config.context import set_current_sandbox
+        set_current_sandbox(self._sandbox)
+        
+        # ... 原有代码 ...
+```
+
+**修改 4：`finally` 块中释放沙盒**
+
+**位置：** `query_handler()` 的 `finally` 块
+
+```python
+        finally:
+            # Release sandbox in-use flag and refresh TTL
+            self._sandbox_in_use = False
+            self._sandbox_last_activity = time.time()
+            
+            if agent is not None and session_state_loaded:
+                # ... 原有代码 ...
+```
+
+---
+
+### 环境变量配置
+
+**必须设置（在启动 copaw app 前）：**
+
+```bash
+# 启用沙盒
+export COPAW_SANDBOX_ENABLED=1
+
+# 沙盒空闲超时时间（秒）
+export COPAW_SANDBOX_TTL=300
+
+# Docker 镜像配置（可选，使用默认值）
+export RUNTIME_SANDBOX_REGISTRY=agentscope-registry.ap-southeast-1.cr.aliyuncs.com
+export RUNTIME_SANDBOX_IMAGE_NAMESPACE=agentscope
+export RUNTIME_SANDBOX_IMAGE_TAG=latest
+```
+
+---
+
+### 工作原理
+
+```
+用户发送消息
+    ↓
+AgentRunner.query_handler()
+    ├── _ensure_sandbox()          # 懒加载：第一次查询时创建沙盒容器
+    ├── set_current_sandbox()      # 将沙盒注入上下文
+    ↓
+Agent 处理消息
+    ↓
+工具调用（如 shell_command）
+    ├── 检查 COPAW_SANDBOX_ENABLED
+    ├── get_current_sandbox()      # 从上下文获取沙盒
+    ├── sandbox.call_tool()        # 在 Docker 容器中执行
+    └── 结果返回
+    ↓
+finally:
+    释放沙盒使用标志，刷新 TTL
+```
+
+**沙盒容器生命周期：**
+1. **懒加载**：第一次查询时才创建
+2. **TTL 监控**：后台线程每 75 秒检查空闲时间
+3. **自动销毁**：空闲超过 300 秒自动销毁
+4. **故障恢复**：容器崩溃时自动重建（最多 2 次尝试）
+
+---
+
+### CoPaw 升级注意事项
+
+⚠️ **CoPaw 升级时必须重新应用以下补丁！**
+
+#### 升级检查清单
+
+- [ ] 检查 `src/copaw/app/runner/_sandbox_recovery.py` 文件是否存在
+- [ ] 检查 `src/copaw/config/context.py` 是否有 `current_sandbox` 上下文变量
+- [ ] 检查 `src/copaw/agents/tools/shell.py` 是否有沙盒路由逻辑
+- [ ] 检查 `src/copaw/agents/tools/shell.py` 是否有 `import logging`
+- [ ] 检查 `src/copaw/app/runner/runner.py` 是否有沙盒生命周期方法
+- [ ] 确认 `__init__` 中初始化了 `_sandbox`、`_sandbox_last_activity`、`_sandbox_in_use`
+- [ ] 确认 `query_handler` 开头调用了 `_ensure_sandbox()` 和 `set_current_sandbox()`
+- [ ] 确认 `finally` 块中释放了沙盒标志
+- [ ] 测试工具调用是否在 Docker 容器中执行（`docker ps` 查看容器）
+
+---
+
+### 验证方法
+
+1. **检查沙盒容器是否创建**
+   ```bash
+   docker ps | grep agentscope
+   # 应该看到类似：agentscope/agentscope-runtime:latest
+   ```
+
+2. **检查日志**
+   ```bash
+   # 启动时应该看到：
+   "Sandbox ready for agent xxx (container: yyy)"
+   
+   # 查询时应该看到容器活动
+   ```
+
+3. **测试工具调用**
+   - 在 Chat 中让 Agent 执行 `pwd`
+   - 应该返回 `/workspace`（容器内路径）
+   - 不应返回宿主机路径
+
+4. **测试沙盒故障**
+   - 手动删除沙盒容器：`docker rm -f <container_id>`
+   - 再次查询，应该自动重建沙盒
+   - 日志应显示：`"Sandbox container dead for agent xxx, recreating..."`
+
+5. **测试安全失败**
+   - 设置 `COPAW_SANDBOX_ENABLED=1`
+   - 修改代码让沙盒初始化失败（如错误的镜像名）
+   - 工具调用应该返回错误，而不是在宿主机执行
+
+---
+
+### 相关文件
+
+```
+CoPaw/
+├── src/copaw/app/runner/_sandbox_recovery.py       # 新增：故障恢复
+├── src/copaw/config/context.py                     # 修改：沙盒上下文
+├── src/copaw/agents/tools/shell.py                 # 修改：沙盒路由
+└── src/copaw/app/runner/runner.py                  # 修改：生命周期管理
+
+agentscope_runtime (pip 包)
+└── sandbox/box/sandbox.py                          # Docker 容器管理
+```
+
+---
+
+### 历史记录
+
+- **2026-03-31**：修复 CoPaw 沙盒功能被删除的问题
+  - 新增 `_sandbox_recovery.py` 故障恢复模块
+  - 恢复 `current_sandbox` 上下文变量
+  - 恢复 shell 工具的沙盒路由逻辑
+  - 恢复 runner 的沙盒生命周期管理
+  - 确保安全失败：沙盒不可用时绝不回退到宿主机
+
+---
+
 ## 联系方式
 
 如有疑问，请联系系统管理员。

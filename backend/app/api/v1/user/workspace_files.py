@@ -34,7 +34,7 @@ async def list_files(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """列出工作区 docs 目录下的所有文件（递归）"""
+    """文件管理器用：列出 docs 目录下的所有文件（递归）"""
     from datetime import datetime
     ws = await _get_workspace(workspace_id, principal, db)
     docs_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
@@ -47,7 +47,7 @@ async def list_files(
         if file_path == docs_dir:
             continue
         stat = file_path.stat()
-        relative_path = file_path.relative_to(docs_dir.parent)
+        relative_path = file_path.relative_to(docs_dir)
         if file_path.is_file():
             files.append({
                 "filename": str(relative_path),
@@ -70,6 +70,59 @@ async def list_files(
     return files
 
 
+@router.get("/core-files")
+async def list_core_files(
+    workspace_id: int,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """工作区文件页面用：列出根目录下的核心 .md 文件（不包括子目录）"""
+    from datetime import datetime
+    ws = await _get_workspace(workspace_id, principal, db)
+    workspace_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}")
+
+    if not workspace_dir.exists():
+        return []
+
+    files = []
+    for file_path in workspace_dir.glob("*.md"):
+        if file_path.is_file():
+            stat = file_path.stat()
+            files.append({
+                "filename": file_path.name,
+                "path": str(file_path),
+                "size": stat.st_size,
+                "type": "file",
+                "created_time": datetime.fromtimestamp(stat.st_ctime).isoformat(),
+                "modified_time": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            })
+
+    return files
+
+
+@router.get("/core-files/{filename:path}")
+async def read_core_file(
+    workspace_id: int,
+    filename: str,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """工作区文件页面用：读取根目录下的核心文件"""
+    ws = await _get_workspace(workspace_id, principal, db)
+    file_path = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/{filename}")
+
+    if not file_path.exists() or not file_path.is_file():
+        raise NotFoundException("文件不存在")
+
+    try:
+        content = file_path.read_text(encoding='utf-8')
+        return {"content": content}
+    except UnicodeDecodeError:
+        raise BadRequestException("文件编码错误，无法预览")
+
+
 @router.get("/files/{filename:path}")
 async def read_file(
     workspace_id: int,
@@ -78,7 +131,7 @@ async def read_file(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """读取工作区 docs 目录下的文件"""
+    """文件管理器用：读取 docs 目录下的文件"""
     from fastapi.responses import FileResponse
     import mimetypes
     ws = await _get_workspace(workspace_id, principal, db)
@@ -110,10 +163,37 @@ async def write_file(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """写入工作区文件"""
+    """文件管理器用：写入 docs 目录下的文件"""
     ws = await _get_workspace(workspace_id, principal, db)
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许编辑文件")
+    # 写入 docs 目录
+    docs_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}/docs")
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    file_path = docs_dir / filename
+    file_path.write_text(body.get("content", ""), encoding="utf-8")
+    return {"success": True}
+
+
+@router.put("/core-files/{filename:path}")
+async def write_core_file(
+    workspace_id: int,
+    filename: str,
+    body: dict,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """工作区文件页面用：写入根目录下的核心文件"""
+    ws = await _get_workspace(workspace_id, principal, db)
+    if ws.type == 'template_direct':
+        raise ForbiddenException(message="模板直用不允许编辑文件")
+    # 写入根目录
+    workspace_dir = Path(f"/data/workspaces/{ws.org_id}/{workspace_id}")
+    workspace_dir.mkdir(parents=True, exist_ok=True)
+    file_path = workspace_dir / filename
+    file_path.write_text(body.get("content", ""), encoding="utf-8")
+    # 同时同步到 CoPaw
     copaw = request.app.state.copaw_client
     return await copaw.put_agent_file(ws.copaw_agent_id, filename, body.get("content", ""))
 
@@ -230,7 +310,7 @@ async def delete_file(
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """删除文件或文件夹"""
+    """文件管理器用：删除 docs 目录下的文件或文件夹"""
     import shutil
     ws = await _get_workspace(workspace_id, principal, db)
 
