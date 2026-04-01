@@ -94,13 +94,18 @@ class TemplateService:
             org_id=org_id,
             name=data.name,
             description=data.description,
-            avatar_url=data.avatar_url,
-            category=data.category,
             creator_id=creator_id,
             creator_type='admin',
             status='published',
             usage_mode=data.usage_mode,
             current_version=1,
+            display_category=data.display_category,
+            display_tags=data.display_tags,
+            display_icon_url=data.display_icon_url,
+            display_order=data.display_order,
+            display_link=data.display_link,
+            welcome_content=data.welcome_content,
+            example_questions=data.example_questions,
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
@@ -235,21 +240,16 @@ class TemplateService:
             template.name = data.name
         if data.description is not None:
             template.description = data.description
-        if data.category is not None:
-            template.category = data.category
-        if data.avatar_url is not None:
-            template.avatar_url = data.avatar_url
-        if data.app_category is not None:
-            template.app_category = data.app_category
-            template.category = data.app_category
-        if data.app_tags is not None:
-            template.app_tags = data.app_tags
-        if data.app_icon_url is not None:
-            template.app_icon_url = data.app_icon_url
+        if data.display_category is not None:
+            template.display_category = data.display_category
+        if data.display_tags is not None:
+            template.display_tags = data.display_tags
+        if data.display_icon_url is not None:
+            template.display_icon_url = data.display_icon_url
         if data.display_order is not None:
             template.display_order = data.display_order
-        if data.app_link is not None:
-            template.app_link = data.app_link
+        if data.display_link is not None:
+            template.display_link = data.display_link
         if data.welcome_content is not None:
             template.welcome_content = data.welcome_content
         if data.example_questions is not None:

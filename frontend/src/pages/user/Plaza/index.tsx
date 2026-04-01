@@ -230,8 +230,8 @@ export default function PlazaPage() {
   };
 
   const handleCardClick = async (tpl: Template) => {
-    if (tpl.app_link) {
-      const opened = openAppLink(tpl.app_link);
+    if (tpl.display_link) {
+      const opened = openAppLink(tpl.display_link);
       if (opened) {
         await bumpEnterClick(tpl.id);
         return;
@@ -243,18 +243,17 @@ export default function PlazaPage() {
   const filteredTemplates = templates.filter((tpl) => {
     const q = searchQuery.trim().toLowerCase();
     if (q) {
-      const tags = normalizeTags(tpl.app_tags).join(' ').toLowerCase();
+      const tags = normalizeTags(tpl.display_tags).join(' ').toLowerCase();
       const hit = [
         tpl.name || '',
         tpl.description || '',
-        tpl.app_category || '',
-        tpl.category || '',
+        tpl.display_category || '',
         tags,
       ].some((s) => s.toLowerCase().includes(q));
       if (!hit) return false;
     }
     if (activeLayer === 'all') return true;
-    const cat = (tpl.app_category || tpl.category || '').trim();
+    const cat = (tpl.display_category || '').trim();
     const hitByValue = cat === activeLayer;
     const hitByName = layerTabs.some(
       (item) => item.value === activeLayer && item.name && item.name.trim() === cat,
@@ -281,7 +280,7 @@ export default function PlazaPage() {
 
     const map = new Map<string, Template[]>();
     filteredTemplates.forEach((tpl) => {
-      const key = (tpl.app_category || tpl.category || '').trim() || '__uncategorized';
+      const key = (tpl.display_category || '').trim() || '__uncategorized';
       const current = map.get(key) || [];
       current.push(tpl);
       map.set(key, current);
@@ -403,8 +402,8 @@ export default function PlazaPage() {
               <Row gutter={{ xs: 12, sm: 16, md: 16, lg: 16 }} className={styles.grid}>
                 {group.items.map((tpl) => {
                   const isCollected = collectedIds.has(tpl.id);
-                  const tags = normalizeTags(tpl.app_tags);
-                  const categoryValue = (tpl.app_category || tpl.category || '智能体').trim();
+                  const tags = normalizeTags(tpl.display_tags);
+                  const categoryValue = (tpl.display_category || '智能体').trim();
                   const category = resolveCategoryLabel(categoryValue);
                   const gradient = HEADER_GRADIENTS[tpl.id % HEADER_GRADIENTS.length];
                   const enterClickCount = Number(tpl.enter_click_count ?? 0);
@@ -430,8 +429,8 @@ export default function PlazaPage() {
                               </div>
                             </div>
                             <div className={styles.headerIconWrap}>
-                              {tpl.app_icon_url ? (
-                                <img src={tpl.app_icon_url} alt={tpl.name || 'app'} className={styles.headerIcon} />
+                              {tpl.display_icon_url ? (
+                                <img src={tpl.display_icon_url} alt={tpl.name || 'app'} className={styles.headerIcon} />
                               ) : (
                                 <RobotOutlined className={styles.avatarIcon} />
                               )}

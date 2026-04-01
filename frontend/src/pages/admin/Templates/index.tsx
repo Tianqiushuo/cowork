@@ -49,15 +49,15 @@ export default function TemplatesList() {
     { title: '模板名称', dataIndex: 'name', key: 'name', ellipsis: true, width: 160 },
     {
       title: '应用分类',
-      dataIndex: 'app_category',
-      key: 'app_category',
+      dataIndex: 'display_category',
+      key: 'display_category',
       width: 100,
       render: (c: string | null | undefined) => c || '—',
     },
     {
       title: '应用标签',
-      dataIndex: 'app_tags',
-      key: 'app_tags',
+      dataIndex: 'display_tags',
+      key: 'display_tags',
       width: 200,
       render: (tags: string[] | null | undefined) =>
         tags?.length ? (
@@ -72,11 +72,11 @@ export default function TemplatesList() {
     },
     {
       title: '应用图标',
-      key: 'app_icon',
+      key: 'display_icon',
       width: 88,
       align: 'center',
       render: (_: unknown, record: Template) => {
-        const url = record.app_icon_url || record.avatar_url;
+        const url = record.display_icon_url;
         if (!url) return '—';
         return (
           <Image

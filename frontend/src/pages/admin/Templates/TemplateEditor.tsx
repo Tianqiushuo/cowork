@@ -23,12 +23,11 @@ export default function TemplateEditor() {
         form.setFieldsValue({
           name: tpl.name,
           description: tpl.description,
-          category: tpl.category,
-          app_category: tpl.app_category,
-          app_tags: tpl.app_tags,
-          app_icon_url: tpl.app_icon_url,
+          display_category: tpl.display_category,
+          display_tags: tpl.display_tags,
+          display_icon_url: tpl.display_icon_url,
           display_order: tpl.display_order,
-          app_link: tpl.app_link,
+          display_link: tpl.display_link,
           welcome_content: tpl.welcome_content,
           example_questions: tpl.example_questions,
         });
@@ -40,10 +39,16 @@ export default function TemplateEditor() {
   const onFinish = async (values: Record<string, unknown>) => {
     setSaving(true);
     try {
-      const appCategory = values.app_category as string | undefined;
       await adminTemplatesApi.update(Number(id), {
-        ...values,
-        category: appCategory ?? null,
+        name: values.name,
+        description: values.description,
+        display_category: values.display_category,
+        display_tags: values.display_tags,
+        display_icon_url: values.display_icon_url,
+        display_order: values.display_order,
+        display_link: values.display_link,
+        welcome_content: values.welcome_content,
+        example_questions: values.example_questions,
       });
       message.success(t('common.success'));
       navigate('/admin/templates');
@@ -65,7 +70,7 @@ export default function TemplateEditor() {
         <Form.Item label={t('common.description')} name="description">
           <TextArea rows={3} placeholder="模板描述" />
         </Form.Item>
-        <Form.Item label="应用分类" name="app_category" rules={[{ required: true, message: '请选择应用分类' }]}>
+        <Form.Item label="应用分类" name="display_category" rules={[{ required: true, message: '请选择应用分类' }]}>
           <Select placeholder="请选择应用分类" allowClear showSearch optionFilterProp="children">
             {APP_CATEGORY_VALUES.map((v) => (
               <Select.Option key={v} value={v}>
@@ -74,20 +79,20 @@ export default function TemplateEditor() {
             ))}
           </Select>
         </Form.Item>
-        <Form.Item label="应用标签" name="app_tags">
+        <Form.Item label="应用标签" name="display_tags">
           <Select mode="tags" placeholder="选择或输入标签，按回车新增">
             <Select.Option value="智能问数">智能问数</Select.Option>
             <Select.Option value="移动办公">移动办公</Select.Option>
             <Select.Option value="数字助理">数字助理</Select.Option>
           </Select>
         </Form.Item>
-        <Form.Item label="应用图标" name="app_icon_url">
+        <Form.Item label="应用图标" name="display_icon_url">
           <ImageUpload />
         </Form.Item>
         <Form.Item label="展示排序" name="display_order">
           <InputNumber placeholder="数字越小越靠前" style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item label="应用链接" name="app_link">
+        <Form.Item label="应用链接" name="display_link">
           <Input placeholder="https://..." />
         </Form.Item>
         <Form.Item label="欢迎页内容" name="welcome_content">

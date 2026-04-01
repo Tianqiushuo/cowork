@@ -2,13 +2,11 @@ export interface Template {
   id: number;
   name: string;
   description: string | null;
-  avatar_url: string | null;
-  category: string | null;
-  app_category: string | null;
-  app_tags: string[] | null;
-  app_icon_url: string | null;
+  display_category: string | null;
+  display_tags: string[] | null;
+  display_icon_url: string | null;
   display_order: number | null;
-  app_link: string | null;
+  display_link: string | null;
   welcome_content: string | null;
   example_questions: Array<Record<string, unknown>> | null;
   is_collected?: boolean;
