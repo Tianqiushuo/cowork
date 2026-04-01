@@ -58,3 +58,15 @@ class TemplateMcpBinding(Base):
     template_version_id = Column(BigInteger, nullable=False, index=True)
     mcp_id = Column(BigInteger, nullable=False)
     config_snapshot = Column(JSON, nullable=False)
+
+
+class PlazaTemplateLog(Base):
+    """广场卡片「进入」流水：按行聚合得次数与去重人数。"""
+
+    __tablename__ = "plaza_template_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    org_id = Column(BigInteger, nullable=False, index=True)
+    template_id = Column(BigInteger, nullable=False, index=True)
+    user_id = Column(BigInteger, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

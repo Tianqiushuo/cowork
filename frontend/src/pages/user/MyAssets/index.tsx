@@ -92,11 +92,31 @@ function MySkillsTab() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setSkills(await userSkillsApi.list()); } catch { /* ignore */ }
-    setLoading(false);
+    try {
+      setSkills(await userSkillsApi.list());
+    } catch {
+      /* ignore */
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    userSkillsApi
+      .list()
+      .then((data) => {
+        if (!cancelled) setSkills(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleCreate = async (values: Record<string, unknown>) => {
     try {
@@ -189,11 +209,31 @@ function MyMcpsTab() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setMcps(await userMcpsApi.list()); } catch { /* ignore */ }
-    setLoading(false);
+    try {
+      setMcps(await userMcpsApi.list());
+    } catch {
+      /* ignore */
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    userMcpsApi
+      .list()
+      .then((data) => {
+        if (!cancelled) setMcps(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (drawerOpen && selectedMcp) {

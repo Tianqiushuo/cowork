@@ -2,7 +2,13 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.models.sys_user import SysUser
 from app.models.sys_dept import SysDept
-from app.models.template import PlazaTemplate, TemplateVersion, TemplateSkillBinding, TemplateMcpBinding
+from app.models.template import (
+    PlazaTemplate,
+    PlazaTemplateLog,
+    TemplateVersion,
+    TemplateSkillBinding,
+    TemplateMcpBinding,
+)
 from app.models.workspace import BusinessWorkspace, Session
 from app.models.skill import Skill, SkillVersion
 from app.models.mcp import Mcp
@@ -18,7 +24,8 @@ from app.models.misc import ApiKey, WebhookSubscription, TranscriptionConfig
 
 __all__ = [
     "Organization", "User", "SysUser", "SysDept",
-    "PlazaTemplate", "TemplateVersion", "TemplateSkillBinding", "TemplateMcpBinding",
+    "PlazaTemplate", "PlazaTemplateLog", "TemplateVersion",
+    "TemplateSkillBinding", "TemplateMcpBinding",
     "BusinessWorkspace", "Session",
     "Skill", "SkillVersion", "Mcp",
     "InstanceSkillBinding", "InstanceMcpBinding",

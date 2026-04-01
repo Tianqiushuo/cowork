@@ -46,7 +46,9 @@
     "load_fail": "Failed to load",
     "no_description": "No description",
     "create_workspace_fail": "Failed to create workspace",
-    "all": "All"
+    "all": "All",
+    "enter_click_label": "{{count}} visits",
+    "users_count_label": "{{count}} users"
   },
   "chat": {
     "new_session": "New Chat",

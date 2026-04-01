@@ -16,7 +16,6 @@ type PlazaInitData = {
   dictItems: SysDictItem[];
   workspaces: Workspace[];
 };
-let plazaInitPromise: Promise<PlazaInitData> | null = null;
 const HEADER_GRADIENTS = [
   'linear-gradient(to bottom right, #08AEEA, #2AF598)',
   'linear-gradient(to bottom right, #6366F1, #8B5CF6, #A78BFA)',
@@ -26,20 +25,13 @@ const HEADER_GRADIENTS = [
   'linear-gradient(to bottom right, #10B981, #34D399, #6EE7B7)',
 ];
 
+/** 每次进入广场重新拉取（GET 在 request 层合并并发相同请求，避免 StrictMode 双请求） */
 function loadPlazaInitData(): Promise<PlazaInitData> {
-  if (!plazaInitPromise) {
-    plazaInitPromise = Promise.all([
-      plazaApi.listTemplatesAll(),
-      sysDictApi.listByTypeName(DICT_TYPE_APP_LAYER),
-      workspacesApi.list(),
-    ])
-      .then(([templates, dictItems, workspaces]) => ({ templates, dictItems, workspaces }))
-      .catch((err) => {
-        plazaInitPromise = null;
-        throw err;
-      });
-  }
-  return plazaInitPromise;
+  return Promise.all([
+    plazaApi.listTemplatesAll(),
+    sysDictApi.listByTypeName(DICT_TYPE_APP_LAYER),
+    workspacesApi.list(),
+  ]).then(([templates, dictItems, workspaces]) => ({ templates, dictItems, workspaces }));
 }
 
 export default function PlazaPage() {
@@ -60,8 +52,10 @@ export default function PlazaPage() {
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     loadPlazaInitData()
       .then(({ templates, dictItems, workspaces }) => {
+        if (cancelled) return;
         setTemplates(templates);
         setLayerTabs(dictItems);
         const ids = new Set<number>();
@@ -81,8 +75,15 @@ export default function PlazaPage() {
         setCollectedIds(ids);
         setTemplateWorkspaceMap(wsMap);
       })
-      .catch(() => message.error(i18n.t('plaza.load_fail')))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (!cancelled) message.error(i18n.t('plaza.load_fail'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const checkTabsScroll = useCallback(() => {
@@ -124,15 +125,6 @@ export default function PlazaPage() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-
-  const handleStartChat = async (templateId: number) => {
-    try {
-      const result = await workspacesApi.useTemplate(templateId);
-      navigate(`/user/chat/${result.workspace_id}`);
-    } catch {
-      message.error(t('plaza.create_workspace_fail'));
-    }
-  };
 
   const handleCollect = async (templateId: number) => {
     setCollectingId(templateId);
@@ -202,6 +194,29 @@ export default function PlazaPage() {
     return [];
   };
 
+  const bumpEnterClick = async (templateId: number) => {
+    try {
+      const { enter_click_count, users_count } = await plazaApi.recordTemplateEnterClick(templateId);
+      setTemplates((prev) =>
+        prev.map((x) =>
+          x.id === templateId ? { ...x, enter_click_count, users_count } : x,
+        ),
+      );
+    } catch (e) {
+      console.warn('plaza enter-click 统计上报失败', e);
+    }
+  };
+
+  const handleStartChat = async (templateId: number) => {
+    try {
+      const result = await workspacesApi.useTemplate(templateId);
+      await bumpEnterClick(templateId);
+      navigate(`/user/chat/${result.workspace_id}`);
+    } catch {
+      message.error(t('plaza.create_workspace_fail'));
+    }
+  };
+
   const openAppLink = (rawLink: string) => {
     const link = rawLink.trim();
     if (!link) return false;
@@ -215,7 +230,13 @@ export default function PlazaPage() {
   };
 
   const handleCardClick = async (tpl: Template) => {
-    if (tpl.app_link && openAppLink(tpl.app_link)) return;
+    if (tpl.app_link) {
+      const opened = openAppLink(tpl.app_link);
+      if (opened) {
+        await bumpEnterClick(tpl.id);
+        return;
+      }
+    }
     await handleStartChat(tpl.id);
   };
 
@@ -386,8 +407,8 @@ export default function PlazaPage() {
                   const categoryValue = (tpl.app_category || tpl.category || '智能体').trim();
                   const category = resolveCategoryLabel(categoryValue);
                   const gradient = HEADER_GRADIENTS[tpl.id % HEADER_GRADIENTS.length];
-                  const usersCount = Number((tpl as any).users_count ?? 0);
-                  const usageCount = Number((tpl as any).usage_count ?? 0);
+                  const enterClickCount = Number(tpl.enter_click_count ?? 0);
+                  const usersCount = Number(tpl.users_count ?? 0);
                   return (
                     <Col xs={24} sm={12} md={8} lg={6} xl={6} key={tpl.id}>
                       <Card
@@ -422,41 +443,51 @@ export default function PlazaPage() {
                           <p className={styles.desc}>{tpl.description || t('plaza.no_description')}</p>
                         </div>
                         <div className={styles.footer}>
-                          <span className={styles.statItem}>
-                            <UserOutlined className={styles.statIcon} />
-                            <span className={styles.statText}>{usersCount}人使用</span>
-                          </span>
-                          <span className={styles.statItem}>
-                            <ThunderboltOutlined className={styles.statIcon} />
-                            <span className={styles.statText}>{usageCount}次使用</span>
-                          </span>
-                        </div>
-                        <div className={styles.cardCorner}>
-                          {isCollected ? (
-                            <Button
-                              size="small"
-                              type="text"
-                              icon={<StarFilled className={styles.starCollected} />}
-                              loading={collectingId === tpl.id}
-                              className={styles.collectBtn}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleUncollect(tpl.id);
-                              }}
-                            />
-                          ) : (
-                            <Button
-                              size="small"
-                              type="text"
-                              icon={<StarOutlined />}
-                              loading={collectingId === tpl.id}
-                              className={styles.collectBtn}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleCollect(tpl.id);
-                              }}
-                            />
-                          )}
+                          <div className={styles.footerStats}>
+                            <span className={styles.statItem}>
+                              <UserOutlined className={styles.statIcon} />
+                              <span className={styles.statText}>
+                                {t('plaza.users_count_label', { count: usersCount })}
+                              </span>
+                            </span>
+                            <span className={styles.statItem}>
+                              <ThunderboltOutlined className={styles.statIcon} />
+                              <span className={styles.statText}>
+                                {t('plaza.enter_click_label', { count: enterClickCount })}
+                              </span>
+                            </span>
+                          </div>
+                          <div className={styles.footerCollect}>
+                            {isCollected ? (
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<StarFilled className={styles.starCollected} />}
+                                loading={collectingId === tpl.id}
+                                className={styles.collectBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleUncollect(tpl.id);
+                                }}
+                              >
+                                {t('plaza.collected')}
+                              </Button>
+                            ) : (
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<StarOutlined className={styles.collectIcon} />}
+                                loading={collectingId === tpl.id}
+                                className={styles.collectBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCollect(tpl.id);
+                                }}
+                              >
+                                {t('plaza.collect')}
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </Card>
                     </Col>

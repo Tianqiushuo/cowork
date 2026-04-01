@@ -13,6 +13,8 @@ export interface Template {
   example_questions: Array<Record<string, unknown>> | null;
   is_collected?: boolean;
   collected_workspace_id?: number | null;
+  enter_click_count?: number;
+  users_count?: number;
   status: string;
   usage_mode: string;
   current_version: number;

@@ -46,7 +46,9 @@
     "load_fail": "加载失败",
     "no_description": "暂无描述",
     "create_workspace_fail": "创建工作区失败",
-    "all": "全部"
+    "all": "全部",
+    "enter_click_label": "{{count}}次进入",
+    "users_count_label": "{{count}}人使用"
   },
   "chat": {
     "new_session": "新建会话",

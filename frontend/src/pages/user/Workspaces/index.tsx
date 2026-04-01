@@ -22,13 +22,33 @@ export default function WorkspacesPage() {
 
   const load = () => {
     setLoading(true);
-    workspacesApi.list()
+    workspacesApi
+      .list()
       .then((list) => setWorkspaces(list.filter((ws) => ws.type === 'personal_instance')))
       .catch(() => message.error('加载失败'))
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    workspacesApi
+      .list()
+      .then((list) => {
+        if (!cancelled) {
+          setWorkspaces(list.filter((ws) => ws.type === 'personal_instance'));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) message.error('加载失败');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const createFormLayout = {
     labelCol: { flex: '0 0 6em' },

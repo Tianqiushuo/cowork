@@ -1,17 +1,63 @@
+import logging
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func, distinct, delete as sql_delete
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from datetime import datetime
-from app.models import PlazaTemplate, TemplateVersion, TemplateSkillBinding, TemplateMcpBinding, Permission, BusinessWorkspace
+from app.models import (
+    PlazaTemplate,
+    PlazaTemplateLog,
+    TemplateVersion,
+    TemplateSkillBinding,
+    TemplateMcpBinding,
+    Permission,
+    BusinessWorkspace,
+)
 from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse, PublishVersionRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
 
+logger = logging.getLogger(__name__)
+
 
 class TemplateService:
+    async def _enter_log_stats(
+        self, org_id: int, template_ids: list[int]
+    ) -> dict[int, tuple[int, int]]:
+        """template_id -> (总进入次数, 去重用户数)"""
+        if not template_ids:
+            return {}
+        try:
+            stmt = (
+                select(
+                    PlazaTemplateLog.template_id,
+                    func.count(PlazaTemplateLog.id).label("total"),
+                    func.count(distinct(PlazaTemplateLog.user_id)).label(
+                        "users"
+                    ),
+                )
+                .where(
+                    PlazaTemplateLog.org_id == org_id,
+                    PlazaTemplateLog.template_id.in_(template_ids),
+                )
+                .group_by(PlazaTemplateLog.template_id)
+            )
+            result = await self.db.execute(stmt)
+        except (OperationalError, ProgrammingError) as e:
+            logger.warning(
+                "plaza_template_logs 统计失败（请确认已建表）: %s",
+                e,
+            )
+            return {}
+        out: dict[int, tuple[int, int]] = {}
+        for row in result.all():
+            tid, total, users = row[0], row[1], row[2]
+            out[int(tid)] = (int(total or 0), int(users or 0))
+        return out
+
     async def _with_collect_meta(self, org_id: int, templates: list[PlazaTemplate], user_id: int | None) -> list[TemplateResponse]:
         collected_map: dict[int, int] = {}
+        template_ids = [int(t.id) for t in templates]
         if user_id is not None and templates:
-            template_ids = [t.id for t in templates]
             collected_result = await self.db.execute(
                 select(BusinessWorkspace.id, BusinessWorkspace.source_template_id).where(
                     BusinessWorkspace.org_id == org_id,
@@ -25,12 +71,17 @@ class TemplateService:
                 if source_template_id is not None:
                     collected_map[int(source_template_id)] = int(workspace_id)
 
+        stats = await self._enter_log_stats(org_id, template_ids)
+
         items: list[TemplateResponse] = []
         for t in templates:
             payload = TemplateResponse.model_validate(t).model_dump()
             ws_id = collected_map.get(int(t.id))
             payload["is_collected"] = ws_id is not None
             payload["collected_workspace_id"] = ws_id
+            total, users = stats.get(int(t.id), (0, 0))
+            payload["enter_click_count"] = total
+            payload["users_count"] = users
             items.append(TemplateResponse.model_validate(payload))
         return items
 
@@ -96,7 +147,6 @@ class TemplateService:
             query = query.where(PlazaTemplate.status == status)
 
         # Count
-        from sqlalchemy import func
         count_query = select(func.count()).select_from(query.subquery())
         total = await self.db.scalar(count_query)
 
@@ -161,8 +211,14 @@ class TemplateService:
             for p in perm_result.scalars().all()
         ]
 
+        base = TemplateResponse.model_validate(template).model_dump()
+        stats = await self._enter_log_stats(org_id, [template_id])
+        total, users = stats.get(int(template_id), (0, 0))
+        base["enter_click_count"] = total
+        base["users_count"] = users
+
         return TemplateDetailResponse(
-            **TemplateResponse.model_validate(template).model_dump(),
+            **base,
             config_snapshot=config_snapshot,
             skill_bindings=skill_bindings_list,
             mcp_bindings=mcp_bindings_list,
@@ -210,7 +266,11 @@ class TemplateService:
         if not template:
             raise NotFoundException("模板不存在")
 
-        from sqlalchemy import delete as sql_delete
+        await self.db.execute(
+            sql_delete(PlazaTemplateLog).where(
+                PlazaTemplateLog.template_id == template_id
+            )
+        )
         # 删除权限
         await self.db.execute(sql_delete(Permission).where(Permission.asset_type == 'template', Permission.asset_id == template_id))
         # 删除版本及绑定
@@ -232,3 +292,29 @@ class TemplateService:
         template.status = 'offline'
         template.updated_at = datetime.utcnow()
         await self.db.commit()
+
+    async def record_plaza_template_enter(
+        self, org_id: int, template_id: int, user_id: int
+    ) -> tuple[int, int]:
+        """写入一条进入流水，返回该模板当前 (总次数, 去重人数)。"""
+        result = await self.db.execute(
+            select(PlazaTemplate.id).where(
+                PlazaTemplate.id == template_id,
+                PlazaTemplate.org_id == org_id,
+                PlazaTemplate.status == "published",
+            )
+        )
+        if result.scalar_one_or_none() is None:
+            raise NotFoundException("模板不存在或已下线")
+
+        row = PlazaTemplateLog(
+            org_id=org_id,
+            template_id=template_id,
+            user_id=user_id,
+            created_at=datetime.utcnow(),
+        )
+        self.db.add(row)
+        await self.db.commit()
+
+        stats = await self._enter_log_stats(org_id, [template_id])
+        return stats.get(int(template_id), (0, 0))

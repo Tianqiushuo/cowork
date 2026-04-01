@@ -39,12 +39,22 @@ export default function UserReviewsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     userReviewsApi
-      .list(1, 50, status)
-      .then((res) => setData(res.items))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .list(1, 50, status || undefined)
+      .then((res) => {
+        if (!cancelled) setData(res.items);
+      })
+      .catch(() => {
+        /* 列表失败时保持空表 */
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [status]);
 
   const openDetail = async (id: number) => {

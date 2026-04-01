@@ -55,11 +55,18 @@ class TemplateResponse(BaseModel):
     example_questions: list[dict] | None
     is_collected: bool = False
     collected_workspace_id: int | None = None
+    enter_click_count: int = 0
+    users_count: int = 0
     created_at: datetime
     updated_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class TemplateEnterClickResponse(BaseModel):
+    enter_click_count: int
+    users_count: int
 
 
 class TemplateDetailResponse(TemplateResponse):

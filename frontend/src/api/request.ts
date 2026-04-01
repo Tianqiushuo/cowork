@@ -39,6 +39,17 @@ function getRefreshToken(): string | null {
 
 export type RequestOptions = { accessToken?: string; signal?: AbortSignal };
 
+/** 合并同一时刻、同 URL（含 query）、同鉴权下的 GET，避免 StrictMode 双次 effect 打出两条请求 */
+const inflightGets = new Map<string, Promise<unknown>>();
+
+function inflightGetKey(path: string, opts?: RequestOptions): string {
+  const tok =
+    opts?.accessToken !== undefined
+      ? String(opts.accessToken ?? '')
+      : getToken() ?? '';
+  return `${path}\0${tok}`;
+}
+
 export function buildHeaders(
   method: string,
   isFormData = false,
@@ -142,7 +153,19 @@ async function request<T>(method: string, path: string, body?: unknown, opts?: R
 }
 
 export function get<T>(path: string, opts?: RequestOptions): Promise<T> {
-  return request<T>('GET', path, undefined, opts);
+  if (opts?.signal) {
+    return request<T>('GET', path, undefined, opts);
+  }
+  const key = inflightGetKey(path, opts);
+  const existing = inflightGets.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+  const p = request<T>('GET', path, undefined, opts).finally(() => {
+    inflightGets.delete(key);
+  });
+  inflightGets.set(key, p);
+  return p;
 }
 
 export function post<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {

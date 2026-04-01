@@ -236,10 +236,6 @@
 
   .tabBtn { min-width: 64px; padding-inline: 12px !important; }
 
-  .cardCorner {
-    top: 6px;
-    right: 6px;
-  }
 }
 
 .avatarIcon {
@@ -357,7 +353,21 @@
   padding: 8px 16px 10px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.footerStats {
+  display: flex;
+  align-items: center;
   gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+
+.footerCollect {
+  flex-shrink: 0;
+  margin-inline-start: 4px;
 }
 
 .statItem {
@@ -380,27 +390,44 @@
   white-space: nowrap;
 }
 
-.cardCorner {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 3;
-}
-
 .collectBtn {
   font-size: 12px !important;
-  color: rgb(255 255 255 / 90%) !important;
-  padding-inline: 4px !important;
+  line-height: 1.2 !important;
+  height: auto !important;
+  color: #9ca3af !important;
+  padding: 2px 6px !important;
+  min-width: auto !important;
   border-radius: 999px !important;
-  background: rgb(0 0 0 / 16%) !important;
+  background: transparent !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+.collectBtn :global(.ant-btn-icon) {
+  margin-inline-end: 0 !important;
 }
 
 .collectBtn:hover {
-  background: rgb(0 0 0 / 24%) !important;
+  color: #6b7280 !important;
+  background: #f3f4f6 !important;
+}
+
+.collectIcon {
+  color: #9ca3af;
 }
 
 .starCollected {
-  color: var(--ant-color-warning, #faad14);
+  color: var(--ant-color-warning, #faad14) !important;
+}
+
+.collectBtn:has(.starCollected) {
+  color: var(--ant-color-warning, #faad14) !important;
+}
+
+.collectBtn:has(.starCollected):hover {
+  color: #d48806 !important;
+  background: #fffbe6 !important;
 }
 
 .loading {
