@@ -319,7 +319,6 @@ export default function WorkspacesPage() {
         width={720}
         centered
         styles={createModalStyles}
-        rootClassName="dc-fast-motion"
       >
         <Form
           className={shareFormStyles.form}

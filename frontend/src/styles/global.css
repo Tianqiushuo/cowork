@@ -50,9 +50,3 @@ body {
   color: #0f172a;
 }
 
-/* 弹框/抽屉使用快速动画，兼顾速度与过渡感 */
-.dc-fast-motion {
-  --ant-motion-duration-fast: 0.02s;
-  --ant-motion-duration-mid: 0.04s;
-  --ant-motion-duration-slow: 0.02s;
-}

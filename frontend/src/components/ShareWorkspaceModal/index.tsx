@@ -122,7 +122,6 @@ export default function ShareWorkspaceModal({
       confirmLoading={loading}
       width={720}
       styles={modalStyles}
-      rootClassName="dc-fast-motion"
       centered
     >
       <Form
