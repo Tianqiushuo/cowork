@@ -308,9 +308,11 @@ function MyMcpsTab() {
 // ===== 主页面 =====
 export default function MyAssetsPage() {
   return (
-    <div style={{ padding: 24 }}>
+    <div>
       <div style={{ marginBottom: 24 }}>
-        <h1 style={{ margin: '0 0 4px', fontSize: 24, fontWeight: 600 }}>我的资产</h1>
+        <Typography.Title level={3} className="dc-page-title" style={{ marginBottom: 4 }}>
+          我的资产
+        </Typography.Title>
         <p style={{ margin: 0, color: '#999', fontSize: 14 }}>管理你自建的 Skill 和 MCP，可分享到广场供同事使用</p>
       </div>
       <Tabs defaultActiveKey="skills" items={[

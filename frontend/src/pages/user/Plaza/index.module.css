@@ -13,8 +13,6 @@
 }
 
 .title {
-  font-size: var(--plaza-title-fs);
-  line-height: var(--plaza-title-lh);
   margin-bottom: 8px !important;
   padding-top: 6px;
   word-break: break-word;

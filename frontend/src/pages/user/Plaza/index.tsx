@@ -42,11 +42,9 @@ export default function PlazaPage() {
   const [activeLayer, setActiveLayer] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
-  const [isStuck, setIsStuck] = useState(false);
   const [collectingId, setCollectingId] = useState<number | null>(null);
   const [collectedIds, setCollectedIds] = useState<Set<number>>(new Set());
   const [templateWorkspaceMap, setTemplateWorkspaceMap] = useState<Map<number, number>>(new Map());
-  const stickyRef = useRef<HTMLDivElement>(null);
   const tabsScrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -113,18 +111,6 @@ export default function PlazaPage() {
       ro.disconnect();
     };
   }, [checkTabsScroll, layerTabs, activeLayer, searchQuery]);
-
-  useEffect(() => {
-    const el = stickyRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => setIsStuck(!entry.isIntersecting),
-      // Header 高度约 64px，提前进入吸顶态，避免视觉“无渐变”
-      { threshold: 0, rootMargin: '-65px 0px 0px 0px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   const handleCollect = async (templateId: number) => {
     setCollectingId(templateId);
@@ -334,9 +320,8 @@ export default function PlazaPage() {
 
   return (
     <div className={styles.plaza}>
-      <div ref={stickyRef} className={styles.stickySentinel} />
-      <div className={`${styles.stickyTop} ${isStuck ? styles.stickyTopStuck : ''}`}>
-        <Typography.Title level={3} className={styles.title}>
+      <div className={styles.stickyTop}>
+        <Typography.Title level={3} className={`${styles.title} dc-page-title`} style={{ paddingBottom: 6 }}>
           {t('plaza.title')}
         </Typography.Title>
         <div className={styles.tabsBar}>
@@ -415,7 +400,7 @@ export default function PlazaPage() {
                   const enterClickCount = Number(tpl.enter_click_count ?? 0);
                   const usersCount = Number(tpl.users_count ?? 0);
                   return (
-                    <Col xs={24} sm={12} md={8} lg={6} xl={6} key={tpl.id}>
+                    <Col xs={24} sm={12} md={12} lg={12} xl={6} key={tpl.id}>
                       <Card
                         className={styles.card}
                         hoverable

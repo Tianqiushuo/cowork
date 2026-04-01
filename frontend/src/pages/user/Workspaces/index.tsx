@@ -202,8 +202,8 @@ export default function WorkspacesPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <Typography.Title level={3} style={{ margin: 0 }}>{t('workspace.title')}</Typography.Title>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <Typography.Title level={3} className="dc-page-title">{t('workspace.title')}</Typography.Title>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
           {t('workspace.create')}
         </Button>
@@ -214,7 +214,7 @@ export default function WorkspacesPage() {
       ) : (
         <Row gutter={[16, 16]}>
           {workspaces.map((ws) => (
-            <Col xs={24} sm={12} md={8} lg={6} key={ws.id}>
+            <Col xs={24} sm={12} md={12} lg={12} xl={6} key={ws.id}>
               <Card
                 className={styles.card}
                 hoverable

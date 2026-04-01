@@ -151,7 +151,9 @@ export default function UserReviewsPage() {
 
   return (
     <div>
-      <h2>我的审核</h2>
+      <Typography.Title level={3} className="dc-page-title" style={{ paddingBottom: 10 }}>
+        我的审核
+      </Typography.Title>
       <Card>
         <Tabs activeKey={status} onChange={setStatus}>
           <Tabs.TabPane tab="全部" key="" />
