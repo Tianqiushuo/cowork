@@ -15,9 +15,9 @@ export interface ReviewRecord {
   workspace_name?: string | null;
   /** 提交时的模板展示名称 */
   name?: string | null;
-  app_category?: string | null;
-  app_tags?: string[] | null;
-  app_icon_url?: string | null;
+  display_category?: string | null;
+  display_tags?: string[] | null;
+  display_icon_url?: string | null;
 }
 
 export interface UserReviewDetail extends ReviewRecord {
@@ -28,7 +28,7 @@ export interface UserReviewDetail extends ReviewRecord {
   suggested_scope_type?: string | null;
   suggested_scope_ids?: string[] | null;
   display_order?: number | null;
-  app_link?: string | null;
+  display_link?: string | null;
   welcome_content?: string | null;
   example_questions?: { title?: string; content?: string }[] | null;
 }

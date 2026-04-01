@@ -83,15 +83,15 @@ export default function UserReviewsPage() {
     },
     {
       title: '应用分类',
-      dataIndex: 'app_category',
-      key: 'app_category',
+      dataIndex: 'display_category',
+      key: 'display_category',
       width: 100,
       render: (c: string | null | undefined) => c || '—',
     },
     {
       title: '应用标签',
-      dataIndex: 'app_tags',
-      key: 'app_tags',
+      dataIndex: 'display_tags',
+      key: 'display_tags',
       width: 200,
       render: (tags: string[] | null | undefined) =>
         tags?.length ? (
@@ -106,8 +106,8 @@ export default function UserReviewsPage() {
     },
     {
       title: '应用图标',
-      dataIndex: 'app_icon_url',
-      key: 'app_icon_url',
+      dataIndex: 'display_icon_url',
+      key: 'display_icon_url',
       width: 88,
       align: 'center',
       render: (url: string | null | undefined) =>
@@ -190,19 +190,19 @@ export default function UserReviewsPage() {
             <Descriptions.Item label="源工作区 ID">{detail.source_workspace_id}</Descriptions.Item>
             <Descriptions.Item label="模板名称">{detail.name || '—'}</Descriptions.Item>
             <Descriptions.Item label={t('common.description')}><Typography.Paragraph style={{ margin: 0 }}>{detail.description || '—'}</Typography.Paragraph></Descriptions.Item>
-            <Descriptions.Item label="应用分类">{detail.app_category || '—'}</Descriptions.Item>
+            <Descriptions.Item label="应用分类">{detail.display_category || '—'}</Descriptions.Item>
             <Descriptions.Item label="应用标签">
-              {detail.app_tags?.length ? detail.app_tags.map((x) => <Tag key={x}>{x}</Tag>) : '—'}
+              {detail.display_tags?.length ? detail.display_tags.map((x) => <Tag key={x}>{x}</Tag>) : '—'}
             </Descriptions.Item>
             <Descriptions.Item label="应用图标">
-              {detail.app_icon_url ? (
-                <Image src={detail.app_icon_url} alt="" width={80} style={{ borderRadius: 6 }} />
+              {detail.display_icon_url ? (
+                <Image src={detail.display_icon_url} alt="" width={80} style={{ borderRadius: 6 }} />
               ) : (
                 '—'
               )}
             </Descriptions.Item>
             <Descriptions.Item label="展示排序">{detail.display_order ?? '—'}</Descriptions.Item>
-            <Descriptions.Item label="应用链接">{detail.app_link || '—'}</Descriptions.Item>
+            <Descriptions.Item label="应用链接">{detail.display_link || '—'}</Descriptions.Item>
             <Descriptions.Item label="欢迎内容">
               {detail.welcome_content ? (
                 <Typography.Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detail.welcome_content}</Typography.Paragraph>

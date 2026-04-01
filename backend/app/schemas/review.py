@@ -6,14 +6,13 @@ class SubmitReviewRequest(BaseModel):
     workspace_id: int
     name: str
     description: str | None = None
-    category: str | None = None
     suggested_scope_type: str = 'department'  # 'all' | 'department' | 'users'
     suggested_scope_ids: list[str] | None = None
-    app_category: str
-    app_tags: list[str]
-    app_icon_url: str
+    display_category: str
+    display_tags: list[str]
+    display_icon_url: str
     display_order: int | None = None
-    app_link: str | None = None
+    display_link: str | None = None
     welcome_content: str | None = None
     example_questions: list[dict] | None = None
 
@@ -25,9 +24,9 @@ class UserReviewResponse(BaseModel):
     source_workspace_id: int
     workspace_name: str | None = None
     name: str | None = None
-    app_category: str | None = None
-    app_tags: list[str] | None = None
-    app_icon_url: str | None = None
+    display_category: str | None = None
+    display_tags: list[str] | None = None
+    display_icon_url: str | None = None
     status: str
     reviewer_id: int | None
     review_comment: str | None
@@ -47,7 +46,7 @@ class UserReviewDetailResponse(UserReviewResponse):
     suggested_scope_type: str | None = None
     suggested_scope_ids: list[str] | None = None
     display_order: int | None = None
-    app_link: str | None = None
+    display_link: str | None = None
     welcome_content: str | None = None
     example_questions: list[dict] | None = None
 
@@ -63,9 +62,9 @@ class ReviewResponse(BaseModel):
     workspace_name: str | None = None
     submitter_name: str | None = None
     name: str | None = None
-    app_category: str | None = None
-    app_tags: list[str] | None = None
-    app_icon_url: str | None = None
+    display_category: str | None = None
+    display_tags: list[str] | None = None
+    display_icon_url: str | None = None
     status: str
     reviewer_id: int | None
     review_comment: str | None
@@ -87,11 +86,11 @@ class ReviewDetailResponse(ReviewResponse):
     workspace_name: str | None = None
     name: str | None = None
     description: str | None = None
-    app_category: str | None = None
-    app_tags: list[str] | None = None
-    app_icon_url: str | None = None
+    display_category: str | None = None
+    display_tags: list[str] | None = None
+    display_icon_url: str | None = None
     display_order: int | None = None
-    app_link: str | None = None
+    display_link: str | None = None
     welcome_content: str | None = None
     example_questions: list[dict] | None = None
 

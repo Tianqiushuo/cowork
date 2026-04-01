@@ -24,9 +24,9 @@ function defaultShareFormValues(ws: Workspace | null) {
   return {
     name: ws?.name ?? '',
     description: ws?.description ?? '',
-    app_category: cfg?.app_category,
-    app_tags: tags,
-    app_icon_url: ws?.avatar_url || undefined,
+    display_category: cfg?.app_category,
+    display_tags: tags,
+    display_icon_url: ws?.avatar_url || undefined,
     display_order: cfg?.display_order,
     welcome_content: cfg?.welcome_content,
     example_questions: questions && questions.length > 0 ? questions : undefined,
@@ -125,7 +125,7 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
           <Input.TextArea rows={3} placeholder="请输入描述（可选）" />
         </Form.Item>
 
-        <Form.Item name="app_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
+        <Form.Item name="display_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
           <Select placeholder="请选择应用分类" allowClear={false}>
             {APP_CATEGORY_VALUES.map((v) => (
               <Select.Option key={v} value={v}>
@@ -135,7 +135,7 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
           </Select>
         </Form.Item>
 
-        <Form.Item name="app_tags" label="应用标签" rules={[{ required: true, message: '请选择或输入标签' }]}>
+        <Form.Item name="display_tags" label="应用标签" rules={[{ required: true, message: '请选择或输入标签' }]}>
           <Select mode="tags" placeholder="选择或输入标签，按回车新增">
             <Select.Option value="智能问数">智能问数</Select.Option>
             <Select.Option value="移动办公">移动办公</Select.Option>
@@ -143,7 +143,7 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
           </Select>
         </Form.Item>
 
-        <Form.Item name="app_icon_url" label="应用图标" rules={[{ required: true, message: '请上传应用图标' }]}>
+        <Form.Item name="display_icon_url" label="应用图标" rules={[{ required: true, message: '请上传应用图标' }]}>
           <ImageUpload />
         </Form.Item>
 
@@ -151,7 +151,7 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
           <InputNumber placeholder="数字越小越靠前" style={{ width: '100%' }} />
         </Form.Item>
 
-        <Form.Item name="app_link" label="应用链接">
+        <Form.Item name="display_link" label="应用链接">
           <Input placeholder="https://..." />
         </Form.Item>
 

@@ -5,9 +5,15 @@ export interface SubmitReviewRequest {
   workspace_id: number;
   name: string;
   description?: string;
-  category?: string;
   suggested_scope_type: 'all' | 'department' | 'users';
   suggested_scope_ids?: string[];
+  display_category: string;
+  display_tags: string[];
+  display_icon_url: string;
+  display_order?: number | null;
+  display_link?: string | null;
+  welcome_content?: string | null;
+  example_questions?: { title?: string; content?: string }[] | null;
 }
 
 export const userReviewsApi = {
