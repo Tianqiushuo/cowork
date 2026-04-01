@@ -14,7 +14,7 @@
 
 .title {
   margin-bottom: 8px !important;
-  padding-top: 6px;
+  padding-bottom: var(--dc-page-title-pb, 10px);
   word-break: break-word;
   text-align: center;
 }

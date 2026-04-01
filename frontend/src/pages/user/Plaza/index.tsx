@@ -321,7 +321,7 @@ export default function PlazaPage() {
   return (
     <div className={styles.plaza}>
       <div className={styles.stickyTop}>
-        <Typography.Title level={3} className={`${styles.title} dc-page-title`} style={{ paddingBottom: 6 }}>
+        <Typography.Title level={3} className={`${styles.title} dc-page-title`}>
           {t('plaza.title')}
         </Typography.Title>
         <div className={styles.tabsBar}>
