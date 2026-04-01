@@ -61,7 +61,7 @@ export default function ShareWorkspaceModal({
   /** 标签列约 5 个汉字宽；输入区占满剩余宽度 */
   const formItemLayout = {
     labelCol: { flex: '0 0 6em' },
-    wrapperCol: { flex: 1, minWidth: 0 },
+    wrapperCol: { flex: 1 },
   } as const;
 
   /** 弹框整体不超过视口 80%，仅中间区域滚动，标题与底部按钮固定 */
@@ -122,6 +122,7 @@ export default function ShareWorkspaceModal({
       confirmLoading={loading}
       width={720}
       styles={modalStyles}
+      rootClassName="dc-fast-motion"
       centered
     >
       <Form
@@ -201,24 +202,27 @@ export default function ShareWorkspaceModal({
           <Form.List name="example_questions">
             {(fields, { add, remove }) => (
               <>
-                {fields.map((field) => (
+                {fields.map((field) => {
+                  const { key, ...restField } = field;
+                  return (
                   <div
-                    key={field.key}
+                    key={key}
                     style={{ display: 'flex', gap: 8, alignItems: 'flex-start', width: '100%', marginBottom: 8 }}
                   >
                     <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
-                      <Form.Item {...field} name={[field.name, 'title']} noStyle>
+                      <Form.Item {...restField} name={[field.name, 'title']} noStyle>
                         <Input placeholder="短标题" style={{ width: '100%' }} />
                       </Form.Item>
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <Form.Item {...field} name={[field.name, 'content']} noStyle>
+                      <Form.Item {...restField} name={[field.name, 'content']} noStyle>
                         <Input placeholder="提示内容" style={{ width: '100%' }} />
                       </Form.Item>
                     </div>
                     <Button style={{ flexShrink: 0 }} onClick={() => remove(field.name)}>删除</Button>
                   </div>
-                ))}
+                  );
+                })}
                 {fields.length < 6 && (
                   <Button type="dashed" onClick={() => add()} block>
                     添加示例问题（最多6个）

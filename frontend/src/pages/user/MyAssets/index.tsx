@@ -32,7 +32,7 @@ function PublishVersionDrawer({ skill, open, onClose, onSaved }: {
   };
 
   return (
-    <Drawer title={`发布新版本 — ${skill?.name}`} open={open} onClose={onClose} width={480}>
+    <Drawer title={`发布新版本 — ${skill?.name}`} open={open} onClose={onClose} width={480} rootClassName="dc-fast-motion">
       <Form form={form} layout="vertical" onFinish={handleSubmit}>
         <Form.Item label="更新说明" name="changelog" rules={[{ required: true }]}>
           <Input.TextArea rows={3} placeholder="描述本次更新内容..." />
@@ -64,7 +64,7 @@ function VersionHistoryModal({ skill, open, onClose }: {
   }, [open, skill]);
 
   return (
-    <Modal title={`版本历史 — ${skill?.name}`} open={open} onCancel={onClose} footer={null} width={520}>
+    <Modal title={`版本历史 — ${skill?.name}`} open={open} onCancel={onClose} footer={null} width={520} rootClassName="dc-fast-motion">
       {loading ? <Spin style={{ display: 'block', margin: '40px auto' }} /> : (
         <List dataSource={versions} renderItem={(v) => (
           <List.Item key={v.version}>
@@ -164,7 +164,7 @@ function MySkillsTab() {
         </div>
       )}
 
-      <Modal title="创建 Skill" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => createForm.submit()} okText="创建">
+      <Modal title="创建 Skill" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => createForm.submit()} okText="创建" rootClassName="dc-fast-motion">
         <Form form={createForm} layout="vertical" onFinish={handleCreate} style={{ marginTop: 16 }}>
           <Form.Item label="Skill 名称" name="name" rules={[{ required: true }]}><Input placeholder="my-skill" /></Form.Item>
           <Form.Item label="描述" name="description"><Input.TextArea rows={2} /></Form.Item>
@@ -284,7 +284,7 @@ function MyMcpsTab() {
       )}
 
       <Drawer title={selectedMcp ? `编辑 MCP — ${selectedMcp.name}` : '创建 MCP'} open={drawerOpen}
-        onClose={() => { setDrawerOpen(false); setSelectedMcp(null); }} width={480}>
+        onClose={() => { setDrawerOpen(false); setSelectedMcp(null); }} width={480} rootClassName="dc-fast-motion">
         <Form form={form} layout="vertical" onFinish={handleSubmit}>
           <Form.Item label="名称" name="name" rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item label="描述" name="description"><Input.TextArea rows={2} /></Form.Item>

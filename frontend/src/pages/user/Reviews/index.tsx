@@ -180,6 +180,7 @@ export default function UserReviewsPage() {
           setDetail(null);
         }}
         width={640}
+        rootClassName="dc-fast-motion"
         destroyOnClose
       >
         {detailLoading ? (
