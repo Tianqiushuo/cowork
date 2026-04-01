@@ -4,9 +4,32 @@ import { useTranslation } from 'react-i18next';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import ImageUpload from '@/components/ImageUpload';
 import { userReviewsApi } from '@/api/modules/user/reviews';
+import { sysDictApi, type SysDictItem } from '@/api/modules/user/sysDict';
 import type { Workspace } from '@/api/types';
-import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
 import styles from './index.module.css';
+
+const APP_LAYER_DICT_TYPE = 'AI智能体应用分层';
+
+/** 将 instance_config 里存的分类（可能是 value 或历史 name）规范为字典 value，供 Select 反查展示 */
+function resolveDisplayCategoryValue(
+  raw: unknown,
+  options: SysDictItem[],
+): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const s = String(raw).trim();
+  if (!s) return undefined;
+  const byValue = options.find((o) => (o.value || '').trim() === s);
+  if (byValue) {
+    const v = (byValue.value || '').trim();
+    return v || undefined;
+  }
+  const byName = options.find((o) => (o.name || '').trim() === s);
+  if (byName) {
+    const v = (byName.value || '').trim();
+    return v || undefined;
+  }
+  return s;
+}
 
 interface ShareWorkspaceModalProps {
   open: boolean;
@@ -38,6 +61,8 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const [categoryOptions, setCategoryOptions] = useState<SysDictItem[]>([]);
+  const [categoryLoading, setCategoryLoading] = useState(false);
   /** 标签列约 5 个汉字宽；输入区占满剩余宽度 */
   const formItemLayout = {
     labelCol: { flex: '0 0 6em' },
@@ -67,6 +92,39 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
       form.setFieldsValue(defaultShareFormValues(workspace));
     }
   }, [open, workspace, form]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setCategoryLoading(true);
+    sysDictApi
+      .listByTypeName(APP_LAYER_DICT_TYPE)
+      .then((rows) => {
+        if (!cancelled) setCategoryOptions(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCategoryOptions([]);
+          message.error('应用分类字典加载失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCategoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  /** 字典异步到达后：用 value/name 反查，并再次写入字段，避免 Select 先设值后无 options 不展示标签 */
+  useEffect(() => {
+    if (!open || !workspace || categoryLoading) return;
+    const raw = defaultShareFormValues(workspace).display_category;
+    const resolved = resolveDisplayCategoryValue(raw, categoryOptions);
+    if (resolved !== undefined) {
+      form.setFieldValue('display_category', resolved);
+    }
+  }, [open, workspace, categoryOptions, categoryLoading, form]);
 
   const handleSubmit = async () => {
     try {
@@ -126,13 +184,21 @@ export default function ShareWorkspaceModal({ open, workspace, onClose, onSucces
         </Form.Item>
 
         <Form.Item name="display_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
-          <Select placeholder="请选择应用分类" allowClear={false}>
-            {APP_CATEGORY_VALUES.map((v) => (
-              <Select.Option key={v} value={v}>
-                {v}
-              </Select.Option>
-            ))}
-          </Select>
+          <Select
+            placeholder="请选择应用分类"
+            allowClear={false}
+            loading={categoryLoading}
+            showSearch
+            optionFilterProp="label"
+            options={categoryOptions
+              .map((item) => {
+                const value = (item.value || '').trim();
+                if (!value) return null;
+                const label = (item.name || value).trim();
+                return { value, label };
+              })
+              .filter(Boolean) as { value: string; label: string }[]}
+          />
         </Form.Item>
 
         <Form.Item name="display_tags" label="应用标签" rules={[{ required: true, message: '请选择或输入标签' }]}>

@@ -25,6 +25,7 @@ class UserReviewResponse(BaseModel):
     workspace_name: str | None = None
     name: str | None = None
     display_category: str | None = None
+    display_category_name: str | None = None
     display_tags: list[str] | None = None
     display_icon_url: str | None = None
     status: str
@@ -63,6 +64,7 @@ class ReviewResponse(BaseModel):
     submitter_name: str | None = None
     name: str | None = None
     display_category: str | None = None
+    display_category_name: str | None = None
     display_tags: list[str] | None = None
     display_icon_url: str | None = None
     status: str
@@ -87,6 +89,7 @@ class ReviewDetailResponse(ReviewResponse):
     name: str | None = None
     description: str | None = None
     display_category: str | None = None
+    display_category_name: str | None = None
     display_tags: list[str] | None = None
     display_icon_url: str | None = None
     display_order: int | None = None

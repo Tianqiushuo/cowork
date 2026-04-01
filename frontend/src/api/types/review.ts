@@ -16,6 +16,7 @@ export interface ReviewRecord {
   /** 提交时的模板展示名称 */
   name?: string | null;
   display_category?: string | null;
+  display_category_name?: string | null;
   display_tags?: string[] | null;
   display_icon_url?: string | null;
 }

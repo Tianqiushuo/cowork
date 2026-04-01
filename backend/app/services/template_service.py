@@ -11,6 +11,9 @@ from app.models import (
     TemplateMcpBinding,
     Permission,
     BusinessWorkspace,
+    SysDict,
+    ai_app_layer_join_on,
+    dict_display_name,
 )
 from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse, PublishVersionRequest
 from app.schemas.common import PaginatedData
@@ -54,7 +57,13 @@ class TemplateService:
             out[int(tid)] = (int(total or 0), int(users or 0))
         return out
 
-    async def _with_collect_meta(self, org_id: int, templates: list[PlazaTemplate], user_id: int | None) -> list[TemplateResponse]:
+    async def _with_collect_meta(
+        self,
+        org_id: int,
+        rows: list[tuple[PlazaTemplate, str | None]],
+        user_id: int | None,
+    ) -> list[TemplateResponse]:
+        templates = [r[0] for r in rows]
         collected_map: dict[int, int] = {}
         template_ids = [int(t.id) for t in templates]
         if user_id is not None and templates:
@@ -74,7 +83,7 @@ class TemplateService:
         stats = await self._enter_log_stats(org_id, template_ids)
 
         items: list[TemplateResponse] = []
-        for t in templates:
+        for t, dname in rows:
             payload = TemplateResponse.model_validate(t).model_dump()
             ws_id = collected_map.get(int(t.id))
             payload["is_collected"] = ws_id is not None
@@ -82,11 +91,30 @@ class TemplateService:
             total, users = stats.get(int(t.id), (0, 0))
             payload["enter_click_count"] = total
             payload["users_count"] = users
+            payload["display_category_name"] = dict_display_name(dname)
             items.append(TemplateResponse.model_validate(payload))
         return items
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def _load_template_response(self, template_id: int) -> TemplateResponse:
+        """主表 LEFT JOIN sys_dict 取 display_category_name（与列表查询一致）。"""
+        row = await self.db.execute(
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(PlazaTemplate.id == template_id)
+        )
+        one = row.one_or_none()
+        if not one:
+            raise NotFoundException("模板不存在")
+        template, dname = one[0], one[1]
+        payload = TemplateResponse.model_validate(template).model_dump()
+        payload["display_category_name"] = dict_display_name(dname)
+        return TemplateResponse.model_validate(payload)
 
     async def create_template(self, org_id: int, creator_id: int, data: TemplateCreateRequest) -> TemplateResponse:
         # Create template
@@ -137,7 +165,7 @@ class TemplateService:
 
         await self.db.commit()
         await self.db.refresh(template)
-        return TemplateResponse.model_validate(template)
+        return await self._load_template_response(int(template.id))
 
     async def list_templates(
         self,
@@ -147,37 +175,64 @@ class TemplateService:
         status: str = None,
         user_id: int | None = None,
     ) -> PaginatedData:
-        query = select(PlazaTemplate).where(PlazaTemplate.org_id == org_id)
+        base_where = [PlazaTemplate.org_id == org_id]
         if status:
-            query = query.where(PlazaTemplate.status == status)
+            base_where.append(PlazaTemplate.status == status)
 
-        # Count
-        count_query = select(func.count()).select_from(query.subquery())
-        total = await self.db.scalar(count_query)
+        count_q = select(func.count()).select_from(PlazaTemplate).where(*base_where)
+        total = await self.db.scalar(count_q)
 
-        # Paginate
-        query = query.offset((page - 1) * page_size).limit(page_size)
-        result = await self.db.execute(query)
-        templates = result.scalars().all()
-        items = await self._with_collect_meta(org_id, templates, user_id)
+        list_q = (
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(*base_where)
+            .order_by(PlazaTemplate.created_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        result = await self.db.execute(list_q)
+        paired = [(r[0], r[1]) for r in result.all()]
+        items = await self._with_collect_meta(org_id, paired, user_id)
 
         return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
 
     async def list_templates_all(self, org_id: int, status: str = None, user_id: int | None = None) -> list[TemplateResponse]:
-        query = select(PlazaTemplate).where(PlazaTemplate.org_id == org_id)
+        base_where = [PlazaTemplate.org_id == org_id]
         if status:
-            query = query.where(PlazaTemplate.status == status)
-        result = await self.db.execute(query)
-        templates = result.scalars().all()
-        return await self._with_collect_meta(org_id, templates, user_id)
+            base_where.append(PlazaTemplate.status == status)
+
+        list_q = (
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(*base_where)
+            .order_by(PlazaTemplate.created_at.desc())
+        )
+        result = await self.db.execute(list_q)
+        paired = [(r[0], r[1]) for r in result.all()]
+        return await self._with_collect_meta(org_id, paired, user_id)
 
     async def get_template(self, template_id: int, org_id: int) -> TemplateDetailResponse:
         result = await self.db.execute(
-            select(PlazaTemplate).where(PlazaTemplate.id == template_id, PlazaTemplate.org_id == org_id)
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(
+                PlazaTemplate.id == template_id,
+                PlazaTemplate.org_id == org_id,
+            )
         )
-        template = result.scalar_one_or_none()
-        if not template:
+        row = result.one_or_none()
+        if not row:
             raise NotFoundException("模板不存在")
+        template, dname = row[0], row[1]
 
         config_snapshot = {}
         skill_bindings_list = []
@@ -221,6 +276,7 @@ class TemplateService:
         total, users = stats.get(int(template_id), (0, 0))
         base["enter_click_count"] = total
         base["users_count"] = users
+        base["display_category_name"] = dict_display_name(dname)
 
         return TemplateDetailResponse(
             **base,
@@ -258,7 +314,7 @@ class TemplateService:
         template.updated_at = datetime.utcnow()
         await self.db.commit()
         await self.db.refresh(template)
-        return TemplateResponse.model_validate(template)
+        return await self._load_template_response(template_id)
 
     async def delete_template(self, template_id: int):
         result = await self.db.execute(select(PlazaTemplate).where(PlazaTemplate.id == template_id))

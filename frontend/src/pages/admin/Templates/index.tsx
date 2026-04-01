@@ -52,7 +52,10 @@ export default function TemplatesList() {
       dataIndex: 'display_category',
       key: 'display_category',
       width: 100,
-      render: (c: string | null | undefined) => c || '—',
+      render: (_: string | null | undefined, record: Template) =>
+        (record.display_category_name && record.display_category_name.trim()) ||
+        record.display_category ||
+        '—',
     },
     {
       title: '应用标签',

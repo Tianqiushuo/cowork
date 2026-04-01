@@ -17,6 +17,12 @@ from app.models.permission import Permission
 from app.models.capability import UserCapability
 from app.models.model_provider import ModelProvider, ModelEntry
 from app.models.review import TemplateReview
+from app.models.sys_dict import (
+    SysDict,
+    AI_APP_LAYER_TYPE_NAME,
+    ai_app_layer_join_on,
+    dict_display_name,
+)
 from app.models.audit import AuditLog
 from app.models.notification import Notification, TemplateRating
 from app.models.scheduled_task import ScheduledTask, ScheduledTaskLog
@@ -31,7 +37,12 @@ __all__ = [
     "InstanceSkillBinding", "InstanceMcpBinding",
     "Permission", "UserCapability",
     "ModelProvider", "ModelEntry",
-    "TemplateReview", "AuditLog",
+    "TemplateReview",
+    "SysDict",
+    "AI_APP_LAYER_TYPE_NAME",
+    "ai_app_layer_join_on",
+    "dict_display_name",
+    "AuditLog",
     "Notification", "TemplateRating",
     "ScheduledTask", "ScheduledTaskLog",
     "ApiKey", "WebhookSubscription", "TranscriptionConfig",

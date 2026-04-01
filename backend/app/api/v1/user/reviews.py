@@ -4,7 +4,16 @@ from sqlalchemy import select, or_, and_
 from datetime import datetime
 from app.database import get_db
 from app.deps import get_current_user, Principal
-from app.models import TemplateReview, BusinessWorkspace, UserCapability, InstanceSkillBinding, InstanceMcpBinding
+from app.models import (
+    TemplateReview,
+    BusinessWorkspace,
+    UserCapability,
+    InstanceSkillBinding,
+    InstanceMcpBinding,
+    SysDict,
+    ai_app_layer_join_on,
+    dict_display_name,
+)
 from app.schemas.review import SubmitReviewRequest, UserReviewResponse, UserReviewDetailResponse
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException, ForbiddenException
@@ -119,31 +128,49 @@ async def list_my_reviews(
     db: AsyncSession = Depends(get_db)
 ):
     """查询当前用户的审核记录"""
-    query = select(TemplateReview).where(
+    base_where = [
         TemplateReview.org_id == principal.org_id,
-        TemplateReview.submitter_id == principal.user_id
-    )
+        TemplateReview.submitter_id == principal.user_id,
+    ]
     if status:
-        query = query.where(TemplateReview.status == status)
+        base_where.append(TemplateReview.status == status)
 
-    query = query.order_by(TemplateReview.created_at.desc())
-
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
-    reviews = result.scalars().all()
-
-    # 获取 workspace 名称
-    workspace_ids = [r.source_workspace_id for r in reviews]
-    ws_result = await db.execute(
-        select(BusinessWorkspace.id, BusinessWorkspace.name).where(BusinessWorkspace.id.in_(workspace_ids))
+    total = await db.scalar(
+        select(func.count()).select_from(TemplateReview).where(*base_where)
     )
-    workspace_names = {row[0]: row[1] for row in ws_result.all()}
+
+    list_q = (
+        select(TemplateReview, SysDict.name)
+        .outerjoin(
+            SysDict,
+            ai_app_layer_join_on(TemplateReview.display_category),
+        )
+        .where(*base_where)
+        .order_by(TemplateReview.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    rows = (await db.execute(list_q)).all()
+
+    if rows:
+        workspace_ids = [r[0].source_workspace_id for r in rows]
+        ws_result = await db.execute(
+            select(BusinessWorkspace.id, BusinessWorkspace.name).where(
+                BusinessWorkspace.id.in_(workspace_ids)
+            )
+        )
+        workspace_names = {row[0]: row[1] for row in ws_result.all()}
+    else:
+        workspace_names = {}
 
     items = [
-        UserReviewResponse.model_validate(r).model_copy(
-            update={"workspace_name": workspace_names.get(r.source_workspace_id)}
+        UserReviewResponse.model_validate(rev).model_copy(
+            update={
+                "workspace_name": workspace_names.get(rev.source_workspace_id),
+                "display_category_name": dict_display_name(dname),
+            }
         )
-        for r in reviews
+        for rev, dname in rows
     ]
 
     return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
@@ -157,15 +184,21 @@ async def get_my_review_detail(
 ):
     """当前用户单条审核详情（含提交时的完整快照）"""
     result = await db.execute(
-        select(TemplateReview).where(
+        select(TemplateReview, SysDict.name)
+        .outerjoin(
+            SysDict,
+            ai_app_layer_join_on(TemplateReview.display_category),
+        )
+        .where(
             TemplateReview.id == review_id,
             TemplateReview.org_id == principal.org_id,
             TemplateReview.submitter_id == principal.user_id,
         )
     )
-    review = result.scalar_one_or_none()
-    if not review:
+    row = result.one_or_none()
+    if not row:
         raise NotFoundException("审核记录不存在")
+    review, dname = row[0], row[1]
 
     ws_result = await db.execute(
         select(BusinessWorkspace.name).where(BusinessWorkspace.id == review.source_workspace_id)
@@ -173,5 +206,8 @@ async def get_my_review_detail(
     workspace_name = ws_result.scalar_one_or_none()
 
     return UserReviewDetailResponse.model_validate(review).model_copy(
-        update={"workspace_name": workspace_name}
+        update={
+            "workspace_name": workspace_name,
+            "display_category_name": dict_display_name(dname),
+        }
     )

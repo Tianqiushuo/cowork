@@ -4,7 +4,17 @@ from sqlalchemy import select
 from datetime import datetime
 from app.database import get_db
 from app.deps import require_admin, Principal
-from app.models import TemplateReview, PlazaTemplate, TemplateVersion, Permission, BusinessWorkspace, User
+from app.models import (
+    TemplateReview,
+    PlazaTemplate,
+    TemplateVersion,
+    Permission,
+    BusinessWorkspace,
+    User,
+    SysDict,
+    ai_app_layer_join_on,
+    dict_display_name,
+)
 from app.schemas.review import ReviewResponse, ReviewDetailResponse, ReviewApproveRequest, ReviewRejectRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
@@ -16,18 +26,31 @@ router = APIRouter(prefix="/reviews", tags=["admin-reviews"])
 @router.get("", response_model=PaginatedData[ReviewResponse])
 async def list_reviews(page: int = 1, page_size: int = 20, status: str = None,
                        principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    base = select(TemplateReview).where(TemplateReview.org_id == principal.org_id)
+    base_where = [TemplateReview.org_id == principal.org_id]
     if status:
-        base = base.where(TemplateReview.status == status)
-    total = await db.scalar(select(func.count()).select_from(base.subquery()))
-    query = base.order_by(TemplateReview.created_at.desc())
-    result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
-    reviews = result.scalars().all()
-    if not reviews:
+        base_where.append(TemplateReview.status == status)
+
+    total = await db.scalar(
+        select(func.count()).select_from(TemplateReview).where(*base_where)
+    )
+
+    list_q = (
+        select(TemplateReview, SysDict.name)
+        .outerjoin(
+            SysDict,
+            ai_app_layer_join_on(TemplateReview.display_category),
+        )
+        .where(*base_where)
+        .order_by(TemplateReview.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    rows = (await db.execute(list_q)).all()
+    if not rows:
         return PaginatedData(items=[], total=total or 0, page=page, page_size=page_size)
 
-    workspace_ids = {r.source_workspace_id for r in reviews}
-    submitter_ids = {r.submitter_id for r in reviews}
+    workspace_ids = {r[0].source_workspace_id for r in rows}
+    submitter_ids = {r[0].submitter_id for r in rows}
     ws_result = await db.execute(
         select(BusinessWorkspace.id, BusinessWorkspace.name).where(BusinessWorkspace.id.in_(workspace_ids))
     )
@@ -36,23 +59,32 @@ async def list_reviews(page: int = 1, page_size: int = 20, status: str = None,
     submitter_names = {row[0]: row[1] for row in user_result.all()}
 
     items = [
-        ReviewResponse.model_validate(r).model_copy(
+        ReviewResponse.model_validate(rev).model_copy(
             update={
-                "workspace_name": workspace_names.get(r.source_workspace_id),
-                "submitter_name": submitter_names.get(r.submitter_id),
+                "workspace_name": workspace_names.get(rev.source_workspace_id),
+                "submitter_name": submitter_names.get(rev.submitter_id),
+                "display_category_name": dict_display_name(dname),
             }
         )
-        for r in reviews
+        for rev, dname in rows
     ]
     return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
 
 
 @router.get("/{review_id}", response_model=ReviewDetailResponse)
 async def get_review(review_id: int, principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(TemplateReview).where(TemplateReview.id == review_id))
-    review = result.scalar_one_or_none()
-    if not review:
+    result = await db.execute(
+        select(TemplateReview, SysDict.name)
+        .outerjoin(
+            SysDict,
+            ai_app_layer_join_on(TemplateReview.display_category),
+        )
+        .where(TemplateReview.id == review_id)
+    )
+    row = result.one_or_none()
+    if not row:
         raise NotFoundException("审核记录不存在")
+    review, dname = row[0], row[1]
 
     # 获取提交者和工作区信息
     user_result = await db.execute(select(User).where(User.id == review.submitter_id))
@@ -73,6 +105,7 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
         name=review.name,
         description=review.description,
         display_category=review.display_category,
+        display_category_name=dict_display_name(dname),
         display_tags=review.display_tags,
         display_icon_url=review.display_icon_url,
         display_order=review.display_order,

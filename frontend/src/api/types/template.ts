@@ -3,6 +3,8 @@ export interface Template {
   name: string;
   description: string | null;
   display_category: string | null;
+  /** sys_dict 解析后的应用分类展示名 */
+  display_category_name?: string | null;
   display_tags: string[] | null;
   display_icon_url: string | null;
   display_order: number | null;

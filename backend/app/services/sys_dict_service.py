@@ -3,7 +3,6 @@
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-
 _QUERY_BY_TYPE_NAME_SQL = text(
     """
 SELECT name, value, remark
@@ -26,4 +25,3 @@ class SysDictService:
             return []
         result = await self._db.execute(_QUERY_BY_TYPE_NAME_SQL, {"type_name": tn})
         return [dict(row) for row in result.mappings().all()]
-

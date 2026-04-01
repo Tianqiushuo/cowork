@@ -248,6 +248,7 @@ export default function PlazaPage() {
         tpl.name || '',
         tpl.description || '',
         tpl.display_category || '',
+        tpl.display_category_name || '',
         tags,
       ].some((s) => s.toLowerCase().includes(q));
       if (!hit) return false;
@@ -404,7 +405,9 @@ export default function PlazaPage() {
                   const isCollected = collectedIds.has(tpl.id);
                   const tags = normalizeTags(tpl.display_tags);
                   const categoryValue = (tpl.display_category || '智能体').trim();
-                  const category = resolveCategoryLabel(categoryValue);
+                  const category =
+                    (tpl.display_category_name && tpl.display_category_name.trim()) ||
+                    resolveCategoryLabel(categoryValue);
                   const gradient = HEADER_GRADIENTS[tpl.id % HEADER_GRADIENTS.length];
                   const enterClickCount = Number(tpl.enter_click_count ?? 0);
                   const usersCount = Number(tpl.users_count ?? 0);
