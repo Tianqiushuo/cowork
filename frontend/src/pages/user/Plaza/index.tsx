@@ -194,6 +194,9 @@ export default function PlazaPage() {
     return [];
   };
 
+  const resolveTemplateTags = (tpl: Template): string[] =>
+    normalizeTags(tpl.display_tags_name ?? tpl.display_tags);
+
   const bumpEnterClick = async (templateId: number) => {
     try {
       const { enter_click_count, users_count } = await plazaApi.recordTemplateEnterClick(templateId);
@@ -243,7 +246,7 @@ export default function PlazaPage() {
   const filteredTemplates = templates.filter((tpl) => {
     const q = searchQuery.trim().toLowerCase();
     if (q) {
-      const tags = normalizeTags(tpl.display_tags).join(' ').toLowerCase();
+      const tags = resolveTemplateTags(tpl).join(' ').toLowerCase();
       const hit = [
         tpl.name || '',
         tpl.description || '',
@@ -403,7 +406,7 @@ export default function PlazaPage() {
               <Row gutter={{ xs: 12, sm: 16, md: 16, lg: 16 }} className={styles.grid}>
                 {group.items.map((tpl) => {
                   const isCollected = collectedIds.has(tpl.id);
-                  const tags = normalizeTags(tpl.display_tags);
+                  const tags = resolveTemplateTags(tpl);
                   const categoryValue = (tpl.display_category || '智能体').trim();
                   const category =
                     (tpl.display_category_name && tpl.display_category_name.trim()) ||

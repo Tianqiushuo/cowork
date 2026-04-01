@@ -138,7 +138,15 @@ class WorkspaceService:
         if ws_result.scalar_one_or_none():
             raise ConflictException(message="已收藏该模板")
 
-        # 3. 创建 workspace
+        # 3. 创建 workspace（同步写入展示配置到 instance_config）
+        instance_config = {
+            "display_category": template.display_category,
+            "display_tags": template.display_tags or [],
+            "display_icon_url": template.display_icon_url,
+            "display_order": template.display_order,
+            "welcome_content": template.welcome_content,
+            "example_questions": template.example_questions or [],
+        }
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
@@ -149,6 +157,7 @@ class WorkspaceService:
             origin_version=template.current_version,
             name=template.name,
             description=template.description,
+            instance_config=instance_config,
             sync_status='syncing',
             status='active',
             created_at=datetime.utcnow(),
@@ -193,8 +202,9 @@ class WorkspaceService:
     async def create_custom_workspace(self, user_id: int, org_id: int, data: CreateWorkspaceRequest) -> UseTemplateResponse:
         """自建空白 personal_instance"""
         instance_config = {
-            "app_category": data.app_category,
-            "app_tags": data.app_tags,
+            "display_category": data.display_category,
+            "display_tags": data.display_tags,
+            "display_icon_url": data.display_icon_url,
             "display_order": data.display_order,
             "welcome_content": data.welcome_content,
             "example_questions": data.example_questions or [],
@@ -207,7 +217,6 @@ class WorkspaceService:
             source_template_id=None,
             name=data.name,
             description=data.description,
-            avatar_url=data.app_icon_url,
             instance_config=instance_config,
             sync_status='syncing',
             status='active',

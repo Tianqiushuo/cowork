@@ -8,6 +8,8 @@ interface DepartmentTreeSelectProps {
   onChange?: (value: string[]) => void;
   multiple?: boolean;
   placeholder?: string;
+  orgTree?: HrmSysDeptOrgNode[];
+  loading?: boolean;
 }
 
 function toTreeData(
@@ -25,12 +27,18 @@ export default function DepartmentTreeSelect({
   onChange,
   multiple = true,
   placeholder = '选择部门',
+  orgTree,
+  loading = false,
 }: DepartmentTreeSelectProps) {
   const [treeData, setTreeData] = useState<ReturnType<typeof toTreeData>>([]);
 
   useEffect(() => {
+    if (orgTree) {
+      setTreeData(toTreeData(orgTree));
+      return;
+    }
     userHrmSysDeptApi.getOrgTree().then((tree) => setTreeData(toTreeData(tree))).catch(() => {});
-  }, []);
+  }, [orgTree]);
 
   return (
     <TreeSelect
@@ -41,6 +49,7 @@ export default function DepartmentTreeSelect({
       placeholder={placeholder}
       treeExpandAction="click"
       allowClear
+      loading={loading}
       showSearch
       treeNodeFilterProp="title"
       style={{ width: '100%' }}

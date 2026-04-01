@@ -43,6 +43,7 @@ class TemplateResponse(BaseModel):
     display_category: str | None
     display_category_name: str | None = None
     display_tags: list[str] | None
+    display_tags_name: list[str] | None = None
     display_icon_url: str | None
     display_order: int | None
     display_link: str | None

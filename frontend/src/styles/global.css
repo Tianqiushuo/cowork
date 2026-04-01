@@ -9,7 +9,7 @@ html, body, #root {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: Alimama ShuHeiTi,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;
 }
 
 /* 响应式布局变量：桌面默认，小屏覆盖（Plaza / UserLayout 等共用） */

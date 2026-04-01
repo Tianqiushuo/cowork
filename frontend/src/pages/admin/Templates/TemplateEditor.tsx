@@ -4,9 +4,33 @@ import { Card, Form, Input, Button, message, Space, Spin, Select, InputNumber } 
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
 import ImageUpload from '@/components/ImageUpload';
-import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
+import { sysDictApi, type SysDictItem } from '@/api/modules/user/sysDict';
 
 const { TextArea } = Input;
+const APP_LAYER_DICT_TYPE = 'AI智能体应用分层';
+const APP_TAG_DICT_TYPE = 'AI智能体应用标签';
+let cachedCategoryOptions: SysDictItem[] | null = null;
+let cachedTagOptions: SysDictItem[] | null = null;
+let dictsLoadingPromise: Promise<{ categories: SysDictItem[]; tags: SysDictItem[] }> | null = null;
+
+function loadTemplateDictsOnce() {
+  if (cachedCategoryOptions && cachedTagOptions) {
+    return Promise.resolve({ categories: cachedCategoryOptions, tags: cachedTagOptions });
+  }
+  if (!dictsLoadingPromise) {
+    dictsLoadingPromise = Promise.all([
+      sysDictApi.listByTypeName(APP_LAYER_DICT_TYPE),
+      sysDictApi.listByTypeName(APP_TAG_DICT_TYPE),
+    ]).then(([categories, tags]) => {
+      cachedCategoryOptions = categories;
+      cachedTagOptions = tags;
+      return { categories, tags };
+    }).finally(() => {
+      dictsLoadingPromise = null;
+    });
+  }
+  return dictsLoadingPromise;
+}
 
 export default function TemplateEditor() {
   const { t } = useTranslation();
@@ -14,6 +38,10 @@ export default function TemplateEditor() {
   const { id } = useParams<{ id: string }>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [categoryOptions, setCategoryOptions] = useState<SysDictItem[]>([]);
+  const [categoryLoading, setCategoryLoading] = useState(false);
+  const [tagOptions, setTagOptions] = useState<SysDictItem[]>([]);
+  const [tagLoading, setTagLoading] = useState(false);
   const [form] = Form.useForm();
 
   useEffect(() => {
@@ -35,6 +63,34 @@ export default function TemplateEditor() {
       .catch(() => { message.error('加载失败'); navigate('/admin/templates'); })
       .finally(() => setLoading(false));
   }, [id, form, navigate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCategoryLoading(true);
+    setTagLoading(true);
+    loadTemplateDictsOnce()
+      .then(({ categories, tags }) => {
+        if (cancelled) return;
+        setCategoryOptions(categories);
+        setTagOptions(tags);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCategoryOptions([]);
+          setTagOptions([]);
+          message.error('模板字典加载失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCategoryLoading(false);
+          setTagLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const onFinish = async (values: Record<string, unknown>) => {
     setSaving(true);
@@ -71,20 +127,38 @@ export default function TemplateEditor() {
           <TextArea rows={3} placeholder="模板描述" />
         </Form.Item>
         <Form.Item label="应用分类" name="display_category" rules={[{ required: true, message: '请选择应用分类' }]}>
-          <Select placeholder="请选择应用分类" allowClear showSearch optionFilterProp="children">
-            {APP_CATEGORY_VALUES.map((v) => (
-              <Select.Option key={v} value={v}>
-                {v}
+          <Select placeholder="请选择应用分类" allowClear showSearch optionFilterProp="children" loading={categoryLoading}>
+            {categoryOptions
+              .map((item) => {
+                const value = (item.value || '').trim();
+                if (!value) return null;
+                const label = (item.name || value).trim();
+                return { value, label };
+              })
+              .filter(Boolean)
+              .map((item) => (
+              <Select.Option key={item!.value} value={item!.value}>
+                {item!.label}
               </Select.Option>
-            ))}
+              ))}
           </Select>
         </Form.Item>
         <Form.Item label="应用标签" name="display_tags">
-          <Select mode="tags" placeholder="选择或输入标签，按回车新增">
-            <Select.Option value="智能问数">智能问数</Select.Option>
-            <Select.Option value="移动办公">移动办公</Select.Option>
-            <Select.Option value="数字助理">数字助理</Select.Option>
-          </Select>
+          <Select
+            mode="multiple"
+            placeholder="请选择应用标签"
+            allowClear
+            loading={tagLoading}
+            optionFilterProp="label"
+            options={tagOptions
+              .map((item) => {
+                const value = (item.value || '').trim();
+                if (!value) return null;
+                const label = (item.name || value).trim();
+                return { value, label };
+              })
+              .filter(Boolean) as { value: string; label: string }[]}
+          />
         </Form.Item>
         <Form.Item label="应用图标" name="display_icon_url">
           <ImageUpload />

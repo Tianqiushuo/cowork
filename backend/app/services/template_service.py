@@ -18,11 +18,51 @@ from app.models import (
 from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse, PublishVersionRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
+from app.services.sys_dict_service import SysDictService
 
 logger = logging.getLogger(__name__)
+APP_TAG_DICT_TYPE_NAME = "AI智能体应用标签"
 
 
 class TemplateService:
+    @staticmethod
+    def _normalize_tag_values(raw_tags) -> list[str]:
+        if not isinstance(raw_tags, list):
+            return []
+        values: list[str] = []
+        for item in raw_tags:
+            if item is None:
+                continue
+            s = str(item).strip()
+            if s:
+                values.append(s)
+        return values
+
+    async def _map_display_tags_name(
+        self,
+        templates: list[PlazaTemplate],
+    ) -> dict[int, list[str]]:
+        """查询标签字典并将模板 display_tags 反查为 display_tags_name。"""
+        if not templates:
+            return {}
+
+        dict_rows = await SysDictService(self.db).list_by_type_name(
+            APP_TAG_DICT_TYPE_NAME
+        )
+        value_to_name: dict[str, str] = {}
+        for row in dict_rows:
+            value = str(row.get("value") or "").strip()
+            if not value:
+                continue
+            name = str(row.get("name") or "").strip() or value
+            value_to_name[value] = name
+
+        mapped: dict[int, list[str]] = {}
+        for t in templates:
+            values = self._normalize_tag_values(t.display_tags)
+            mapped[int(t.id)] = [value_to_name.get(v, v) for v in values]
+        return mapped
+
     async def _enter_log_stats(
         self, org_id: int, template_ids: list[int]
     ) -> dict[int, tuple[int, int]]:
@@ -81,6 +121,7 @@ class TemplateService:
                     collected_map[int(source_template_id)] = int(workspace_id)
 
         stats = await self._enter_log_stats(org_id, template_ids)
+        tags_name_map = await self._map_display_tags_name(templates)
 
         items: list[TemplateResponse] = []
         for t, dname in rows:
@@ -92,6 +133,7 @@ class TemplateService:
             payload["enter_click_count"] = total
             payload["users_count"] = users
             payload["display_category_name"] = dict_display_name(dname)
+            payload["display_tags_name"] = tags_name_map.get(int(t.id), [])
             items.append(TemplateResponse.model_validate(payload))
         return items
 

@@ -29,9 +29,9 @@ class UseTemplateResponse(BaseModel):
 class CreateWorkspaceRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
-    app_category: str = Field(..., min_length=1, max_length=50)
-    app_tags: list[str] = Field(..., min_length=1)
-    app_icon_url: str = Field(..., min_length=1, max_length=500)
+    display_category: str = Field(..., min_length=1, max_length=50)
+    display_tags: list[str] = Field(..., min_length=1)
+    display_icon_url: str = Field(..., min_length=1, max_length=500)
     display_order: int | None = None
     welcome_content: str | None = None
     example_questions: list[dict] | None = None

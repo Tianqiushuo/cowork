@@ -1,14 +1,27 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Row, Col, Card, Tag, Typography, Empty, Spin, Button, Modal, Form, Input, Select, InputNumber, message, Popconfirm } from 'antd';
-import { PlusOutlined, MessageOutlined, SettingOutlined, ShareAltOutlined, DeleteOutlined } from '@ant-design/icons';
+import { PlusOutlined, MessageOutlined, SettingOutlined, ShareAltOutlined, DeleteOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import ShareWorkspaceModal from '@/components/ShareWorkspaceModal';
 import ImageUpload from '@/components/ImageUpload';
 import shareFormStyles from '@/components/ShareWorkspaceModal/index.module.css';
 import type { Workspace } from '@/api/types';
-import { APP_CATEGORY_VALUES } from '@/constants/appCategory';
+import { sysDictApi, type SysDictItem } from '@/api/modules/user/sysDict';
+import { userHrmSysDeptApi, type HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
+import styles from './index.module.css';
+
+const APP_LAYER_DICT_TYPE = 'AI智能体应用分层';
+const APP_TAG_DICT_TYPE = 'AI智能体应用标签';
+const HEADER_GRADIENTS = [
+  'linear-gradient(to bottom right, #08AEEA, #2AF598)',
+  'linear-gradient(to bottom right, #6366F1, #8B5CF6, #A78BFA)',
+  'linear-gradient(to bottom right, #F97316, #FB923C, #FBBF24)',
+  'linear-gradient(to bottom right, #EC4899, #F472B6, #A78BFA)',
+  'linear-gradient(to bottom right, #0EA5E9, #38BDF8, #7DD3FC)',
+  'linear-gradient(to bottom right, #10B981, #34D399, #6EE7B7)',
+];
 
 export default function WorkspacesPage() {
   const { t } = useTranslation();
@@ -19,6 +32,12 @@ export default function WorkspacesPage() {
   const [creating, setCreating] = useState(false);
   const [form] = Form.useForm();
   const [shareTarget, setShareTarget] = useState<Workspace | null>(null);
+  const [categoryOptions, setCategoryOptions] = useState<SysDictItem[]>([]);
+  const [categoryLoading, setCategoryLoading] = useState(false);
+  const [tagOptions, setTagOptions] = useState<SysDictItem[]>([]);
+  const [tagLoading, setTagLoading] = useState(false);
+  const [deptOrgTree, setDeptOrgTree] = useState<HrmSysDeptOrgNode[]>([]);
+  const [deptLoading, setDeptLoading] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -32,7 +51,11 @@ export default function WorkspacesPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    workspacesApi
+    setCategoryLoading(true);
+    setTagLoading(true);
+    setDeptLoading(true);
+
+    const workspacesPromise = workspacesApi
       .list()
       .then((list) => {
         if (!cancelled) {
@@ -41,10 +64,57 @@ export default function WorkspacesPage() {
       })
       .catch(() => {
         if (!cancelled) message.error('加载失败');
+      });
+
+    const categoryPromise = sysDictApi
+      .listByTypeName(APP_LAYER_DICT_TYPE)
+      .then((rows) => {
+        if (!cancelled) setCategoryOptions(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCategoryOptions([]);
+          message.error('应用分类字典加载失败');
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setCategoryLoading(false);
       });
+
+    const deptPromise = userHrmSysDeptApi
+      .getOrgTree()
+      .then((rows) => {
+        if (!cancelled) setDeptOrgTree(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDeptOrgTree([]);
+          message.error('部门树加载失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDeptLoading(false);
+      });
+
+    const tagPromise = sysDictApi
+      .listByTypeName(APP_TAG_DICT_TYPE)
+      .then((rows) => {
+        if (!cancelled) setTagOptions(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTagOptions([]);
+          message.error('应用标签字典加载失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTagLoading(false);
+      });
+
+    Promise.allSettled([workspacesPromise, categoryPromise, deptPromise, tagPromise]).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+
     return () => {
       cancelled = true;
     };
@@ -73,11 +143,14 @@ export default function WorkspacesPage() {
 
   useEffect(() => {
     if (modalOpen) {
+      const firstTagValue = tagOptions
+        .map((item) => (item.value || '').trim())
+        .find((v) => !!v);
       form.setFieldsValue({
-        app_tags: ['智能问数'],
+        display_tags: firstTagValue ? [firstTagValue] : [],
       });
     }
-  }, [modalOpen, form]);
+  }, [modalOpen, tagOptions, form]);
 
   const handleCreate = async () => {
     try {
@@ -106,6 +179,25 @@ export default function WorkspacesPage() {
     }
   };
 
+  const resolveCategoryName = (value?: string) => {
+    const v = (value || '').trim();
+    if (!v) return '';
+    const hit = categoryOptions.find((x) => (x.value || '').trim() === v);
+    return (hit?.name || v).trim();
+  };
+
+  const resolveTagNames = (values?: string[]) => {
+    if (!Array.isArray(values)) return [];
+    return values
+      .map((raw) => {
+        const v = String(raw || '').trim();
+        if (!v) return '';
+        const hit = tagOptions.find((x) => (x.value || '').trim() === v);
+        return ((hit?.name || v) || '').trim();
+      })
+      .filter(Boolean);
+  };
+
   if (loading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
 
   return (
@@ -124,45 +216,94 @@ export default function WorkspacesPage() {
           {workspaces.map((ws) => (
             <Col xs={24} sm={12} md={8} lg={6} key={ws.id}>
               <Card
+                className={styles.card}
                 hoverable
                 onClick={() => navigate(`/user/workspaces/${ws.id}/chat`)}
-                actions={[
-                  <Button key="chat" type="link" icon={<MessageOutlined />}
-                    onClick={(e) => { e.stopPropagation(); navigate(`/user/workspaces/${ws.id}/chat`); }}>
+              >
+                <div className={styles.headerShell}>
+                  <div className={styles.header} style={{ background: HEADER_GRADIENTS[ws.id % HEADER_GRADIENTS.length] }}>
+                    <div className={styles.headerLeft}>
+                      <div className={styles.headerTitle}>{ws.name || `Agent #${ws.id}`}</div>
+                      <div className={styles.headerTags}>
+                        {(() => {
+                          const cfg = ws.instance_config;
+                          const category = resolveCategoryName(cfg?.display_category);
+                          const tags = resolveTagNames(cfg?.display_tags);
+                          return (
+                            <>
+                              {category && <span className={styles.headerPill}>{category}</span>}
+                              {tags.map((tag) => (
+                                <span key={`${ws.id}-tag-${tag}`} className={styles.headerPill}>
+                                  {tag}
+                                </span>
+                              ))}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                    <div className={styles.headerIconWrap}>
+                      {ws.instance_config?.display_icon_url ? (
+                        <img
+                          src={ws.instance_config.display_icon_url}
+                          alt={ws.name || 'agent'}
+                          className={styles.headerIcon}
+                        />
+                      ) : (
+                        <RobotOutlined className={styles.avatarIcon} />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.content}>
+                  <h3 className={styles.contentTitle}>{ws.name || `Agent #${ws.id}`}</h3>
+                  <p className={styles.desc}>{ws.description || '暂无描述'}</p>
+                  <Typography.Text type="secondary" className={styles.dateText}>
+                    {new Date(ws.created_at).toLocaleDateString()}
+                  </Typography.Text>
+                </div>
+
+                <div className={styles.footer}>
+                  <Button
+                    className={styles.actionBtn}
+                    type="text"
+                    icon={<MessageOutlined />}
+                    onClick={(e) => { e.stopPropagation(); navigate(`/user/workspaces/${ws.id}/chat`); }}
+                  >
                     {t('workspace.enter_chat')}
-                  </Button>,
-                  <Button key="config" type="link" icon={<SettingOutlined />}
-                    onClick={(e) => { e.stopPropagation(); navigate(`/user/workspaces/${ws.id}/config`); }}>
+                  </Button>
+                  <Button
+                    className={styles.actionBtn}
+                    type="text"
+                    icon={<SettingOutlined />}
+                    onClick={(e) => { e.stopPropagation(); navigate(`/user/workspaces/${ws.id}/config`); }}
+                  >
                     {t('workspace.configure')}
-                  </Button>,
-                  <Button key="share" type="link" icon={<ShareAltOutlined />}
-                    onClick={(e) => { e.stopPropagation(); setShareTarget(ws); }}>
+                  </Button>
+                  <Button
+                    className={styles.actionBtn}
+                    type="text"
+                    icon={<ShareAltOutlined />}
+                    onClick={(e) => { e.stopPropagation(); setShareTarget(ws); }}
+                  >
                     {t('workspace.share_to_plaza')}
-                  </Button>,
-                  <Popconfirm key="delete" title="确定删除该工作区？" onConfirm={() => handleDelete(ws.id)}
-                    onPopupClick={(e) => e.stopPropagation()}>
-                    <Button type="link" danger icon={<DeleteOutlined />}
-                      onClick={(e) => e.stopPropagation()}>
+                  </Button>
+                  <Popconfirm
+                    title="确定删除该工作区？"
+                    onConfirm={() => handleDelete(ws.id)}
+                    onPopupClick={(e) => e.stopPropagation()}
+                  >
+                    <Button
+                      className={`${styles.actionBtn} ${styles.deleteBtn}`}
+                      type="text"
+                      icon={<DeleteOutlined />}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {t('common.delete')}
                     </Button>
-                  </Popconfirm>,
-                ]}
-              >
-                <Card.Meta
-                  title={ws.name || `Agent #${ws.id}`}
-                  description={
-                    <>
-                      {ws.source_template_id ? (
-                        <Tag color="blue">{t('workspace.source_plaza')}{ws.template_name ? `: ${ws.template_name}` : ''}</Tag>
-                      ) : (
-                        <Tag color="green">{t('workspace.source_custom')}</Tag>
-                      )}
-                      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-                        {new Date(ws.created_at).toLocaleDateString()}
-                      </Typography.Text>
-                    </>
-                  }
-                />
+                  </Popconfirm>
+                </div>
               </Card>
             </Col>
           ))}
@@ -200,25 +341,43 @@ export default function WorkspacesPage() {
             <Input.TextArea rows={3} placeholder="请输入描述（可选）" />
           </Form.Item>
 
-          <Form.Item name="app_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
-            <Select placeholder="请选择应用分类" allowClear={false}>
-              {APP_CATEGORY_VALUES.map((v) => (
-                <Select.Option key={v} value={v}>
-                  {v}
+          <Form.Item name="display_category" label="应用分类" rules={[{ required: true, message: '请选择应用分类' }]}>
+            <Select placeholder="请选择应用分类" allowClear={false} loading={categoryLoading}>
+              {categoryOptions
+                .map((item) => {
+                  const value = (item.value || '').trim();
+                  if (!value) return null;
+                  const label = (item.name || value).trim();
+                  return { value, label };
+                })
+                .filter(Boolean)
+                .map((item) => (
+                <Select.Option key={item!.value} value={item!.value}>
+                  {item!.label}
                 </Select.Option>
-              ))}
+                ))}
             </Select>
           </Form.Item>
 
-          <Form.Item name="app_tags" label="应用标签" rules={[{ required: true, message: '请选择或输入标签' }]}>
-            <Select mode="tags" placeholder="选择或输入标签，按回车新增">
-              <Select.Option value="智能问数">智能问数</Select.Option>
-              <Select.Option value="移动办公">移动办公</Select.Option>
-              <Select.Option value="数字助理">数字助理</Select.Option>
-            </Select>
+          <Form.Item name="display_tags" label="应用标签" rules={[{ required: true, message: '请选择应用标签' }]}>
+            <Select
+              mode="multiple"
+              placeholder="请选择应用标签"
+              allowClear
+              loading={tagLoading}
+              optionFilterProp="label"
+              options={tagOptions
+                .map((item) => {
+                  const value = (item.value || '').trim();
+                  if (!value) return null;
+                  const label = (item.name || value).trim();
+                  return { value, label };
+                })
+                .filter(Boolean) as { value: string; label: string }[]}
+            />
           </Form.Item>
 
-          <Form.Item name="app_icon_url" label="应用图标" rules={[{ required: true, message: '请上传应用图标' }]}>
+          <Form.Item name="display_icon_url" label="应用图标" rules={[{ required: true, message: '请上传应用图标' }]}>
             <ImageUpload />
           </Form.Item>
 
@@ -268,6 +427,12 @@ export default function WorkspacesPage() {
         open={!!shareTarget}
         workspace={shareTarget}
         onClose={() => setShareTarget(null)}
+        categoryOptions={categoryOptions}
+        categoryLoading={categoryLoading}
+        tagOptions={tagOptions}
+        tagLoading={tagLoading}
+        deptOrgTree={deptOrgTree}
+        deptLoading={deptLoading}
       />
     </div>
   );

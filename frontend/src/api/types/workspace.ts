@@ -1,6 +1,7 @@
 export interface WorkspaceInstanceConfig {
-  app_category?: string;
-  app_tags?: string[];
+  display_category?: string;
+  display_tags?: string[];
+  display_icon_url?: string;
   display_order?: number;
   welcome_content?: string;
   example_questions?: { title?: string; content?: string }[];

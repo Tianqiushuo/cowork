@@ -62,8 +62,9 @@ export default function TemplatesList() {
       dataIndex: 'display_tags',
       key: 'display_tags',
       width: 200,
-      render: (tags: string[] | null | undefined) =>
-        tags?.length ? (
+      render: (_: string[] | null | undefined, record: Template) => {
+        const tags = record.display_tags_name?.length ? record.display_tags_name : record.display_tags;
+        return tags?.length ? (
           <Space size={[0, 4]} wrap>
             {tags.map((x) => (
               <Tag key={x}>{x}</Tag>
@@ -71,7 +72,8 @@ export default function TemplatesList() {
           </Space>
         ) : (
           '—'
-        ),
+        );
+      },
     },
     {
       title: '应用图标',
