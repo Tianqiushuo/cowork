@@ -212,6 +212,11 @@ class WecomChannel(BaseChannel):
         filter_tool_messages: bool = False,
         filter_thinking: bool = False,
     ) -> "WecomChannel":
+        # Workspace YAML 常不写 dc_*；与 from_env 对齐，空则回退到进程环境变量
+        # （否则 im-auth 被静默跳过，.dc_platform_authorization 不会出现）
+        cfg_dc_base = (getattr(config, "dc_internal_wecom_base", None) or "").strip()
+        cfg_dc_resolve = (getattr(config, "dc_resolve_user_url", None) or "").strip()
+        cfg_dc_secret = (getattr(config, "dc_service_secret", None) or "").strip()
         return cls(
             process=process,
             enabled=getattr(config, "enabled", False),
@@ -235,14 +240,12 @@ class WecomChannel(BaseChannel):
                     else getattr(config, "max_reconnect_attempts")
                 ),
             ),
-            dc_internal_wecom_base=getattr(
-                config,
-                "dc_internal_wecom_base",
-                "",
-            )
-            or "",
-            dc_resolve_user_url=getattr(config, "dc_resolve_user_url", "") or "",
-            dc_service_secret=getattr(config, "dc_service_secret", "") or "",
+            dc_internal_wecom_base=cfg_dc_base
+            or os.getenv("WECOM_DC_INTERNAL_BASE", "").strip(),
+            dc_resolve_user_url=cfg_dc_resolve
+            or os.getenv("WECOM_DC_RESOLVE_USER_URL", "").strip(),
+            dc_service_secret=cfg_dc_secret
+            or os.getenv("WECOM_DC_SERVICE_SECRET", "").strip(),
         )
 
     # ------------------------------------------------------------------
@@ -263,6 +266,11 @@ class WecomChannel(BaseChannel):
         base = (self._dc_internal_wecom_base or "").strip().rstrip("/")
         secret = (self._dc_service_secret or "").strip()
         if not base or not secret:
+            logger.debug(
+                "wecom dc im-auth skipped: set WECOM_DC_INTERNAL_BASE "
+                "(or WECOM_DC_RESOLVE_USER_URL) and WECOM_DC_SERVICE_SECRET "
+                "in env or workspace channel config",
+            )
             return None
 
         agent_id = (
