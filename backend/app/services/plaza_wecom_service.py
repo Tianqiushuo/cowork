@@ -62,8 +62,8 @@ async def ensure_gateway_and_sync_wecom(
     internal_base = settings.internal_wecom_api_base
     if not internal_base:
         logger.warning(
-            "internal_wecom_api_base is empty; set PLATFORM_PUBLIC_BASE or "
-            "IDT_PUBLIC_API_BASE so CoPaw can call im-auth",
+            "internal_wecom_api_base is empty; set PLATFORM_INTERNAL_WECOM_BASE "
+            "so CoPaw can call im-auth (e.g. http://127.0.0.1:8001/api/v1/internal/wecom)",
         )
     channel_body = {
         "enabled": True,

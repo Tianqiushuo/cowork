@@ -1,4 +1,10 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# CoPaw 进程调用 im-auth 须直连 FastAPI；勿用浏览器 OAuth 的公网域名（aTrust 会返回 HTML）。
+_DEFAULT_PLATFORM_INTERNAL_WECOM_BASE = (
+    "http://127.0.0.1:8001/api/v1/internal/wecom"
+)
 
 
 class Settings(BaseSettings):
@@ -42,10 +48,18 @@ class Settings(BaseSettings):
     IDT_PUBLIC_API_BASE: str = "https://agent-sundray.atrust.sangfor.com"
     PLATFORM_PUBLIC_BASE: str = ""
     # CoPaw（企微网关）调 im-auth/clear-im-auth 的基地址，须为 CoPaw 进程直连可达的 FastAPI，
-    # 不要用浏览器走的 aTrust 公网域名（易被 307 拦截）。Docker 可改为 http://backend:8001/...
-    PLATFORM_INTERNAL_WECOM_BASE: str = (
-        "http://127.0.0.1:8001/api/v1/internal/wecom"
-    )
+    # 不要用浏览器走的 aTrust 公网域名（易被 307/HTML 拦截）。Docker 可改为 http://backend:8001/...
+    PLATFORM_INTERNAL_WECOM_BASE: str = _DEFAULT_PLATFORM_INTERNAL_WECOM_BASE
+
+    @field_validator("PLATFORM_INTERNAL_WECOM_BASE", mode="before")
+    @classmethod
+    def _coerce_internal_wecom_base(cls, value: object) -> str:
+        # .env 里写成 PLATFORM_INTERNAL_WECOM_BASE= 空串时不应回退到 IDT 公网
+        if value is None:
+            return _DEFAULT_PLATFORM_INTERNAL_WECOM_BASE
+        if isinstance(value, str) and not value.strip():
+            return _DEFAULT_PLATFORM_INTERNAL_WECOM_BASE
+        return str(value).strip()
 
     @property
     def database_url(self) -> str:
@@ -53,17 +67,7 @@ class Settings(BaseSettings):
 
     @property
     def internal_wecom_api_base(self) -> str:
-        internal = (self.PLATFORM_INTERNAL_WECOM_BASE or "").strip().rstrip("/")
-        if internal:
-            return internal
-        root = (
-            (self.PLATFORM_PUBLIC_BASE or self.IDT_PUBLIC_API_BASE or "").strip().rstrip(
-                "/"
-            )
-        )
-        if not root:
-            return ""
-        return f"{root}/api/v1/internal/wecom"
+        return (self.PLATFORM_INTERNAL_WECOM_BASE or "").strip().rstrip("/")
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
