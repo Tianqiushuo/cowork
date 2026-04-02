@@ -326,11 +326,45 @@ class WecomChannel(BaseChannel):
             )
             return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
 
-        try:
-            data = resp.json()
-        except Exception:
-            logger.warning("wecom dc im-auth: invalid JSON")
+        content_type = (resp.headers.get("content-type") or "").split(";")[0].strip()
+        raw = (resp.text or "").strip()
+        if raw.startswith("\ufeff"):
+            raw = raw.lstrip("\ufeff").lstrip()
+        data: Optional[Dict[str, Any]] = None
+        if not raw:
+            logger.warning(
+                "wecom dc im-auth: empty body (HTTP 200) url=%s "
+                "content-type=%s — 请确认 dc_internal_wecom_base 指向正在监听"
+                " 的数字同事 FastAPI（端口与路径须一致，例如 "
+                "http://127.0.0.1:8001/api/v1/internal/wecom）",
+                im_auth_url,
+                content_type or "(none)",
+            )
             return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            preview = raw[:500].replace("\n", " ")
+            logger.warning(
+                "wecom dc im-auth: invalid JSON url=%s content-type=%s "
+                "body_len=%s preview=%r "
+                "(多为连错端口/反代返回了 HTML；应用 curl -sS -X POST %s "
+                "-H 'Content-Type: application/json' -d '{}' 核对返回是否为 JSON)",
+                im_auth_url,
+                content_type or "(none)",
+                len(raw),
+                preview,
+                im_auth_url,
+            )
+            return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+        if not isinstance(parsed, dict):
+            logger.warning(
+                "wecom dc im-auth: JSON root must be object, got %s url=%s",
+                type(parsed).__name__,
+                im_auth_url,
+            )
+            return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+        data = parsed
 
         status = data.get("status")
         if status == "ok":
