@@ -1150,7 +1150,7 @@ class WecomChannel(BaseChannel):
                 logger.exception("wecom send media via reply failed")
         elif chatid and self._client:
             try:
-                await self._client.send_message(chatid, msg_body)
+                await self._send_message_resilient(chatid, msg_body)
             except Exception:
                 logger.exception(
                     "wecom send media via send_message failed chatid=%s",
@@ -1163,6 +1163,90 @@ class WecomChannel(BaseChannel):
         return "websocket not connected" in msg or (
             "not connected" in msg and "unable to send" in msg
         )
+
+    @staticmethod
+    def _sdk_ws_is_open(ws: Any) -> bool:
+        """Best-effort check for aibot / websockets client socket."""
+        if ws is None:
+            return False
+        if getattr(ws, "closed", False):
+            return False
+        open_prop = getattr(ws, "open", None)
+        if open_prop is not None:
+            return bool(open_prop)
+        return True
+
+    async def _ensure_wecom_ws_alive(self, timeout: float = 25.0) -> bool:
+        """Run reconnect on the SDK thread and wait until the socket is open.
+
+        Console→企微转发跑在主 asyncio loop，而 WS 在独立线程；长时间推理后链路
+        常已断开，Web 端会走新 HTTP 请求故无感，纯企微需在此显式拉活连接。
+        """
+        if not self._client or not self._ws_loop or not self._ws_loop.is_running():
+            return False
+
+        async def _on_ws_loop() -> bool:
+            ws_mgr = self._client._ws_manager
+            if self._sdk_ws_is_open(getattr(ws_mgr, "_ws", None)):
+                return True
+            sched = getattr(ws_mgr, "_schedule_reconnect", None)
+            if callable(sched):
+                try:
+                    await sched()
+                except Exception:
+                    logger.debug("wecom _schedule_reconnect raised", exc_info=True)
+            interval = 0.2
+            steps = max(1, int(timeout / interval))
+            for _ in range(steps):
+                if self._sdk_ws_is_open(getattr(ws_mgr, "_ws", None)):
+                    return True
+                await asyncio.sleep(interval)
+            return False
+
+        try:
+            fut = asyncio.run_coroutine_threadsafe(
+                _on_ws_loop(),
+                self._ws_loop,
+            )
+            return bool(
+                await asyncio.wait_for(
+                    asyncio.wrap_future(fut),
+                    timeout=timeout + 5.0,
+                ),
+            )
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            logger.warning("wecom: ensure ws alive timed out")
+            return False
+        except Exception:
+            logger.warning("wecom: ensure ws alive failed", exc_info=True)
+            return False
+
+    async def _send_message_resilient(
+        self,
+        chatid: str,
+        msg_body: Dict[str, Any],
+    ) -> None:
+        """send_message with reconnect+retry when the long connection is dead."""
+        if not self._client:
+            raise RuntimeError("wecom client not initialized")
+        cid = (chatid or "").strip()
+        if not cid:
+            raise RuntimeError("wecom send_message: empty chatid")
+        try:
+            await self._client.send_message(cid, msg_body)
+            return
+        except Exception as e:
+            if not self._is_wecom_ws_send_dead_error(e):
+                raise
+        logger.warning(
+            "wecom: send_message ws dead, reconnecting chatid=%s",
+            cid[:24],
+        )
+        if not await self._ensure_wecom_ws_alive():
+            raise RuntimeError(
+                "wecom WebSocket not connected and reconnect failed",
+            ) from None
+        await self._client.send_message(cid, msg_body)
 
     async def _send_text_via_frame(
         self,
@@ -1206,7 +1290,7 @@ class WecomChannel(BaseChannel):
                         "using send_message fallback chatid=%s",
                         (fallback_chatid or "")[:24],
                     )
-                    await self._client.send_message(
+                    await self._send_message_resilient(
                         fallback_chatid.strip(),
                         {
                             "msgtype": "markdown",
@@ -1285,7 +1369,7 @@ class WecomChannel(BaseChannel):
                 )
             elif chatid:
                 try:
-                    await self._client.send_message(
+                    await self._send_message_resilient(
                         chatid,
                         {
                             "msgtype": "markdown",
@@ -1296,6 +1380,7 @@ class WecomChannel(BaseChannel):
                     logger.exception(
                         "wecom send_content_parts proactive failed",
                     )
+                    raise
 
         # If processing indicator was not consumed by text (media-only reply),
         # clear it with an empty finish before sending media.
@@ -1344,7 +1429,7 @@ class WecomChannel(BaseChannel):
                 )
             elif chatid and self._client:
                 try:
-                    await self._client.send_message(
+                    await self._send_message_resilient(
                         chatid,
                         {
                             "msgtype": "markdown",
