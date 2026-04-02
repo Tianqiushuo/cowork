@@ -18,7 +18,19 @@ export interface ReviewRecord {
   display_category?: string | null;
   display_category_name?: string | null;
   display_tags?: string[] | null;
+  /** 与模板列表一致：字典反查后的展示名 */
+  display_tags_name?: string[] | null;
   display_icon_url?: string | null;
+}
+
+/** 列表/详情展示用：优先 display_tags_name，否则退回原始 value */
+export function reviewTagsForDisplay(row: ReviewRecord): string[] {
+  const named = row.display_tags_name;
+  if (Array.isArray(named) && named.length > 0) {
+    return named.map((x) => String(x ?? '').trim()).filter(Boolean);
+  }
+  if (!Array.isArray(row.display_tags)) return [];
+  return row.display_tags.map((x) => String(x ?? '').trim()).filter(Boolean);
 }
 
 export interface UserReviewDetail extends ReviewRecord {
@@ -28,6 +40,7 @@ export interface UserReviewDetail extends ReviewRecord {
   mcp_snapshots?: unknown[] | null;
   suggested_scope_type?: string | null;
   suggested_scope_ids?: string[] | null;
+  suggested_scope_names?: string[] | null;
   display_order?: number | null;
   display_link?: string | null;
   welcome_content?: string | null;

@@ -18,9 +18,29 @@ from app.models import (
 from app.schemas.review import ReviewResponse, ReviewDetailResponse, ReviewApproveRequest, ReviewRejectRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
+from app.services.display_tags_mapping import map_display_tags_name_by_id
+from app.services.hrm_sys_dept_service import HrmSysDeptService
 from sqlalchemy import func
 
 router = APIRouter(prefix="/reviews", tags=["admin-reviews"])
+
+
+async def _resolve_suggested_scope_names(
+    db: AsyncSession,
+    suggested_scope_type: str | None,
+    suggested_scope_ids,
+) -> list[str]:
+    if suggested_scope_type != "department" or not suggested_scope_ids:
+        return []
+    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(
+        list(suggested_scope_ids)
+    )
+    names: list[str] = []
+    for row in rows:
+        name = str(row.get("name") or "").strip()
+        if name:
+            names.append(name)
+    return names
 
 
 @router.get("", response_model=PaginatedData[ReviewResponse])
@@ -58,12 +78,16 @@ async def list_reviews(page: int = 1, page_size: int = 20, status: str = None,
     user_result = await db.execute(select(User.id, User.name).where(User.id.in_(submitter_ids)))
     submitter_names = {row[0]: row[1] for row in user_result.all()}
 
+    revs = [r[0] for r in rows]
+    tag_names_by_id = await map_display_tags_name_by_id(db, revs)
+
     items = [
         ReviewResponse.model_validate(rev).model_copy(
             update={
                 "workspace_name": workspace_names.get(rev.source_workspace_id),
                 "submitter_name": submitter_names.get(rev.submitter_id),
                 "display_category_name": dict_display_name(dname),
+                "display_tags_name": tag_names_by_id.get(int(rev.id), []),
             }
         )
         for rev, dname in rows
@@ -93,14 +117,34 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
     ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == review.source_workspace_id))
     workspace = ws_result.scalar_one_or_none()
 
-    resp = ReviewDetailResponse.model_validate(review)
-    return resp.model_copy(
-        update={
-            "submitter_name": submitter.name if submitter else None,
-            "workspace_name": workspace.name if workspace else None,
-            "display_category_name": dict_display_name(dname),
-        }
+    tag_names_by_id = await map_display_tags_name_by_id(db, [review])
+    suggested_scope_names = await _resolve_suggested_scope_names(
+        db, review.suggested_scope_type, review.suggested_scope_ids
     )
+
+    payload = ReviewResponse.model_validate(review).model_dump()
+    payload.update({
+        "submitter_name": submitter.name if submitter else None,
+        "workspace_name": workspace.name if workspace else None,
+        "name": review.name,
+        "description": review.description,
+        "display_category": review.display_category,
+        "display_category_name": dict_display_name(dname),
+        "display_tags": review.display_tags,
+        "display_tags_name": tag_names_by_id.get(int(review.id), []),
+        "display_icon_url": review.display_icon_url,
+        "display_order": review.display_order,
+        "display_link": review.display_link,
+        "welcome_content": review.welcome_content,
+        "example_questions": review.example_questions,
+        "config_snapshot": review.config_snapshot,
+        "skill_snapshots": review.skill_snapshots,
+        "mcp_snapshots": review.mcp_snapshots,
+        "suggested_scope_type": review.suggested_scope_type,
+        "suggested_scope_ids": review.suggested_scope_ids,
+        "suggested_scope_names": suggested_scope_names,
+    })
+    return ReviewDetailResponse(**payload)
 
 
 @router.post("/{review_id}/approve")

@@ -18,9 +18,29 @@ from app.models import (
 from app.schemas.review import SubmitReviewRequest, UserReviewResponse, UserReviewDetailResponse
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException, ForbiddenException
+from app.services.display_tags_mapping import map_display_tags_name_by_id
+from app.services.hrm_sys_dept_service import HrmSysDeptService
 from sqlalchemy import func
 
 router = APIRouter(prefix="/reviews", tags=["user-reviews"])
+
+
+async def _resolve_suggested_scope_names(
+    db: AsyncSession,
+    suggested_scope_type: str | None,
+    suggested_scope_ids,
+) -> list[str]:
+    if suggested_scope_type != "department" or not suggested_scope_ids:
+        return []
+    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(
+        list(suggested_scope_ids)
+    )
+    names: list[str] = []
+    for row in rows:
+        name = str(row.get("name") or "").strip()
+        if name:
+            names.append(name)
+    return names
 
 
 @router.post("/submit")
@@ -197,11 +217,15 @@ async def list_my_reviews(
     else:
         workspace_names = {}
 
+    revs = [r[0] for r in rows]
+    tag_names_by_id = await map_display_tags_name_by_id(db, revs)
+
     items = [
         UserReviewResponse.model_validate(rev).model_copy(
             update={
                 "workspace_name": workspace_names.get(rev.source_workspace_id),
                 "display_category_name": dict_display_name(dname),
+                "display_tags_name": tag_names_by_id.get(int(rev.id), []),
             }
         )
         for rev, dname in rows
@@ -239,9 +263,16 @@ async def get_my_review_detail(
     )
     workspace_name = ws_result.scalar_one_or_none()
 
+    tag_names_by_id = await map_display_tags_name_by_id(db, [review])
+    suggested_scope_names = await _resolve_suggested_scope_names(
+        db, review.suggested_scope_type, review.suggested_scope_ids
+    )
+
     return UserReviewDetailResponse.model_validate(review).model_copy(
         update={
             "workspace_name": workspace_name,
             "display_category_name": dict_display_name(dname),
+            "display_tags_name": tag_names_by_id.get(int(review.id), []),
+            "suggested_scope_names": suggested_scope_names,
         }
     )

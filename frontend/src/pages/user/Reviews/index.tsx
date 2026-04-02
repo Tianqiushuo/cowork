@@ -18,15 +18,23 @@ import {
 import { useTranslation } from 'react-i18next';
 import { userReviewsApi } from '@/api/modules/user/reviews';
 import type { ReviewRecord, UserReviewDetail } from '@/api/types';
+import { reviewTagsForDisplay } from '@/api/types';
 import type { ColumnsType } from 'antd/es/table';
 import styles from './index.module.css';
 
 const statusColors: Record<string, string> = { pending: 'processing', approved: 'success', rejected: 'error' };
 const statusLabels: Record<string, string> = { pending: '审核中', approved: '已通过', rejected: '已拒绝' };
 
-function scopeLabel(type: string | null | undefined, ids: string[] | null | undefined) {
+function scopeLabel(
+  type: string | null | undefined,
+  ids: string[] | null | undefined,
+  names?: string[] | null,
+) {
   if (type === 'all') return '全公司';
-  if (type === 'department') return `指定部门（${ids?.length ? ids.join('、') : '—'}）`;
+  if (type === 'department') {
+    const parts = (names?.length ? names : ids) || [];
+    return `指定部门（${parts.length ? parts.join('、') : '—'}）`;
+  }
   if (type === 'users') return `指定用户（${ids?.length ? ids.join('、') : '—'}）`;
   return type || '—';
 }
@@ -37,12 +45,6 @@ function categoryDisplay(row: ReviewRecord) {
     row.display_category ||
     '—'
   );
-}
-
-/** 应用标签可能为 null / [] / 含空串，统一成可展示列表 */
-function normalizedDisplayTags(tags: string[] | null | undefined): string[] {
-  if (!Array.isArray(tags)) return [];
-  return tags.map((x) => String(x ?? '').trim()).filter(Boolean);
 }
 
 export default function UserReviewsPage() {
@@ -56,6 +58,43 @@ export default function UserReviewsPage() {
 
   const screens = Grid.useBreakpoint();
   const isMobile = screens.md === false;
+
+  const detailDescriptionsStyles = isMobile
+    ? {
+        label: { minWidth: 96 },
+        content: {
+          width: 'auto',
+          minWidth: 0,
+          maxWidth: '100%',
+          overflowWrap: 'anywhere' as const,
+          wordBreak: 'break-word' as const,
+        },
+      }
+    : {
+        label: { minWidth: 120 },
+        content: {
+          width: 420,
+          minWidth: 420,
+          maxWidth: 420,
+          overflowWrap: 'anywhere' as const,
+          wordBreak: 'break-word' as const,
+        },
+      };
+
+  const snapshotContainerStyle = {
+    maxWidth: '100%',
+    maxHeight: isMobile ? 180 : 220,
+    overflowX: 'auto' as const,
+    overflowY: 'auto' as const,
+  };
+
+  const snapshotPreStyle = {
+    margin: 0,
+    fontSize: 12,
+    whiteSpace: 'pre' as const,
+    width: 'max-content',
+    minWidth: '100%',
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -112,8 +151,9 @@ export default function UserReviewsPage() {
       dataIndex: 'display_tags',
       key: 'display_tags',
       width: 200,
-      render: (tags: string[] | null | undefined) =>
-        tags?.length ? (
+      render: (_: unknown, row: ReviewRecord) => {
+        const tags = reviewTagsForDisplay(row);
+        return tags.length ? (
           <Space size={[0, 4]} wrap>
             {tags.map((x) => (
               <Tag key={x}>{x}</Tag>
@@ -121,7 +161,8 @@ export default function UserReviewsPage() {
           </Space>
         ) : (
           '—'
-        ),
+        );
+      },
     },
     {
       title: '应用图标',
@@ -195,7 +236,7 @@ export default function UserReviewsPage() {
             ) : (
               <div className={styles.mobileStack}>
                 {data.map((r) => {
-                  const tagList = normalizedDisplayTags(r.display_tags);
+                  const tagList = reviewTagsForDisplay(r);
                   return (
                   <Card key={r.id} size="small" className={styles.mobileCard} bordered>
                     <div className={styles.mobileTopRow}>
@@ -308,7 +349,12 @@ export default function UserReviewsPage() {
             <Spin />
           </div>
         ) : detail ? (
-          <Descriptions column={1} bordered size="small">
+          <Descriptions
+            column={1}
+            bordered
+            size="small"
+            styles={detailDescriptionsStyles}
+          >
             <Descriptions.Item label="状态">
               <Tag color={statusColors[detail.status]}>{statusLabels[detail.status] || detail.status}</Tag>
             </Descriptions.Item>
@@ -322,7 +368,10 @@ export default function UserReviewsPage() {
                 '—'}
             </Descriptions.Item>
             <Descriptions.Item label="应用标签">
-              {detail.display_tags?.length ? detail.display_tags.map((x) => <Tag key={x}>{x}</Tag>) : '—'}
+              {(() => {
+                const t = reviewTagsForDisplay(detail);
+                return t.length ? t.map((x) => <Tag key={x}>{x}</Tag>) : '—';
+              })()}
             </Descriptions.Item>
             <Descriptions.Item label="应用图标">
               {detail.display_icon_url ? (
@@ -355,25 +404,35 @@ export default function UserReviewsPage() {
               )}
             </Descriptions.Item>
             <Descriptions.Item label="可见范围">
-              {scopeLabel(detail.suggested_scope_type, detail.suggested_scope_ids || null)}
+              {scopeLabel(
+                detail.suggested_scope_type,
+                detail.suggested_scope_ids || null,
+                detail.suggested_scope_names || null,
+              )}
             </Descriptions.Item>
             <Descriptions.Item label="部门 / 范围 ID">
               {detail.suggested_scope_ids?.length ? detail.suggested_scope_ids.join('、') : '—'}
             </Descriptions.Item>
             <Descriptions.Item label="工作区配置快照">
-              <pre style={{ margin: 0, fontSize: 12, maxHeight: 220, overflow: 'auto' }}>
-                {JSON.stringify(detail.config_snapshot ?? {}, null, 2)}
-              </pre>
+              <div style={snapshotContainerStyle}>
+                <pre style={snapshotPreStyle}>
+                  {JSON.stringify(detail.config_snapshot ?? {}, null, 2)}
+                </pre>
+              </div>
             </Descriptions.Item>
             <Descriptions.Item label="Skill 快照">
-              <pre style={{ margin: 0, fontSize: 12, maxHeight: 180, overflow: 'auto' }}>
-                {JSON.stringify(detail.skill_snapshots ?? [], null, 2)}
-              </pre>
+              <div style={snapshotContainerStyle}>
+                <pre style={snapshotPreStyle}>
+                  {JSON.stringify(detail.skill_snapshots ?? [], null, 2)}
+                </pre>
+              </div>
             </Descriptions.Item>
             <Descriptions.Item label="MCP 快照">
-              <pre style={{ margin: 0, fontSize: 12, maxHeight: 180, overflow: 'auto' }}>
-                {JSON.stringify(detail.mcp_snapshots ?? [], null, 2)}
-              </pre>
+              <div style={snapshotContainerStyle}>
+                <pre style={snapshotPreStyle}>
+                  {JSON.stringify(detail.mcp_snapshots ?? [], null, 2)}
+                </pre>
+              </div>
             </Descriptions.Item>
             <Descriptions.Item label="提交时间">{new Date(detail.created_at).toLocaleString()}</Descriptions.Item>
             {detail.reviewed_at && (

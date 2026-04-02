@@ -1,6 +1,6 @@
 """HRM 部门组织基础关系查询（sys_dept + 两家公司虚拟根节点）。"""
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -74,6 +74,33 @@ SELECT d.dept_id, d.name, d.parent_id, d.parent_name FROM (
 ORDER BY d.com_id DESC, d.dep_grade, d.parent_id, d.order_num
 """
 
+_ROOT_COMPANY_BY_IDS_SQL = text(
+    """
+SELECT d.dept_id, d.name, d.parent_id, d.parent_name,
+       d.com_id, d.order_num, d.dep_grade
+FROM (
+    SELECT '51' AS dept_id, '信锐网科' AS name, '0' AS parent_id, NULL AS parent_name,
+           '51' AS com_id, 0 AS order_num, 0 AS dep_grade
+    UNION ALL
+    SELECT '49' AS dept_id, '深信服科技' AS name, '0' AS parent_id, NULL AS parent_name,
+           '49' AS com_id, 0 AS order_num, 0 AS dep_grade
+) d
+WHERE d.dept_id IN :dept_ids
+"""
+).bindparams(bindparam("dept_ids", expanding=True))
+
+_SYS_DEPT_BY_IDS_SQL = text(
+    """
+SELECT d.dept_id, d.name, IFNULL(d.parent_id, d.com_id) AS parent_id,
+       IFNULL(d.parent_name, IF(d.com_id = '51', '信锐网科', '深信服科技')) AS parent_name,
+       d.com_id, d.order_num, d.dep_grade
+FROM sys_dept d
+WHERE d.status = 1
+  AND d.com_id IN ('51', '49')
+  AND d.dept_id IN :dept_ids
+"""
+).bindparams(bindparam("dept_ids", expanding=True))
+
 
 class HrmSysDeptService:
     def __init__(self, db: AsyncSession):
@@ -91,3 +118,44 @@ class HrmSysDeptService:
     async def get_org_tree(self) -> list[dict]:
         rows = await self.list_org_base_relation()
         return build_hrm_dept_org_tree(rows)
+
+    async def get_dept_infos_by_ids(
+        self, dept_ids: list[str | int]
+    ) -> list[dict]:
+        """
+        按部门ID批量查询部门信息（公司根节点 + sys_dept）并合并结果。
+        返回字段：dept_id, name, parent_id, parent_name, com_id, order_num, dep_grade
+        """
+        norm_ids = [
+            sid
+            for sid in (_norm_sid(x) for x in dept_ids or [])
+            if sid is not None
+        ]
+        if not norm_ids:
+            return []
+
+        root_result = await self._db.execute(
+            _ROOT_COMPANY_BY_IDS_SQL, {"dept_ids": norm_ids}
+        )
+        dept_result = await self._db.execute(
+            _SYS_DEPT_BY_IDS_SQL, {"dept_ids": norm_ids}
+        )
+
+        merged_by_id: dict[str, dict] = {}
+        for row in root_result.mappings().all():
+            dept_id = _norm_sid(row.get("dept_id"))
+            if not dept_id:
+                continue
+            merged_by_id[dept_id] = dict(row)
+
+        for row in dept_result.mappings().all():
+            dept_id = _norm_sid(row.get("dept_id"))
+            if not dept_id:
+                continue
+            merged_by_id[dept_id] = dict(row)
+
+        return [
+            merged_by_id[did]
+            for did in norm_ids
+            if did in merged_by_id
+        ]

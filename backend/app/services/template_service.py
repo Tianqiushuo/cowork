@@ -27,13 +27,10 @@ from app.models import (
 from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse, PublishVersionRequest
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
-from app.services.sys_dict_service import SysDictService
+from app.services.display_tags_mapping import map_display_tags_name_by_id
 from app.deps import Principal
 
 logger = logging.getLogger(__name__)
-APP_TAG_DICT_TYPE_NAME = "AI智能体应用标签"
-
-
 class TemplateService:
     @staticmethod
     def _plaza_permission_exists_union(
@@ -90,43 +87,12 @@ class TemplateService:
             .correlate(PlazaTemplate)
         )
 
-    @staticmethod
-    def _normalize_tag_values(raw_tags) -> list[str]:
-        if not isinstance(raw_tags, list):
-            return []
-        values: list[str] = []
-        for item in raw_tags:
-            if item is None:
-                continue
-            s = str(item).strip()
-            if s:
-                values.append(s)
-        return values
-
     async def _map_display_tags_name(
         self,
         templates: list[PlazaTemplate],
     ) -> dict[int, list[str]]:
         """查询标签字典并将模板 display_tags 反查为 display_tags_name。"""
-        if not templates:
-            return {}
-
-        dict_rows = await SysDictService(self.db).list_by_type_name(
-            APP_TAG_DICT_TYPE_NAME
-        )
-        value_to_name: dict[str, str] = {}
-        for row in dict_rows:
-            value = str(row.get("value") or "").strip()
-            if not value:
-                continue
-            name = str(row.get("name") or "").strip() or value
-            value_to_name[value] = name
-
-        mapped: dict[int, list[str]] = {}
-        for t in templates:
-            values = self._normalize_tag_values(t.display_tags)
-            mapped[int(t.id)] = [value_to_name.get(v, v) for v in values]
-        return mapped
+        return await map_display_tags_name_by_id(self.db, templates)
 
     async def _enter_log_stats(
         self, org_id: int, template_ids: list[int]
