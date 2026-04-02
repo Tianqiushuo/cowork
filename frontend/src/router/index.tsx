@@ -37,6 +37,7 @@ import WorkspaceModelsPage from '@/pages/user/WorkspaceDetail/ModelsPage';
 import WorkspaceSessionsPage from '@/pages/user/WorkspaceDetail/SessionsPage';
 import WorkspaceFilesPage from '@/pages/user/WorkspaceDetail/WorkspaceFilesPage';
 import CronsPage from '@/pages/user/WorkspaceDetail/CronsPage';
+import WorkspaceBasicInfoPage from '@/pages/user/WorkspaceDetail/WorkspaceBasicInfoPage';
 
 function RoleRedirect() {
   const user = useAuthStore((s) => s.user);
@@ -90,6 +91,7 @@ export default function AppRoutes() {
           {/* 工作区详情 — personal_instance，CoPaw 风格侧边栏 */}
           <Route element={<WorkspaceLayout />}>
             <Route path="/user/workspaces/:id/chat" element={<WorkspaceChatPage />} />
+            <Route path="/user/workspaces/:id/basic" element={<WorkspaceBasicInfoPage />} />
             <Route path="/user/workspaces/:id/workspace" element={<WorkspaceFilesPage />} />
             <Route path="/user/workspaces/:id/skills" element={<WorkspaceSkillsPage />} />
             <Route path="/user/workspaces/:id/mcps" element={<WorkspaceMcpsPage />} />

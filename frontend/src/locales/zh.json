@@ -16,11 +16,11 @@
     "password_mismatch": "两次密码不一致"
   },
   "nav": {
-    "plaza": "广场",
+    "plaza": "数字人广场",
     "chat": "对话",
-    "workspaces": "我的工作区",
+    "workspaces": "我的数字人",
     "assets": "我的资产",
-    "reviews": "审核",
+    "reviews": "审核状态",
     "settings": "设置"
   },
   "admin": {
@@ -82,6 +82,7 @@
     "create_success": "创建成功",
     "create_fail": "创建失败",
     "sidebar_chat": "聊天",
+    "sidebar_basic_info": "基本信息",
     "sidebar_workspace": "大脑设置",
     "sidebar_skills": "Skills",
     "sidebar_mcp": "MCP",

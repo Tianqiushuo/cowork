@@ -23,7 +23,6 @@ export default function UserLayout() {
   const navItems = [
     { key: '/user/plaza', label: t('nav.plaza') },
     { key: '/user/workspaces', label: t('nav.workspaces') },
-    { key: '/user/assets', label: t('nav.assets') },
     { key: '/user/reviews', label: t('nav.reviews') },
   ];
 

@@ -5,7 +5,7 @@ from app.models import BusinessWorkspace, PlazaTemplate, TemplateVersion, ModelE
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
 from app.services.sync_service import CoPawSyncService
-from app.core.exceptions import NotFoundException, ConflictException
+from app.core.exceptions import NotFoundException, ConflictException, BadRequestException
 import os
 
 # 硬编码 workspace 根目录（与 CoPaw 保持一致）
@@ -365,3 +365,48 @@ class WorkspaceService:
         for key, val in chat_fields.items():
             setattr(resp, key, val)
         return resp
+
+    async def update_workspace(
+        self,
+        workspace_id: int,
+        user_id: int,
+        data: CreateWorkspaceRequest,
+    ) -> WorkspaceResponse:
+        """更新个人实例（自建/收藏）展示信息与 CoPaw Agent 名称。"""
+        result = await self.db.execute(
+            select(BusinessWorkspace).where(
+                BusinessWorkspace.id == workspace_id,
+                BusinessWorkspace.user_id == user_id,
+            )
+        )
+        workspace = result.scalar_one_or_none()
+        if not workspace:
+            raise NotFoundException("工作区不存在")
+        wtype = getattr(workspace.type, "value", workspace.type)
+        if wtype != "personal_instance":
+            raise BadRequestException("仅个人数字人工作区可编辑基本信息")
+
+        workspace.name = data.name
+        workspace.description = data.description
+        ic = dict(workspace.instance_config or {})
+        ic["display_category"] = data.display_category
+        ic["display_tags"] = data.display_tags
+        ic["display_icon_url"] = data.display_icon_url
+        ic["display_order"] = data.display_order
+        ic["welcome_content"] = data.welcome_content
+        ic["example_questions"] = data.example_questions or []
+        workspace.instance_config = ic
+        workspace.updated_at = datetime.utcnow()
+
+        try:
+            agent_cfg = await self.copaw.get_agent(workspace.copaw_agent_id)
+            if isinstance(agent_cfg, dict):
+                agent_cfg["name"] = data.name
+                agent_cfg["description"] = data.description or ""
+                await self.copaw.update_agent(workspace.copaw_agent_id, agent_cfg)
+        except Exception:
+            pass
+
+        await self.db.commit()
+        await self.db.refresh(workspace)
+        return await self.get_workspace(workspace_id, user_id)

@@ -16,11 +16,11 @@
     "password_mismatch": "Passwords do not match"
   },
   "nav": {
-    "plaza": "Plaza",
+    "plaza": "Digital Human Plaza",
     "chat": "Chat",
-    "workspaces": "My Workspaces",
+    "workspaces": "My Digital Humans",
     "assets": "My Assets",
-    "reviews": "Reviews",
+    "reviews": "Review Status",
     "settings": "Settings"
   },
   "admin": {
@@ -82,6 +82,7 @@
     "create_success": "Created successfully",
     "create_fail": "Creation failed",
     "sidebar_chat": "Chat",
+    "sidebar_basic_info": "Basic info",
     "sidebar_workspace": "Workspace Files",
     "sidebar_skills": "Skills",
     "sidebar_mcp": "MCP",

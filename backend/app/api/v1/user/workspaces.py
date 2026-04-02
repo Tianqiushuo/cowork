@@ -75,6 +75,22 @@ async def get_workspace(
     return await service.get_workspace(workspace_id, principal.user_id)
 
 
+@router.put("/{workspace_id}", response_model=WorkspaceResponse)
+async def update_workspace(
+    workspace_id: int,
+    data: CreateWorkspaceRequest,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    request: Request = None,
+):
+    """更新个人数字人基本信息（与创建 Agent 表单字段一致）"""
+    copaw_client = request.app.state.copaw_client
+    service = WorkspaceService(db, copaw_client)
+    return await service.update_workspace(
+        workspace_id, principal.user_id, data
+    )
+
+
 @router.get("/{workspace_id}/sessions", response_model=list[SessionResponse])
 async def list_sessions(
     workspace_id: int,

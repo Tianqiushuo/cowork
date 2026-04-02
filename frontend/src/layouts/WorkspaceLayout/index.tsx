@@ -4,7 +4,7 @@ import { Layout, Menu, Typography, Spin, Button, Drawer } from 'antd';
 import {
   MessageOutlined, FolderOutlined, AppstoreOutlined, ApiOutlined,
   SettingOutlined, RobotOutlined, DatabaseOutlined, TeamOutlined,
-  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined,
+  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined, IdcardOutlined,
 } from '@ant-design/icons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
@@ -16,6 +16,7 @@ const { Sider, Content } = Layout;
 const MENU_ITEMS = [
   { type: 'group' as const, label: '', key: 'chat-group', children: [
     { key: 'chat', icon: <MessageOutlined />, labelKey: 'workspace.sidebar_chat' },
+    { key: 'basic', icon: <IdcardOutlined />, labelKey: 'workspace.sidebar_basic_info' },
   ]},
   { type: 'group' as const, label: 'Agent', key: 'agent-group', children: [
     { key: 'workspace', icon: <FolderOutlined />, labelKey: 'workspace.sidebar_workspace' },
@@ -51,7 +52,7 @@ export default function WorkspaceLayout() {
       .then(setWorkspace)
       .catch(() => navigate('/user/workspaces'))
       .finally(() => setLoading(false));
-  }, [wid, navigate]);
+  }, [wid, navigate, location.pathname]);
 
   // Derive selected key from URL
   const pathParts = location.pathname.split('/');

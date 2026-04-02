@@ -1,4 +1,4 @@
-import { get, post, del, type RequestOptions } from '../../request';
+import { get, post, put, del, type RequestOptions } from '../../request';
 import type { Workspace, UseTemplateResult } from '../../types';
 import type { Session } from '../../types';
 
@@ -19,6 +19,8 @@ export const workspacesApi = {
   collectTemplate: (templateId: number) => post<UseTemplateResult>(`/user/workspaces/collect/${templateId}`),
   createWorkspace: (data: CreateWorkspaceRequest) => post<UseTemplateResult>('/user/workspaces', data),
   getWorkspace: (id: number) => get<Workspace>(`/user/workspaces/${id}`),
+  updateWorkspace: (id: number, data: CreateWorkspaceRequest) =>
+    put<Workspace>(`/user/workspaces/${id}`, data),
   deleteWorkspace: (id: number) => del<void>(`/user/workspaces/${id}`),
   listSessions: (workspaceId: number) => get<Session[]>(`/user/workspaces/${workspaceId}/sessions`),
   createSession: (workspaceId: number) => post<Session>(`/user/workspaces/${workspaceId}/sessions`),
