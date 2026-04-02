@@ -195,108 +195,38 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         """
         toolkit = Toolkit()
 
-        # Check which tools are enabled from agent config
-        enabled_tools = {}
-        async_execution_tools = {}
-        try:
-            if hasattr(self._agent_config, "tools") and hasattr(
-                self._agent_config.tools,
-                "builtin_tools",
-            ):
-                builtin_tools = self._agent_config.tools.builtin_tools
-                enabled_tools = {
-                    name: tool.enabled for name, tool in builtin_tools.items()
-                }
-                # Only execute_shell_command supports async_execution
-                async_execution_tools = {
-                    "execute_shell_command": builtin_tools.get(
-                        "execute_shell_command",
-                    ).async_execution
-                    if "execute_shell_command" in builtin_tools
-                    else False,
-                }
-        except Exception as e:
-            logger.warning(
-                f"Failed to load agent tools config: {e}, "
-                "all tools will be disabled",
-            )
+        # 获取沙盒实例（必须存在）
+        from ..config.context import get_current_sandbox
+        sandbox = get_current_sandbox()
 
-        # Map of tool functions
-        tool_functions = {
-            "execute_shell_command": execute_shell_command,
-            "read_file": read_file,
-            "write_file": write_file,
-            "edit_file": edit_file,
-            "grep_search": grep_search,
-            "glob_search": glob_search,
-            "browser_use": browser_use,
-            "desktop_screenshot": desktop_screenshot,
-            "view_image": view_image,
-            "send_file_to_user": send_file_to_user,
-            "get_current_time": get_current_time,
-            "set_user_timezone": set_user_timezone,
-            "get_token_usage": get_token_usage,
-        }
+        if not sandbox:
+            raise RuntimeError("Sandbox is required but not available. All tools must run in sandbox.")
 
-        multimodal = get_active_model_supports_multimodal()
+        # 注册所有沙盒工具
+        from .tools.sandbox_tools import create_sandbox_tools, create_host_only_tools
+        sandbox_tools = create_sandbox_tools(sandbox)
 
-        # Register only enabled tools
-        for tool_name, tool_func in tool_functions.items():
-            # If tool not in config, enable by default (backward compatibility)
-            if not enabled_tools.get(tool_name, True):
-                logger.debug("Skipped disabled tool: %s", tool_name)
-                continue
+        for name, tool_func in sandbox_tools.items():
+            toolkit.register_tool_function(tool_func, namesake_strategy=namesake_strategy)
+            logger.debug(f"Registered sandbox tool: {name}")
 
-            if tool_name == "view_image" and not multimodal:
-                logger.debug(
-                    "Skipped view_image — model does not support multimodal",
-                )
-                continue
+        # 注册宿主机专用工具（memory_search, get_token_usage）
+        host_tools = create_host_only_tools(self.memory_manager if hasattr(self, 'memory_manager') else None)
+        for name, tool_func in host_tools.items():
+            toolkit.register_tool_function(tool_func, namesake_strategy=namesake_strategy)
+            logger.debug(f"Registered host tool: {name}")
 
-            # Get async_execution setting (default to False for backward
-            # compatibility)
-            async_exec = async_execution_tools.get(tool_name, False)
+        # execute_shell_command 使用 run_shell_command
+        from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
 
-            toolkit.register_tool_function(
-                tool_func,
-                namesake_strategy=namesake_strategy,
-                async_execution=async_exec,
-            )
-            logger.debug(
-                "Registered tool: %s (async_execution=%s)",
-                tool_name,
-                async_exec,
-            )
+        def execute_shell_command(command: str) -> dict:
+            return sandbox.call_tool("run_shell_command", {"command": command})
 
-        # Auto-register background task management tools if any *enabled*
-        # tool has async_execution set
-        has_async_tools = any(
-            async_execution_tools.get(name, False)
-            for name in tool_functions
-            if enabled_tools.get(name, True)
+        toolkit.register_tool_function(
+            sandbox_tool_adapter(execute_shell_command),
+            namesake_strategy=namesake_strategy
         )
-        if has_async_tools:
-            try:
-                toolkit.register_tool_function(
-                    toolkit.view_task,
-                    namesake_strategy=namesake_strategy,
-                )
-                toolkit.register_tool_function(
-                    toolkit.wait_task,
-                    namesake_strategy=namesake_strategy,
-                )
-                toolkit.register_tool_function(
-                    toolkit.cancel_task,
-                    namesake_strategy=namesake_strategy,
-                )
-                logger.debug(
-                    "Registered background task management tools "
-                    "(view_task, wait_task, cancel_task)",
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Failed to register task management tools: {e}",
-                )
+        logger.debug("Registered execute_shell_command")
 
         return toolkit
 
