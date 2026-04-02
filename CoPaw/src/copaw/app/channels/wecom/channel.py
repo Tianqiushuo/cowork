@@ -299,7 +299,10 @@ class WecomChannel(BaseChannel):
 
         im_auth_url = f"{base}/im-auth"
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(
+                timeout=10.0,
+                follow_redirects=True,
+            ) as client:
                 resp = await client.post(
                     im_auth_url,
                     json={"wecom_userid": sender_id},

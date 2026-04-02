@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     # 第一步未带 state 时：OAuth redirect_uri = {本字段}/api/v1/auth/login_idt（须与控制台完全一致）
     IDT_PUBLIC_API_BASE: str = "https://agent-sundray.atrust.sangfor.com"
     PLATFORM_PUBLIC_BASE: str = ""
+    # CoPaw（企微网关）调 im-auth/clear-im-auth 的基地址，须为 CoPaw 进程直连可达的 FastAPI，
+    # 不要用浏览器走的 aTrust 公网域名（易被 307 拦截）。Docker 可改为 http://backend:8001/...
+    PLATFORM_INTERNAL_WECOM_BASE: str = (
+        "http://127.0.0.1:8001/api/v1/internal/wecom"
+    )
 
     @property
     def database_url(self) -> str:
@@ -48,6 +53,9 @@ class Settings(BaseSettings):
 
     @property
     def internal_wecom_api_base(self) -> str:
+        internal = (self.PLATFORM_INTERNAL_WECOM_BASE or "").strip().rstrip("/")
+        if internal:
+            return internal
         root = (
             (self.PLATFORM_PUBLIC_BASE or self.IDT_PUBLIC_API_BASE or "").strip().rstrip(
                 "/"
