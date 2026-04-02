@@ -14,8 +14,19 @@ from app.services.cron_service import (
     generate_trigger_token, sync_host_crontab
 )
 from app.config import settings
+from app.core.security import encrypt_aes
 
 router = APIRouter(prefix="/internal/scheduled-tasks", tags=["internal-scheduled-tasks"])
+
+
+def _store_platform_auth_from_optional(authorization: str | None) -> str | None:
+    """Return ciphertext for DB, or None to clear / leave empty."""
+    if authorization is None:
+        return None
+    stripped = authorization.strip()
+    if not stripped:
+        return None
+    return encrypt_aes(stripped)
 
 
 async def get_service_workspace(
@@ -112,7 +123,10 @@ async def create_task(
         trigger_token=generate_trigger_token(),
         created_by=user_id,
         source='skill',
-        status='active'
+        status='active',
+        platform_auth_encrypted=_store_platform_auth_from_optional(
+            body.platform_authorization,
+        ),
     )
     db.add(task)
     await db.commit()
@@ -169,6 +183,10 @@ async def update_task(
     task.cron_expr = generate_cron_expr(body.schedule_type, body.schedule_config)
     task.next_run_at = calculate_next_run(body.schedule_type, body.schedule_config)
     task.updated_at = datetime.utcnow()
+    if body.platform_authorization is not None:
+        task.platform_auth_encrypted = _store_platform_auth_from_optional(
+            body.platform_authorization,
+        )
 
     await db.commit()
     await db.refresh(task)

@@ -9,6 +9,10 @@ from app.deps import get_current_user, Principal
 from app.schemas.chat import ChatRequest, ChatStopRequest
 from app.models import BusinessWorkspace, Session
 from app.core.exceptions import NotFoundException, ForbiddenException
+from app.services.dc_platform_auth_file import (
+    write_dc_platform_authorization_file,
+    remove_dc_platform_authorization_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +79,37 @@ async def send_message(
         "reconnect": False,
     }
 
-    # 如果是 IM 会话，添加 meta 信息以便 console channel 转发
+    meta: dict = {}
     if session.session_source_type != "web":
         chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
-        copaw_request["meta"] = {"wecom_chatid": chatid}
-        logger.info(f"IM session detected: source_type={session.session_source_type}, copaw_session_id={session.copaw_session_id}, chatid={chatid}")
+        meta["wecom_chatid"] = chatid
+        logger.info(
+            "IM session detected: source_type=%s, copaw_session_id=%s, chatid=%s",
+            session.session_source_type,
+            session.copaw_session_id,
+            chatid,
+        )
 
-    logger.info(f"Sending to CoPaw: {copaw_request}")
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    wrote_dc_auth_file = False
+    if auth_header:
+        meta["dc_platform_authorization"] = auth_header
+        wrote_dc_auth_file = write_dc_platform_authorization_file(
+            workspace.org_id,
+            workspace.id,
+            auth_header,
+        )
+
+    if meta:
+        copaw_request["meta"] = meta
+
+    log_payload = {**copaw_request}
+    if "meta" in log_payload and isinstance(log_payload["meta"], dict):
+        log_meta = {**log_payload["meta"]}
+        if "dc_platform_authorization" in log_meta:
+            log_meta["dc_platform_authorization"] = "<redacted>"
+        log_payload["meta"] = log_meta
+    logger.info("Sending to CoPaw: %s", log_payload)
 
     # 4. 调用 CoPaw 流式接口
     copaw_response = await copaw_client.chat_stream(workspace.copaw_agent_id, copaw_request)
@@ -96,6 +124,11 @@ async def send_message(
             yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
         finally:
             await copaw_response.aclose()
+            if wrote_dc_auth_file:
+                remove_dc_platform_authorization_file(
+                    workspace.org_id,
+                    workspace.id,
+                )
 
     return StreamingResponse(
         event_generator(),

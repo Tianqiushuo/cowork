@@ -54,10 +54,8 @@ async def get_current_user(
         raise UnauthorizedException("无效的访问令牌")
 
     user_id = payload.get("user_id")
-    org_id = payload.get("org_id")
-    role = payload.get("role")
 
-    # Verify user still active
+    # Verify user still active; role/org 以数据库为准（与 /auth/me 一致），避免 JWT 滞后
     result = await db.execute(select(User).where(User.id == user_id, User.status == 'active'))
     user = result.scalar_one_or_none()
     if not user:
@@ -73,9 +71,9 @@ async def get_current_user(
         dept_id, dept_name = None, None
 
     return Principal(
-        user_id=user_id,
-        org_id=org_id,
-        role=role,
+        user_id=user.id,
+        org_id=user.org_id,
+        role=user.role,
         dept_hierarchy=dept_hierarchy,
         dept_id=dept_id,
         dept_name=dept_name,

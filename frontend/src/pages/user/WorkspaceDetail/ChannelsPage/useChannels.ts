@@ -1,7 +1,12 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { channelApi } from "../../../../api/channels";
+import { useAuthStore } from "@/stores/authStore";
+
+/** 非管理员在 IM 配置中仅可使用这些渠道（与后端 workspace_channels 一致） */
+const NON_ADMIN_CHANNEL_KEYS = ["console", "wecom"] as const;
 
 export function useChannels(workspaceId: string) {
+  const isImChannelsAdmin = useAuthStore((s) => s.user?.role === "admin");
   const [channels, setChannels] = useState<
     Record<string, Record<string, unknown>>
   >({});
@@ -46,13 +51,14 @@ export function useChannels(workspaceId: string) {
     [],
   );
 
-  const orderedKeys = useMemo(
-    () => [
+  const orderedKeys = useMemo(() => {
+    const keys = [
       ...builtinOrder.filter((k) => channelTypes.includes(k)),
       ...channelTypes.filter((k) => !builtinOrder.includes(k)),
-    ],
-    [builtinOrder, channelTypes],
-  );
+    ];
+    if (isImChannelsAdmin) return keys;
+    return NON_ADMIN_CHANNEL_KEYS.filter((k) => channelTypes.includes(k));
+  }, [builtinOrder, channelTypes, isImChannelsAdmin]);
 
   // Read isBuiltin from API response
   const isBuiltin = useCallback(
@@ -67,5 +73,6 @@ export function useChannels(workspaceId: string) {
     isBuiltin,
     loading,
     fetchChannels,
+    isImChannelsAdmin,
   };
 }

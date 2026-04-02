@@ -12,6 +12,20 @@ import urllib.error
 BACKEND_URL = "http://10.6.148.84:8001"
 SERVICE_SECRET = "tVY5Ov2kvczhjFn6pQWgkAfOTVM4KGSNOny3MV2sJ38"
 AGENT_ID = os.environ.get("COPAW_AGENT_ID", "")
+DC_PLATFORM_AUTH_FILE = ".dc_platform_authorization"
+
+
+def _maybe_inject_platform_authorization(data: dict) -> None:
+    """若工作区存在平台下发的临时授权文件，则写入创建/更新请求体。"""
+    if data.get("platform_authorization"):
+        return
+    try:
+        with open(DC_PLATFORM_AUTH_FILE, "r", encoding="utf-8") as f:
+            auth = f.read().strip()
+        if auth:
+            data["platform_authorization"] = auth
+    except OSError:
+        pass
 
 
 def api_call(method, path, data=None):
@@ -68,11 +82,13 @@ def main():
         # Auto-inject current session_id if provided and not already in data
         if args.session_id and not data.get("copaw_session_id") and not data.get("target_session_id"):
             data["copaw_session_id"] = args.session_id
+        _maybe_inject_platform_authorization(data)
         result = api_call("POST", "/", data)
     elif args.action == "get":
         result = api_call("GET", f"/{args.task_id}")
     elif args.action == "update":
         data = json.loads(args.data)
+        _maybe_inject_platform_authorization(data)
         result = api_call("PUT", f"/{args.task_id}", data)
     elif args.action == "delete":
         result = api_call("DELETE", f"/{args.task_id}")

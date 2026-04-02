@@ -143,6 +143,10 @@ class WecomConfig(BaseChannelConfig):
     media_dir: Optional[str] = None
     welcome_text: str = ""
     max_reconnect_attempts: int = -1
+    # 数字同事平台：internal/wecom 基路径（/im-auth、/clear-im-auth）
+    dc_internal_wecom_base: str = ""
+    dc_resolve_user_url: str = ""
+    dc_service_secret: str = ""
 
 
 class MatrixConfig(BaseChannelConfig):

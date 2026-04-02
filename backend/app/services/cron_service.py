@@ -134,7 +134,14 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
     """执行定时任务：发送消息到目标 session"""
     from app.models import Session, BusinessWorkspace
     from datetime import datetime
+    from app.core.security import decrypt_aes
+    from app.services.dc_platform_auth_file import (
+        write_dc_platform_authorization_file,
+        remove_dc_platform_authorization_file,
+    )
 
+    wrote_auth_file = False
+    workspace = None
     try:
         # 查询目标 session 和 workspace
         sess_result = await db.execute(select(Session).where(Session.id == task.target_session_id))
@@ -150,29 +157,46 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
         # 根据 session 类型确定 channel
         channel = "console" if session.session_source_type == "web" else session.session_source_type
 
-        # 1. 使用 console API 保存消息历史
+        meta: dict = {}
+        if channel != "console":
+            chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
+            meta["wecom_chatid"] = chatid
+
+        snapshot_auth = ""
+        if task.platform_auth_encrypted:
+            try:
+                snapshot_auth = decrypt_aes(task.platform_auth_encrypted).strip()
+            except Exception as dec_exc:
+                logger.warning(
+                    "Task %s: decrypt platform auth failed: %s",
+                    task.id,
+                    dec_exc,
+                )
+        if snapshot_auth:
+            meta["dc_platform_authorization"] = snapshot_auth
+            wrote_auth_file = write_dc_platform_authorization_file(
+                workspace.org_id,
+                workspace.id,
+                snapshot_auth,
+            )
+
         copaw_request = {
             "input": [{"role": "user", "content": [{"type": "text", "text": task.task_description}]}],
             "session_id": session.copaw_session_id,
             "user_id": session.copaw_user_id,
-            "channel": "console",  # 始终使用 console 保存历史
+            "channel": "console",
             "stream": True,
             "reconnect": False,
         }
-
-        # 如果是 IM 会话，添加 meta 信息以便 console channel 转发
-        if channel != "console":
-            chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
-            copaw_request["meta"] = {"wecom_chatid": chatid}
+        if meta:
+            copaw_request["meta"] = meta
 
         response = await copaw_client.chat_stream(workspace.copaw_agent_id, copaw_request)
-        # 等待第一个响应
         try:
             async for _ in response.aiter_bytes():
-                break
-        except Exception:
-            pass
-        await response.aclose()
+                pass
+        finally:
+            await response.aclose()
 
         # 测试模式下不记录日志和更新状态
         if not is_test:
@@ -200,6 +224,9 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
             db.add(log)
             await db.commit()
         raise
+    finally:
+        if wrote_auth_file and workspace is not None:
+            remove_dc_platform_authorization_file(workspace.org_id, workspace.id)
 
 
 

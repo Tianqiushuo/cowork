@@ -1,5 +1,11 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, upload, internal, internal_scheduled_tasks
+from app.api.v1 import (
+    auth,
+    upload,
+    internal,
+    internal_scheduled_tasks,
+    internal_wecom,
+)
 from app.api.v1.common import (
     sys_dict_controller,
     hrm_sys_user_controller,
@@ -55,3 +61,4 @@ api_router.include_router(user_router)
 # Internal routes
 api_router.include_router(internal.router)
 api_router.include_router(internal_scheduled_tasks.router)
+api_router.include_router(internal_wecom.router)

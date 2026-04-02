@@ -83,6 +83,11 @@ class InternalScheduledTaskCreate(BaseModel):
     copaw_session_id: Optional[str] = None
     schedule_type: str = Field(..., pattern="^(once|daily|interval)$")
     schedule_config: dict
+    # 创建/更新任务时传入，加密入库；定时触发时解密并写入工作区 .dc_platform_authorization
+    platform_authorization: Optional[str] = Field(
+        None,
+        description="Full Authorization header value, e.g. Bearer <jwt>",
+    )
 
 
 class SessionInfo(BaseModel):

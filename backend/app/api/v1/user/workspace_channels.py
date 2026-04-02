@@ -7,6 +7,31 @@ from sqlalchemy import select
 
 router = APIRouter(prefix="/workspaces", tags=["workspace-channels"])
 
+# 非管理员在 IM 配置中仅可查看/修改这些渠道（与前端一致）
+_NON_ADMIN_IM_CHANNELS = frozenset({"console", "wecom"})
+
+
+def _filter_channel_payload(data: dict, principal: Principal) -> dict:
+    if principal.role == "admin" or not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k in _NON_ADMIN_IM_CHANNELS}
+
+
+def _filter_channel_types(types: list, principal: Principal) -> list:
+    if principal.role == "admin" or not isinstance(types, list):
+        return types
+    return [t for t in types if t in _NON_ADMIN_IM_CHANNELS]
+
+
+def _require_channel_for_role(channel_name: str, principal: Principal) -> None:
+    if principal.role == "admin":
+        return
+    if channel_name not in _NON_ADMIN_IM_CHANNELS:
+        raise HTTPException(
+            status_code=403,
+            detail="仅管理员可配置该 IM 渠道",
+        )
+
 
 async def verify_workspace_owner(
     workspace_id: int,
@@ -37,7 +62,8 @@ async def get_channels(
     """获取 workspace 的所有渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     copaw_client = request.app.state.copaw_client
-    return await copaw_client.get_agent_channels(workspace.copaw_agent_id)
+    raw = await copaw_client.get_agent_channels(workspace.copaw_agent_id)
+    return _filter_channel_payload(raw, principal)
 
 
 @router.get("/{workspace_id}/channels/types")
@@ -50,7 +76,8 @@ async def get_channel_types(
     """获取可用渠道类型列表"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     copaw_client = request.app.state.copaw_client
-    return await copaw_client.get_channel_types(workspace.copaw_agent_id)
+    raw = await copaw_client.get_channel_types(workspace.copaw_agent_id)
+    return _filter_channel_types(raw, principal)
 
 
 @router.get("/{workspace_id}/channels/{channel_name}")
@@ -63,6 +90,7 @@ async def get_channel(
 ):
     """获取单个渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    _require_channel_for_role(channel_name, principal)
     copaw_client = request.app.state.copaw_client
     return await copaw_client.get_agent_channel(workspace.copaw_agent_id, channel_name)
 
@@ -78,8 +106,11 @@ async def update_channel(
 ):
     """更新单个渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    _require_channel_for_role(channel_name, principal)
     copaw_client = request.app.state.copaw_client
-    return await copaw_client.update_agent_channel(workspace.copaw_agent_id, channel_name, config)
+    return await copaw_client.update_agent_channel(
+        workspace.copaw_agent_id, channel_name, config
+    )
 
 
 @router.get("/{workspace_id}/channels/weixin/qrcode")
@@ -91,6 +122,7 @@ async def get_weixin_qrcode(
 ):
     """获取微信登录二维码"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    _require_channel_for_role("weixin", principal)
     copaw_client = request.app.state.copaw_client
     return await copaw_client.get_weixin_qrcode(workspace.copaw_agent_id)
 
@@ -105,6 +137,7 @@ async def get_weixin_qrcode_status(
 ):
     """查询微信扫码状态"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    _require_channel_for_role("weixin", principal)
     copaw_client = request.app.state.copaw_client
     return await copaw_client.get_weixin_qrcode_status(workspace.copaw_agent_id, qrcode)
 

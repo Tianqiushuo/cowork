@@ -24,6 +24,8 @@ class ScheduledTask(Base):
     run_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    # AES-GCM 加密保存的 Authorization（创建/更新时快照，供定时触发写入工作区文件）
+    platform_auth_encrypted = Column(Text, nullable=True)
 
 
 class ScheduledTaskLog(Base):

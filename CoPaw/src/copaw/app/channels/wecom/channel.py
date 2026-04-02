@@ -31,6 +31,7 @@ from agentscope_runtime.engine.schemas.agent_schemas import (
     TextContent,
     VideoContent,
 )
+import httpx
 from aibot import WSClient, WSClientOptions, generate_req_id
 
 from ....constant import DEFAULT_MEDIA_DIR
@@ -45,6 +46,38 @@ from .utils import compress_image_for_wecom, format_markdown_tables
 from ..utils import split_text
 
 logger = logging.getLogger(__name__)
+
+# 企微 userid → 平台 user.user_code 校验失败时的固定回复（与数字同事后端 internal 一致）
+_WECOM_DC_MSG_NOT_FOUND = (
+    "找不到（首次使用请前往 信锐-数字人广场》创建用户信息后，在进行使用）"
+)
+_WECOM_DC_MSG_AMBIGUOUS = (
+    "检测到您当前存在多个账号信息，请及时联系管理员处理"
+)
+_WECOM_DC_MSG_RESOLVE_UNAVAILABLE = "暂时无法连接平台服务，请稍后再试。"
+_WECOM_DC_MSG_ORG_MISMATCH = (
+    "您的账号与当前数字工作区不属于同一组织，无法使用。"
+)
+_WECOM_DC_MSG_WORKSPACE_NOT_FOUND = (
+    "当前智能体未绑定数字工作区，请联系管理员。"
+)
+_WECOM_DC_MSG_USER_INACTIVE = "账号已停用，请联系管理员。"
+
+
+def _wecom_dc_internal_base_url(
+    internal_base: str,
+    legacy_resolve_url: str,
+) -> str:
+    """WECOM_DC_INTERNAL_BASE 或与旧版 .../resolve-user 兼容。"""
+    b = (internal_base or "").strip().rstrip("/")
+    if b:
+        return b
+    leg = (legacy_resolve_url or "").strip()
+    suf = "/resolve-user"
+    if leg.endswith(suf):
+        return leg[: -len(suf)].rstrip("/")
+    return ""
+
 
 # Max number of processed message_ids to keep for dedup.
 _WECOM_PROCESSED_IDS_MAX = 2000
@@ -94,6 +127,9 @@ class WecomChannel(BaseChannel):
         allow_from: Optional[List[str]] = None,
         deny_message: str = "",
         max_reconnect_attempts: int = -1,
+        dc_internal_wecom_base: str = "",
+        dc_resolve_user_url: str = "",
+        dc_service_secret: str = "",
     ):
         super().__init__(
             process,
@@ -115,6 +151,11 @@ class WecomChannel(BaseChannel):
             Path(media_dir).expanduser() if media_dir else DEFAULT_MEDIA_DIR
         )
         self._max_reconnect_attempts = max_reconnect_attempts
+        self._dc_internal_wecom_base = _wecom_dc_internal_base_url(
+            dc_internal_wecom_base,
+            dc_resolve_user_url,
+        )
+        self._dc_service_secret = dc_service_secret or ""
 
         self._client: Any = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -156,6 +197,9 @@ class WecomChannel(BaseChannel):
             max_reconnect_attempts=int(
                 os.getenv("WECOM_MAX_RECONNECT_ATTEMPTS", "-1"),
             ),
+            dc_internal_wecom_base=os.getenv("WECOM_DC_INTERNAL_BASE", ""),
+            dc_resolve_user_url=os.getenv("WECOM_DC_RESOLVE_USER_URL", ""),
+            dc_service_secret=os.getenv("WECOM_DC_SERVICE_SECRET", ""),
         )
 
     @classmethod
@@ -191,11 +235,120 @@ class WecomChannel(BaseChannel):
                     else getattr(config, "max_reconnect_attempts")
                 ),
             ),
+            dc_internal_wecom_base=getattr(
+                config,
+                "dc_internal_wecom_base",
+                "",
+            )
+            or "",
+            dc_resolve_user_url=getattr(config, "dc_resolve_user_url", "") or "",
+            dc_service_secret=getattr(config, "dc_service_secret", "") or "",
         )
 
     # ------------------------------------------------------------------
     # Session / handle helpers
     # ------------------------------------------------------------------
+
+    async def _dc_platform_wecom_prepare_meta(
+        self,
+        sender_id: str,
+        meta: Dict[str, Any],
+    ) -> Optional[str]:
+        """调用数字同事 ``/im-auth``：校验 user_code、签发 JWT、写 .dc_platform_authorization。
+
+        在 ``meta`` 中写入 ``dc_platform_authorization``，并标记回合结束后 ``clear-im-auth``。
+        未配置 ``WECOM_DC_INTERNAL_BASE``（或兼容的旧 resolve URL）与 secret 时跳过。
+        返回需回复给用户的中文文案；``None`` 表示可继续处理。
+        """
+        base = (self._dc_internal_wecom_base or "").strip().rstrip("/")
+        secret = (self._dc_service_secret or "").strip()
+        if not base or not secret:
+            return None
+
+        agent_id = (
+            getattr(self._workspace, "agent_id", None) if self._workspace else None
+        )
+        if not agent_id:
+            logger.warning("wecom dc im-auth: no workspace.agent_id")
+            return _WECOM_DC_MSG_WORKSPACE_NOT_FOUND
+
+        im_auth_url = f"{base}/im-auth"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    im_auth_url,
+                    json={"wecom_userid": sender_id},
+                    headers={
+                        "X-Service-Secret": secret,
+                        "X-Agent-Id": agent_id,
+                    },
+                )
+        except Exception:
+            logger.warning("wecom dc im-auth: request failed", exc_info=True)
+            return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+
+        if resp.status_code != 200:
+            logger.warning(
+                "wecom dc im-auth: HTTP %s body=%s",
+                resp.status_code,
+                (resp.text or "")[:200],
+            )
+            return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+
+        try:
+            data = resp.json()
+        except Exception:
+            logger.warning("wecom dc im-auth: invalid JSON")
+            return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+
+        status = data.get("status")
+        if status == "ok":
+            auth = (data.get("authorization") or "").strip()
+            if not auth:
+                logger.warning("wecom dc im-auth: ok but empty authorization")
+                return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+            meta["dc_platform_authorization"] = auth
+            meta["_dc_im_auth_cleanup"] = True
+            return None
+        if status == "not_found":
+            return _WECOM_DC_MSG_NOT_FOUND
+        if status == "ambiguous":
+            return _WECOM_DC_MSG_AMBIGUOUS
+        if status == "org_mismatch":
+            return _WECOM_DC_MSG_ORG_MISMATCH
+        if status == "workspace_not_found":
+            return _WECOM_DC_MSG_WORKSPACE_NOT_FOUND
+        if status == "user_inactive":
+            return _WECOM_DC_MSG_USER_INACTIVE
+        logger.warning("wecom dc im-auth: unexpected payload %s", data)
+        return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
+
+    async def _after_agent_round_for_payload_meta(
+        self,
+        send_meta: Optional[Dict[str, Any]],
+    ) -> None:
+        await super()._after_agent_round_for_payload_meta(send_meta)
+        if not send_meta or not send_meta.get("_dc_im_auth_cleanup"):
+            return
+        base = (self._dc_internal_wecom_base or "").strip().rstrip("/")
+        secret = (self._dc_service_secret or "").strip()
+        wid = (
+            getattr(self._workspace, "agent_id", None) if self._workspace else None
+        )
+        if not base or not secret or not wid:
+            return
+        clear_url = f"{base}/clear-im-auth"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.post(
+                    clear_url,
+                    headers={
+                        "X-Service-Secret": secret,
+                        "X-Agent-Id": wid,
+                    },
+                )
+        except Exception:
+            logger.warning("wecom dc clear-im-auth failed", exc_info=True)
 
     def resolve_session_id(
         self,
@@ -483,6 +636,11 @@ class WecomChannel(BaseChannel):
                     frame,
                     error_msg or "Access denied.",
                 )
+                return
+
+            block_msg = await self._dc_platform_wecom_prepare_meta(sender_id, meta)
+            if block_msg:
+                await self._send_text_via_frame(frame, block_msg)
                 return
 
             # Send "processing" indicator only if message has text content

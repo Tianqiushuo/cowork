@@ -8,6 +8,7 @@ from app.models import BusinessWorkspace, ScheduledTask, Session
 from app.core.exceptions import NotFoundException, BadRequestException
 from app.schemas.scheduled_task import ScheduledTaskCreate, ScheduledTaskUpdate, ScheduledTaskResponse, ScheduledTaskListItem
 from app.services.cron_service import generate_cron_expr, calculate_next_run, generate_trigger_token, sync_host_crontab
+from app.core.security import encrypt_aes
 
 router = APIRouter(tags=["user-workspace-crons"])
 
@@ -34,7 +35,13 @@ async def list_crons(workspace_id: int, principal: Principal = Depends(get_curre
 
 
 @router.post("/workspaces/{workspace_id}/crons")
-async def create_cron(workspace_id: int, body: ScheduledTaskCreate, principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_cron(
+    workspace_id: int,
+    body: ScheduledTaskCreate,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """创建定时任务"""
     ws = await _get_workspace(db, workspace_id, principal.user_id)
 
@@ -47,6 +54,7 @@ async def create_cron(workspace_id: int, body: ScheduledTaskCreate, principal: P
     cron_expr = generate_cron_expr(body.schedule_type, body.schedule_config)
     next_run = calculate_next_run(body.schedule_type, body.schedule_config)
 
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
     task = ScheduledTask(
         workspace_id=workspace_id,
         target_session_id=body.target_session_id,
@@ -58,7 +66,8 @@ async def create_cron(workspace_id: int, body: ScheduledTaskCreate, principal: P
         next_run_at=next_run,
         trigger_token=generate_trigger_token(),
         created_by=principal.user_id,
-        status='active'
+        status='active',
+        platform_auth_encrypted=encrypt_aes(auth_hdr) if auth_hdr else None,
     )
     db.add(task)
     await db.commit()
@@ -71,7 +80,14 @@ async def create_cron(workspace_id: int, body: ScheduledTaskCreate, principal: P
 
 
 @router.put("/workspaces/{workspace_id}/crons/{task_id}")
-async def update_cron(workspace_id: int, task_id: int, body: ScheduledTaskUpdate, principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_cron(
+    workspace_id: int,
+    task_id: int,
+    body: ScheduledTaskUpdate,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """更新定时任务"""
     await _get_workspace(db, workspace_id, principal.user_id)
 
@@ -94,6 +110,10 @@ async def update_cron(workspace_id: int, task_id: int, body: ScheduledTaskUpdate
         task.next_run_at = calculate_next_run(body.schedule_type, body.schedule_config)
 
     task.updated_at = datetime.utcnow()
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if auth_hdr:
+        task.platform_auth_encrypted = encrypt_aes(auth_hdr)
+
     await db.commit()
     await db.refresh(task)
 

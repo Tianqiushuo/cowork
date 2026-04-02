@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Form, message } from "@agentscope-ai/design";
 import { useTranslation } from "react-i18next";
 
@@ -20,8 +20,14 @@ interface ChannelsPageProps {
 
 function ChannelsPage({ workspaceId }: ChannelsPageProps) {
   const { t } = useTranslation();
-  const { channels, orderedKeys, isBuiltin, loading, fetchChannels } =
-    useChannels(workspaceId);
+  const {
+    channels,
+    orderedKeys,
+    isBuiltin,
+    loading,
+    fetchChannels,
+    isImChannelsAdmin,
+  } = useChannels(workspaceId);
   const [filter, setFilter] = useState<FilterType>("all");
   const [saving, setSaving] = useState(false);
   const [hoverKey, setHoverKey] = useState<ChannelKey | null>(null);
@@ -30,8 +36,13 @@ function ChannelsPage({ workspaceId }: ChannelsPageProps) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [form] = Form.useForm<any>();
 
+  useEffect(() => {
+    if (!isImChannelsAdmin) setFilter("all");
+  }, [isImChannelsAdmin]);
+
   // Sort cards: enabled first, then disabled (preserve orderedKeys order within each group)
   const cards = useMemo(() => {
+    const effectiveFilter = isImChannelsAdmin ? filter : "all";
     const enabledCards: { key: ChannelKey; config: Record<string, unknown> }[] =
       [];
     const disabledCards: {
@@ -42,8 +53,8 @@ function ChannelsPage({ workspaceId }: ChannelsPageProps) {
     orderedKeys.forEach((key) => {
       const config = channels[key] || { enabled: false, bot_prefix: "" };
       const builtin = isBuiltin(key);
-      if (filter === "builtin" && !builtin) return;
-      if (filter === "custom" && builtin) return;
+      if (effectiveFilter === "builtin" && !builtin) return;
+      if (effectiveFilter === "custom" && builtin) return;
       if (config.enabled) {
         enabledCards.push({ key, config });
       } else {
@@ -52,7 +63,7 @@ function ChannelsPage({ workspaceId }: ChannelsPageProps) {
     });
 
     return [...enabledCards, ...disabledCards];
-  }, [channels, orderedKeys, filter, isBuiltin]);
+  }, [channels, orderedKeys, filter, isBuiltin, isImChannelsAdmin]);
 
   const handleCardClick = (key: ChannelKey) => {
     setActiveKey(key);
@@ -103,11 +114,13 @@ function ChannelsPage({ workspaceId }: ChannelsPageProps) {
 
   const activeLabel = activeKey ? getChannelLabel(activeKey) : "";
 
-  const FILTER_TABS: { key: FilterType; label: string }[] = [
-    { key: "all", label: t("channels.filterAll") },
-    { key: "builtin", label: t("channels.builtin") },
-    { key: "custom", label: t("channels.custom") },
-  ];
+  const FILTER_TABS: { key: FilterType; label: string }[] = isImChannelsAdmin
+    ? [
+        { key: "all", label: t("channels.filterAll") },
+        { key: "builtin", label: t("channels.builtin") },
+        { key: "custom", label: t("channels.custom") },
+      ]
+    : [{ key: "all", label: t("channels.filterAll") }];
 
   return (
     <div className={styles.channelsPage}>

@@ -527,6 +527,8 @@ class BaseChannel(ABC):
                 "Internal error",
             )
             raise
+        finally:
+            await self._after_agent_round_for_payload_meta(send_meta)
 
     @classmethod
     def from_env(
@@ -843,6 +845,14 @@ class BaseChannel(ABC):
                 to_handle,
                 "An error occurred while processing your request.",
             )
+        finally:
+            await self._after_agent_round_for_payload_meta(send_meta)
+
+    async def _after_agent_round_for_payload_meta(
+        self,
+        send_meta: Optional[Dict[str, Any]],
+    ) -> None:
+        """Hook after one agent round (process loop). Subclasses may override."""
 
     def _get_response_error_message(self, last_response: Any) -> Optional[str]:
         """

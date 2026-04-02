@@ -144,13 +144,13 @@ python scripts/scheduled_task_api.py --action create --agent-id <your_agent_id> 
 ```
 
 **注意：`<your_agent_id>` 和 `<current_session_id>` 必须从 request_context 中获取**
-  "task_description": "汇总昨天收到的所有邮件并生成报告",
-  "schedule_type": "daily",
-  "schedule_config": {"time": "09:00", "weekdays": [1,2,3,4,5]}
-}'
-```
 
-**注意：`<current_session_id>` 必须替换为你当前对话的 session_id（从 request_context 中获取）**
+### 创建/更新时的平台 Token（定时执行沿用）
+
+- 用户在 **Web 对话里** 创建任务时，平台会在工作区根目录短暂下发 `.dc_platform_authorization`；脚本在 `create` / `update` 时会**自动**把该文件内容作为 `platform_authorization` 发给内部 API，经 **AES 加密入库**。
+- **定时触发**时后端会解密并再次写入同路径文件，再调 CoPaw，技能里用平台 API 时与对话当轮行为一致。
+- **JWT 会过期**：若任务间隔长于 token 有效期，需在过期前通过 Web 带登录态**更新任务**（PUT 带 `Authorization` 或 skill 更新时存在 `.dc_platform_authorization`），以刷新快照。
+- 也可在 `--data` JSON 中显式传 `"platform_authorization": "Bearer ..."`（一般不必，用自动注入即可）。
 
 ### 获取任务详情
 ```bash
