@@ -93,25 +93,13 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
     ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == review.source_workspace_id))
     workspace = ws_result.scalar_one_or_none()
 
-    return ReviewDetailResponse(
-        **ReviewResponse.model_validate(review).model_dump(),
-        config_snapshot=review.config_snapshot,
-        skill_snapshots=review.skill_snapshots,
-        mcp_snapshots=review.mcp_snapshots,
-        suggested_scope_type=review.suggested_scope_type,
-        suggested_scope_ids=review.suggested_scope_ids,
-        submitter_name=submitter.name if submitter else None,
-        workspace_name=workspace.name if workspace else None,
-        name=review.name,
-        description=review.description,
-        display_category=review.display_category,
-        display_category_name=dict_display_name(dname),
-        display_tags=review.display_tags,
-        display_icon_url=review.display_icon_url,
-        display_order=review.display_order,
-        display_link=review.display_link,
-        welcome_content=review.welcome_content,
-        example_questions=review.example_questions,
+    resp = ReviewDetailResponse.model_validate(review)
+    return resp.model_copy(
+        update={
+            "submitter_name": submitter.name if submitter else None,
+            "workspace_name": workspace.name if workspace else None,
+            "display_category_name": dict_display_name(dname),
+        }
     )
 
 

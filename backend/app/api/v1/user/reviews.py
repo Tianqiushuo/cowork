@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, and_
 from datetime import datetime
+from pathlib import Path
 from app.database import get_db
 from app.deps import get_current_user, Principal
 from app.models import (
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/reviews", tags=["user-reviews"])
 @router.post("/submit")
 async def submit_review(
     data: SubmitReviewRequest,
+    request: Request,
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -59,12 +61,40 @@ async def submit_review(
     if workspace.type != 'personal_instance':
         raise ForbiddenException(message="只能分享个人实例类型的工作区")
 
-    # 3. 构建 config_snapshot（简化版，后续可扩展）
+    # 3. 构建 config_snapshot（完整快照）
+    workspace_dir = Path(f"/data/workspaces/{workspace.org_id}/{workspace.id}")
+
     config_snapshot = {
         "workspace_name": workspace.name,
         "workspace_description": workspace.description,
         "copaw_agent_id": workspace.copaw_agent_id
     }
+
+    # 3.1 读取 6 个 MD 文件
+    for filename, key in [
+        ("PROFILE.md", "profile_md"),
+        ("SOUL.md", "soul_md"),
+        ("AGENTS.md", "agents_md"),
+        ("BOOTSTRAP.md", "bootstrap_md"),
+        ("HEARTBEAT.md", "heartbeat_md"),
+        ("MEMORY.md", "memory_md"),
+    ]:
+        file_path = workspace_dir / filename
+        if file_path.exists():
+            config_snapshot[key] = file_path.read_text(encoding="utf-8")
+
+    # 3.2 读取 Agent 完整配置
+    copaw_client = request.app.state.copaw_client
+    agent_config = await copaw_client.get_agent(workspace.copaw_agent_id)
+
+    config_snapshot["agent_running_config"] = agent_config.get("running", {})
+    config_snapshot["agent_channels"] = agent_config.get("channels", {})
+    config_snapshot["agent_mcp_clients"] = agent_config.get("mcp", {}).get("clients", {})
+    config_snapshot["agent_tools"] = agent_config.get("tools", {})
+    config_snapshot["system_prompt_files"] = agent_config.get("system_prompt_files", [])
+    config_snapshot["llm_routing"] = agent_config.get("llm_routing", {})
+    config_snapshot["heartbeat_config"] = agent_config.get("heartbeat", {})
+    config_snapshot["active_model"] = agent_config.get("active_model", "")
 
     # 4. 构建 skill_snapshots
     skill_result = await db.execute(
@@ -90,6 +120,10 @@ async def submit_review(
         }
         for b in mcp_result.scalars().all()
     ]
+
+    # 5.5 将 skills/mcps 嵌入 config_snapshot（TemplateVersion 可直接复用）
+    config_snapshot["skills"] = skill_snapshots
+    config_snapshot["mcps"] = mcp_snapshots
 
     # 6. 创建审核记录
     review = TemplateReview(

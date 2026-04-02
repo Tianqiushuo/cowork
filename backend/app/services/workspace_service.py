@@ -1,7 +1,10 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime
-from app.models import BusinessWorkspace, PlazaTemplate, TemplateVersion, ModelEntry, ModelProvider
+from app.models import (
+    BusinessWorkspace, PlazaTemplate, TemplateVersion, ModelEntry, ModelProvider,
+    InstanceSkillBinding, InstanceMcpBinding, Skill, Mcp,
+)
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
 from app.services.sync_service import CoPawSyncService
@@ -99,6 +102,9 @@ class WorkspaceService:
 
         await self.sync_service.sync_workspace_from_template(workspace, version)
 
+        # 3d.1 安装技能和 MCP
+        await self._install_template_bindings(workspace, version.config_snapshot)
+
         # 3e. 设置默认模型
         await self._set_default_model(workspace, org_id)
 
@@ -186,6 +192,9 @@ class WorkspaceService:
         version = version_result.scalar_one()
         await self.sync_service.sync_workspace_from_template(workspace, version)
 
+        # 5.1 安装技能和 MCP
+        await self._install_template_bindings(workspace, version.config_snapshot)
+
         # 6. 设置默认模型
         await self._set_default_model(workspace, org_id)
 
@@ -265,6 +274,77 @@ class WorkspaceService:
                 workspace.default_model_id = entry.id
         except Exception:
             pass
+
+    async def _install_template_bindings(self, workspace: BusinessWorkspace, config: dict):
+        """从模板配置中安装技能和 MCP 绑定到新工作区"""
+        # 安装 skills
+        skills_config = config.get("skills", [])
+        for skill_snap in skills_config:
+            skill_id = skill_snap.get("skill_id")
+            if not skill_id:
+                continue
+
+            # 查找当前 Skill 信息以获取包路径
+            skill_result = await self.db.execute(
+                select(Skill).where(Skill.id == skill_id, Skill.status == 'active')
+            )
+            skill = skill_result.scalar_one_or_none()
+            if skill and skill.latest_package_path:
+                try:
+                    await self.copaw.upload_skill(workspace.copaw_agent_id, skill.latest_package_path)
+                except Exception:
+                    pass
+
+            binding = InstanceSkillBinding(
+                workspace_id=workspace.id,
+                skill_id=skill_id,
+                installed_version=skill_snap.get("version", 1),
+                relation_type='template_bundled',
+                status='active',
+            )
+            self.db.add(binding)
+
+        # 安装 MCPs
+        mcps_config = config.get("mcps", [])
+        for mcp_snap in mcps_config:
+            mcp_id = mcp_snap.get("mcp_id")
+            if not mcp_id:
+                continue
+
+            # 查找当前 MCP 配置
+            mcp_result = await self.db.execute(
+                select(Mcp).where(Mcp.id == mcp_id, Mcp.status == 'active')
+            )
+            mcp = mcp_result.scalar_one_or_none()
+            if mcp and mcp.config:
+                try:
+                    raw_config = mcp.config
+                    if "mcpServers" in mcp.config:
+                        servers = mcp.config["mcpServers"]
+                        if servers:
+                            raw_config = next(iter(servers.values()))
+                    client_config = dict(raw_config)
+                    if "url" in client_config and "transport" not in client_config:
+                        client_config["transport"] = "streamable_http"
+                    elif client_config.get("transport") == "http":
+                        client_config["transport"] = "streamable_http"
+                    if "name" not in client_config:
+                        client_config["name"] = mcp.name
+                    if "enabled" not in client_config:
+                        client_config["enabled"] = True
+                    await self.copaw.create_mcp(workspace.copaw_agent_id, mcp.name, client_config)
+                except Exception:
+                    pass
+
+            binding = InstanceMcpBinding(
+                workspace_id=workspace.id,
+                mcp_id=mcp_id,
+                relation_type='template_bundled',
+                config_snapshot=mcp.config if mcp else None,
+                source_mcp_id=mcp_id,
+                status='active',
+            )
+            self.db.add(binding)
 
     async def list_user_workspaces(self, user_id: int, org_id: int) -> list[WorkspaceResponse]:
         result = await self.db.execute(
