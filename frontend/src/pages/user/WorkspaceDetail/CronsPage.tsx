@@ -1,11 +1,59 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Table, Button, Drawer, Form, Input, Select, Radio, DatePicker, TimePicker, Checkbox, message, Tag, Badge, Popconfirm, Space } from 'antd';
-import { PlusOutlined, ClockCircleOutlined } from '@ant-design/icons';
+import {
+  Table,
+  Button,
+  Drawer,
+  Form,
+  Input,
+  Select,
+  Radio,
+  DatePicker,
+  TimePicker,
+  Checkbox,
+  message,
+  Tag,
+  Badge,
+  Popconfirm,
+  Space,
+  List,
+  Card,
+  Descriptions,
+} from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
 import { useOutletContext } from 'react-router-dom';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { workspaceCronsApi } from '../../../api/modules/user/workspaceCrons';
 import { workspacesApi } from '../../../api/modules/user/workspaces';
 import type { ScheduledTask, CreateScheduledTask, Session } from '../../../api/types';
 import dayjs from 'dayjs';
+
+function renderScheduleType(type: string) {
+  const map: Record<string, string> = { once: '单次', daily: '每天', interval: '按间隔' };
+  return <Tag>{map[type] || type}</Tag>;
+}
+
+function renderSource(source: string) {
+  const map: Record<string, React.ReactNode> = {
+    ui: <Tag color="blue">手动创建</Tag>,
+    skill: <Tag color="green">AI创建</Tag>,
+    api: <Tag color="cyan">API</Tag>,
+  };
+  return map[source] ?? <Tag>{source}</Tag>;
+}
+
+function renderTaskStatus(status: string) {
+  const map: Record<string, React.ReactNode> = {
+    active: <Badge status="success" text="运行中" />,
+    paused: <Badge status="warning" text="已暂停" />,
+    completed: <Badge status="default" text="已完成" />,
+  };
+  return map[status] ?? status;
+}
+
+function renderLastRunStatus(status: string | null) {
+  if (!status) return '-';
+  return status === 'success' ? <Tag color="green">成功</Tag> : <Tag color="red">失败</Tag>;
+}
 
 interface WorkspaceContext {
   workspaceId: number;
@@ -14,6 +62,7 @@ interface WorkspaceContext {
 
 const CronsPage: React.FC = () => {
   const { workspaceId } = useOutletContext<WorkspaceContext>();
+  const isMobile = useIsMobile();
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(false);
@@ -130,64 +179,49 @@ const CronsPage: React.FC = () => {
   };
 
   const columns = [
-    { title: '任务名称', dataIndex: 'task_name', key: 'task_name' },
+    { title: '任务名称', dataIndex: 'task_name', key: 'task_name', ellipsis: true },
     {
       title: '调度类型',
       dataIndex: 'schedule_type',
       key: 'schedule_type',
-      render: (type: string) => {
-        const map: any = { once: '单次', daily: '每天', interval: '按间隔' };
-        return <Tag>{map[type] || type}</Tag>;
-      },
+      render: (type: string) => renderScheduleType(type),
     },
     {
       title: '来源',
       dataIndex: 'source',
       key: 'source',
-      render: (source: string) => {
-        const map: any = {
-          ui: <Tag color="blue">手动创建</Tag>,
-          skill: <Tag color="green">AI创建</Tag>,
-          api: <Tag color="cyan">API</Tag>,
-        };
-        return map[source] || <Tag>{source}</Tag>;
-      },
+      render: (source: string) => renderSource(source),
     },
     {
       title: '下次执行',
       dataIndex: 'next_run_at',
       key: 'next_run_at',
-      render: (time: string | null) => time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-',
+      render: (time: string | null) => (time ? dayjs(time).format('YYYY-MM-DD HH:mm') : '-'),
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      render: (status: string) => {
-        const map: any = {
-          active: <Badge status="success" text="运行中" />,
-          paused: <Badge status="warning" text="已暂停" />,
-          completed: <Badge status="default" text="已完成" />,
-        };
-        return map[status] || status;
-      },
+      render: (status: string) => renderTaskStatus(status),
     },
     {
       title: '上次结果',
       dataIndex: 'last_run_status',
       key: 'last_run_status',
-      render: (status: string | null) => {
-        if (!status) return '-';
-        return status === 'success' ? <Tag color="green">成功</Tag> : <Tag color="red">失败</Tag>;
-      },
+      render: (status: string | null) => renderLastRunStatus(status),
     },
     {
       title: '操作',
       key: 'action',
-      render: (_: any, record: ScheduledTask) => (
-        <Space>
-          {record.status === 'active' && <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>}
-          {record.status === 'paused' && <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>}
+      width: 280,
+      render: (_: unknown, record: ScheduledTask) => (
+        <Space wrap size="small">
+          {record.status === 'active' && (
+            <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>
+          )}
+          {record.status === 'paused' && (
+            <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>
+          )}
           <Button size="small" onClick={() => handleTrigger(record.id)}>任务测试</Button>
           <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
             <Button size="small" danger>删除</Button>
@@ -200,14 +234,103 @@ const CronsPage: React.FC = () => {
   const scheduleType = Form.useWatch('schedule_type', form);
 
   return (
-    <div style={{ padding: 24 }}>
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
-        <h2>定时任务</h2>
+    <div style={{ padding: isMobile ? 16 : 24 }}>
+      <div
+        style={{
+          marginBottom: 16,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+        }}
+      >
+        <h2 style={{ margin: 0 }}>定时任务</h2>
         <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>添加</Button>
       </div>
-      <Table columns={columns} dataSource={tasks} loading={loading} rowKey="id" />
+      {isMobile ? (
+        <List
+          loading={loading}
+          dataSource={tasks}
+          locale={{ emptyText: '暂无定时任务' }}
+          renderItem={(record) => (
+            <List.Item key={record.id} style={{ padding: 0, marginBottom: 12, border: 'none' }}>
+              <Card size="small" style={{ width: '100%' }} styles={{ body: { padding: '12px 14px' } }}>
+                <div
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 15,
+                    marginBottom: 10,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {record.task_name}
+                </div>
+                <Descriptions
+                  column={1}
+                  size="small"
+                  colon={false}
+                  labelStyle={{
+                    width: 88,
+                    paddingBottom: 4,
+                    verticalAlign: 'top',
+                    color: 'var(--ant-color-text-secondary, rgba(0,0,0,0.65))',
+                  }}
+                  contentStyle={{ paddingBottom: 4, wordBreak: 'break-word' }}
+                >
+                  <Descriptions.Item label="调度类型">
+                    {renderScheduleType(record.schedule_type)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="来源">
+                    {renderSource(record.source)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="下次执行">
+                    {record.next_run_at
+                      ? dayjs(record.next_run_at).format('YYYY-MM-DD HH:mm')
+                      : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="状态">
+                    {renderTaskStatus(record.status)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="上次结果">
+                    {renderLastRunStatus(record.last_run_status)}
+                  </Descriptions.Item>
+                </Descriptions>
+                <div style={{ marginTop: 12 }}>
+                  <Space wrap size="small">
+                    {record.status === 'active' && (
+                      <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>
+                    )}
+                    {record.status === 'paused' && (
+                      <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>
+                    )}
+                    <Button size="small" onClick={() => handleTrigger(record.id)}>任务测试</Button>
+                    <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
+                      <Button size="small" danger>删除</Button>
+                    </Popconfirm>
+                  </Space>
+                </div>
+              </Card>
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Table
+          columns={columns}
+          dataSource={tasks}
+          loading={loading}
+          rowKey="id"
+          scroll={{ x: 1100 }}
+        />
+      )}
 
-      <Drawer title={editingTask ? '编辑任务' : '新建任务'} open={drawerOpen} onClose={() => setDrawerOpen(false)} width={600}>
+      <Drawer
+        title={editingTask ? '编辑任务' : '新建任务'}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        width={isMobile ? '100%' : 600}
+        styles={isMobile ? { body: { paddingBottom: 24 } } : undefined}
+      >
         <Form form={form} layout="vertical">
           <Form.Item name="task_name" label="任务名称" rules={[{ required: true }]}>
             <Input placeholder="输入任务名称" />

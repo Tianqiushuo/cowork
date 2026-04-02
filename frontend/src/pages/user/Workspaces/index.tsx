@@ -214,8 +214,19 @@ export default function WorkspacesPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <Typography.Title level={3} className="dc-page-title">{t('workspace.title')}</Typography.Title>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginBottom: 10,
+        }}
+      >
+        <Typography.Title level={3} className="dc-page-title" style={{ margin: 0 }}>
+          {t('workspace.title')}
+        </Typography.Title>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
           {t('workspace.create')}
         </Button>

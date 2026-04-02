@@ -67,3 +67,14 @@
     word-break: break-word;
   }
 }
+
+/* 工作区对话顶栏：多图标时允许收缩换行，避免挤出视口 */
+@media (max-width: 767px) {
+  :global {
+    [class*="chat-anywhere-default-header-right"] {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      row-gap: 4px;
+    }
+  }
+}

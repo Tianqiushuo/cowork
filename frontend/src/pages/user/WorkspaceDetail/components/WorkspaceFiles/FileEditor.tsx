@@ -120,14 +120,15 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                   className={styles.markdownViewer}
                 />
               ) : (
-                <Input.TextArea
-                  value={fileContent}
-                  onChange={(e) => onContentChange(e.target.value)}
-                  className={styles.textarea}
-                  placeholder={t("workspace.fileContent")}
-                  autoSize={false}
-                  style={{ height: '100%', minHeight: '400px' }}
-                />
+                <div className={styles.textareaShell}>
+                  <Input.TextArea
+                    value={fileContent}
+                    onChange={(e) => onContentChange(e.target.value)}
+                    className={styles.textarea}
+                    placeholder={t("workspace.fileContent")}
+                    autoSize={false}
+                  />
+                </div>
               )}
             </div>
           </>

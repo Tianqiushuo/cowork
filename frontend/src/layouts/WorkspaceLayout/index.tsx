@@ -169,6 +169,7 @@ export default function WorkspaceLayout() {
               display: 'flex',
               alignItems: 'center',
               padding: '8px 12px',
+              paddingTop: 'max(8px, env(safe-area-inset-top, 0px))',
               background: '#fff',
               borderBottom: '1px solid #f0f0f0',
             }}
@@ -181,7 +182,17 @@ export default function WorkspaceLayout() {
             />
           </div>
         )}
-        <Outlet context={outletContext} />
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          <Outlet context={outletContext} />
+        </div>
       </Content>
       {isMobile ? (
         <Drawer

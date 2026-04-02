@@ -3,6 +3,7 @@ import { Form, InputNumber, Button, Card, message, Slider, Switch, Input } from 
 import { useEffect, useState } from 'react';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 import { workspaceConfigApi } from '@/api/modules/user/workspaceConfig';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 /**
  * Inline SliderWithValue — replicates CoPaw console SliderWithValue component.
@@ -15,6 +16,7 @@ function SliderWithValue({
   step,
   marks,
   onChange,
+  layout = 'horizontal',
 }: {
   value?: number;
   min?: number;
@@ -22,14 +24,30 @@ function SliderWithValue({
   step?: number;
   marks?: Record<number, string>;
   onChange?: (v: number) => void;
+  layout?: 'horizontal' | 'vertical';
 }) {
   const formatValue = (v: number) => (v >= 1 ? v.toString() : v.toFixed(2));
+  const stacked = layout === 'vertical';
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-      <div style={{ flex: 1 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: stacked ? 'column' : 'row',
+        alignItems: stacked ? 'stretch' : 'center',
+        gap: stacked ? 8 : 16,
+      }}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
         <Slider value={value} min={min} max={max} step={step} marks={marks} onChange={onChange} />
       </div>
-      <div style={{ minWidth: 50, textAlign: 'right', lineHeight: '32px' }}>
+      <div
+        style={{
+          minWidth: stacked ? undefined : 50,
+          textAlign: stacked ? 'left' : 'right',
+          lineHeight: '32px',
+          flexShrink: 0,
+        }}
+      >
         <span style={{ fontWeight: 500, color: '#1890ff' }}>
           {value !== undefined ? formatValue(value) : '-'}
         </span>
@@ -43,6 +61,8 @@ export default function ConfigPage() {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const isMobile = useIsMobile();
+  const sliderLayout = isMobile ? 'vertical' : 'horizontal';
 
   const fetchConfig = async () => {
     setLoading(true);
@@ -84,12 +104,29 @@ export default function ConfigPage() {
   const contextCompactReserveThreshold = Math.floor((maxInputLength ?? 0) * (memoryReserveRatio ?? 0));
 
   return (
-    <div style={{ padding: 24, maxWidth: 1200 }}>
-      <h2 style={{ marginBottom: 24 }}>运行配置</h2>
+    <div
+      style={{
+        padding: isMobile ? 12 : 24,
+        maxWidth: 1200,
+        width: '100%',
+        margin: '0 auto',
+        boxSizing: 'border-box',
+        paddingBottom: isMobile
+          ? 'calc(12px + env(safe-area-inset-bottom, 0px))'
+          : undefined,
+      }}
+    >
+      <h2 style={{ marginBottom: isMobile ? 16 : 24, fontSize: isMobile ? 18 : undefined }}>
+        运行配置
+      </h2>
       <Form form={form} layout="vertical" disabled={isReadOnly}>
 
         {/* ===== 基础配置 ===== */}
-        <Card title="基础配置" style={{ marginBottom: 16 }}>
+        <Card
+          title="基础配置"
+          style={{ marginBottom: 16 }}
+          styles={{ body: { padding: isMobile ? 12 : undefined } }}
+        >
           <Form.Item
             label="最大迭代次数"
             name="max_iters"
@@ -109,7 +146,11 @@ export default function ConfigPage() {
         </Card>
 
         {/* ===== 上下文压缩配置 ===== */}
-        <Card title="上下文压缩配置" style={{ marginBottom: 16 }}>
+        <Card
+          title="上下文压缩配置"
+          style={{ marginBottom: 16 }}
+          styles={{ body: { padding: isMobile ? 12 : undefined } }}
+        >
           <Form.Item
             label="启用上下文压缩"
             name={['context_compact', 'context_compact_enabled']}
@@ -126,6 +167,7 @@ export default function ConfigPage() {
             rules={[{ required: true, message: '上下文压缩比例为必填项' }]}
           >
             <SliderWithValue
+              layout={sliderLayout}
               min={0.3}
               max={0.9}
               step={0.01}
@@ -151,6 +193,7 @@ export default function ConfigPage() {
             rules={[{ required: true, message: '上下文保留比例为必填项' }]}
           >
             <SliderWithValue
+              layout={sliderLayout}
               min={0.05}
               max={0.3}
               step={0.01}
@@ -171,7 +214,11 @@ export default function ConfigPage() {
         </Card>
 
         {/* ===== 工具结果压缩配置 ===== */}
-        <Card title="工具结果压缩配置" style={{ marginBottom: 16 }}>
+        <Card
+          title="工具结果压缩配置"
+          style={{ marginBottom: 16 }}
+          styles={{ body: { padding: isMobile ? 12 : undefined } }}
+        >
           <Form.Item
             label="启用工具结果压缩"
             name={['tool_result_compact', 'enabled']}
@@ -188,6 +235,7 @@ export default function ConfigPage() {
             rules={[{ required: true, message: '最新工具结果范围为必填项' }]}
           >
             <SliderWithValue
+              layout={sliderLayout}
               min={1}
               max={10}
               step={1}
@@ -236,6 +284,7 @@ export default function ConfigPage() {
             rules={[{ required: true, message: '工具调用的文件保留天数为必填项' }]}
           >
             <SliderWithValue
+              layout={sliderLayout}
               min={1}
               max={10}
               step={1}
@@ -245,7 +294,11 @@ export default function ConfigPage() {
         </Card>
 
         {/* ===== 记忆摘要配置 ===== */}
-        <Card title="记忆摘要配置" style={{ marginBottom: 16 }}>
+        <Card
+          title="记忆摘要配置"
+          style={{ marginBottom: 16 }}
+          styles={{ body: { padding: isMobile ? 12 : undefined } }}
+        >
           <Form.Item
             label="启用记忆摘要"
             name={['memory_summary', 'memory_summary_enabled']}
@@ -283,6 +336,7 @@ export default function ConfigPage() {
             rules={[{ required: true, message: '强制搜索最小相似度分数为必填项' }]}
           >
             <SliderWithValue
+              layout={sliderLayout}
               min={0}
               max={1}
               step={0.05}
@@ -300,9 +354,29 @@ export default function ConfigPage() {
           </Form.Item>
         </Card>
 
-        <div style={{ textAlign: 'right' }}>
-          <Button onClick={fetchConfig} style={{ marginRight: 8 }}>重置</Button>
-          <Button type="primary" onClick={handleSave} loading={saving} disabled={isReadOnly}>保存</Button>
+        <div
+          style={
+            isMobile
+              ? {
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }
+              : { textAlign: 'right' }
+          }
+        >
+          <Button block={isMobile} onClick={fetchConfig} style={{ marginRight: isMobile ? 0 : 8 }}>
+            重置
+          </Button>
+          <Button
+            block={isMobile}
+            type="primary"
+            onClick={handleSave}
+            loading={saving}
+            disabled={isReadOnly}
+          >
+            保存
+          </Button>
         </div>
       </Form>
     </div>

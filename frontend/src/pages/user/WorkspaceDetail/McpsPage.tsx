@@ -5,6 +5,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { workspaceMcpsApi } from '@/api/modules/user/workspaceMcps';
 import type { McpBinding } from '@/api/types';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
+import styles from './McpsPage.module.less';
 
 export default function McpsPage() {
   const { workspaceId: wid } = useOutletContext<WorkspaceContext>();
@@ -78,13 +79,26 @@ export default function McpsPage() {
           children: available.length === 0 ? <Empty description="暂无可安装的全局 MCP" /> : (
             <Row gutter={[16, 16]}>
               {available.map((m) => (
-                <Col xs={24} sm={12} lg={8} key={m.id}>
-                  <Card size="small" style={{ borderRadius: 12 }}>
-                    <Space direction="vertical" style={{ width: '100%' }}>
-                      <Typography.Text strong>{m.name}</Typography.Text>
-                      {m.description && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{m.description}</Typography.Text>}
-                      <Button size="small" type="primary" icon={<PlusOutlined />} loading={installing === m.id} onClick={() => handleInstall(m.id)}>安装</Button>
-                    </Space>
+                <Col xs={24} sm={12} lg={8} key={m.id} className={styles.cardCol}>
+                  <Card size="small" className={styles.mcpCard} style={{ borderRadius: 12 }}>
+                    <div className={styles.cardInner}>
+                      <Typography.Text strong className={styles.mcpTitle} ellipsis={{ tooltip: m.name }}>
+                        {m.name}
+                      </Typography.Text>
+                      <div className={styles.mcpDesc} title={m.description || undefined}>
+                        {m.description || '\u00a0'}
+                      </div>
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        className={styles.cardActionBtn}
+                        loading={installing === m.id}
+                        onClick={() => handleInstall(m.id)}
+                      >
+                        安装
+                      </Button>
+                    </div>
                   </Card>
                 </Col>
               ))}
