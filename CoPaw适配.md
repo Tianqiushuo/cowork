@@ -408,7 +408,7 @@ if session.session_source_type != "web":
 CoPaw/
 ├── src/copaw/app/routers/console.py              # 需要补丁（meta 提取）
 ├── src/copaw/app/channels/console/channel.py     # 需要补丁（消息转发）
-└── src/copaw/app/channels/wecom/channel.py       # 被调用（无需修改）
+└── src/copaw/app/channels/wecom/channel.py       # 另见「企微 IM 与数字同事平台鉴权」：im-auth / WS 兜底等
 
 backend/
 ├── app/api/v1/user/chat.py                       # 需要修改（移除只读限制，传递 meta）
@@ -1148,3 +1148,153 @@ set_current_workspace_dir(self.workspace_dir)  # 新增这行
   - 位置：`_register_skills()` 方法末尾
   - 修改内容：覆盖 `toolkit._agent_skill_template`，将绝对路径改为相对路径
   - 效果：Agent 看到 `workspace/skills/{name}/SKILL.md` 而不是 `/data/workspaces/1/29/skills/{name}/SKILL.md`
+
+- **2026-04-02**：企微 IM 与数字同事平台鉴权（Web + IM Token）
+  - 提交：`f6c2720`、`21ce0d6`、`1fc986c`、`c02c34a`（见下文专节）
+
+---
+
+## 2026-04-02 企微 IM 与数字同事平台鉴权（Web + IM Token）
+
+以下变更对应提交（按时间顺序）：
+
+| 提交 | 说明 |
+|------|------|
+| `f6c2720b46f405e2c9e3a64fe74fb3b960e9fc41` | web+IM token 处理：BaseChannel 钩子、企微 channel 调 `/im-auth`/`/clear-im-auth`、WecomConfig 字段、`.env` 示例 |
+| `21ce0d6ad6e7b60e141845f63bd921d163bb46b8` | 企微 token 创建：`from_dict` 回退环境变量、跳过 im-auth 时的 debug 日志 |
+| `1fc986c1ef75515a216e8741442141cd55bb118d` | 企微 token 创建2：`.env` 注释（端口/主机）、im-auth 非 200 日志带 URL |
+| `c02c34a215712cd40f93df366698babec68c2bf1` | 企微 token 创建3：WebSocket 断连时用 `send_message` 按 chatid 兜底发 Markdown |
+
+### 背景与目标
+
+- 企微侧用户以 **userid** 进入会话；数字同事平台以 **user_code** 等与组织、工作区绑定。
+- 在企微消息进入 Agent 处理前，由 CoPaw **调用后端 internal 接口** 完成校验并拿到短期 **Authorization**，写入本轮请求的 `meta`（`dc_platform_authorization`），供后续请求平台 API（含 Web 控制台与 IM 同源逻辑）使用。
+- 一轮 Agent 处理结束后调用 **`/clear-im-auth`** 清理后端侧为该 Agent 写入的临时授权文件（与后端 `platform_auth` 设计配套）。
+
+### CoPaw 修改文件总览
+
+| 文件 | 变更类型 |
+|------|----------|
+| `CoPaw/.env` | 增加/注释 `WECOM_DC_INTERNAL_BASE`、`WECOM_DC_SERVICE_SECRET`（**勿将真实密钥提交 Git**） |
+| `CoPaw/src/copaw/config/config.py` | `WecomConfig` 增加 `dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret` |
+| `CoPaw/src/copaw/app/channels/base.py` | 处理循环 `finally` 中调用 `_after_agent_round_for_payload_meta`；新增可被子类覆盖的空钩子 |
+| `CoPaw/src/copaw/app/channels/wecom/channel.py` | 数字同事 im-auth/clear、错误文案、配置推导、`from_dict` 回退 env、HTTP 日志、WS 断连兜底发送 |
+
+---
+
+### 1. `config.py` — `WecomConfig` 扩展
+
+**文件：** `CoPaw/src/copaw/config/config.py`
+
+在 `WecomConfig`（继承 `BaseChannelConfig`）中新增字段（默认空字符串）：
+
+- **`dc_internal_wecom_base`**：数字同事后端 `internal/wecom` 的**基 URL**（不含尾斜杠），实际请求为 `{base}/im-auth` 与 `{base}/clear-im-auth`。
+- **`dc_resolve_user_url`**：兼容旧配置；若只配置了 `.../resolve-user` 形式的 URL，可通过去掉后缀推导与 `dc_internal_wecom_base` 等价的基路径。
+- **`dc_service_secret`**：与后端服务间认证一致，请求头 **`X-Service-Secret`**（与 `backend` 的 `COPAW_SERVICE_SECRET` 等配置对齐）。
+
+Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from_env` / `from_dict` 回退到进程环境变量（见下）。
+
+---
+
+### 2. `base.py` — 每轮 Agent 结束后的 meta 钩子
+
+**文件：** `CoPaw/src/copaw/app/channels/base.py`
+
+- 在两处处理用户消息的异步流程里，在原有 `try/except` 之后增加 **`finally`**，统一执行：
+  - `await self._after_agent_round_for_payload_meta(send_meta)`
+- 新增方法：
+  - **`async def _after_agent_round_for_payload_meta(self, send_meta: Optional[Dict[str, Any]]) -> None`**
+  - 基类默认为空实现；**子类可覆盖**，用于在「一轮」处理结束后做清理（企微 channel 用于调用 `clear-im-auth`）。
+
+这样无论本轮是正常结束还是异常路径，只要在流程里带了 `send_meta`，都有机会执行清理逻辑。
+
+---
+
+### 3. `wecom/channel.py` — 数字同事 im-auth / clear-im-auth 与发送兜底
+
+#### 3.1 依赖与模块级辅助
+
+- 增加 **`import httpx`**，用于异步 POST internal 接口。
+- 模块级中文固定回复字符串（与后端 internal 语义对齐），例如：
+  - 用户未找到、多账号、平台不可用、组织不匹配、工作区未绑定、账号停用等。
+- **`_wecom_dc_internal_base_url(internal_base, legacy_resolve_url)`**：
+  - 若 `WECOM_DC_INTERNAL_BASE`（或配置字段）非空，规范化（去尾 `/`）后返回；
+  - 否则若 `legacy_resolve_url` 以 `/resolve-user` 结尾，则去掉该后缀作为基 URL；
+  - 都为空则返回 `""`，后续 **静默跳过** im-auth（`21ce0d6` 起在 debug 中说明需配置 env 或 YAML）。
+
+#### 3.2 `WecomChannel` 构造与配置来源
+
+- 构造函数新增参数：`dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret`，在 `__init__` 内用 `_wecom_dc_internal_base_url` 归一化得到 **`self._dc_internal_wecom_base`**，以及 **`self._dc_service_secret`**。
+- **`from_env`**：从 `WECOM_DC_INTERNAL_BASE`、`WECOM_DC_RESOLVE_USER_URL`、`WECOM_DC_SERVICE_SECRET` 读取。
+- **`from_dict`（`21ce0d6`）**：Workspace YAML 里 **`dc_*` 常为空**。逻辑改为：先读 config 上的三个字段；**任一为空则回退到与 `from_env` 相同的环境变量**。避免「YAML 带了空字符串导致永远不读 env、im-auth 被静默跳过」的问题。
+
+#### 3.3 `_dc_platform_wecom_prepare_meta(sender_id, meta)`
+
+在企微侧收到消息、准备进入 Agent 前调用（在发送「处理中」等逻辑之前）：
+
+- 若 **`_dc_internal_wecom_base` 或 `_dc_service_secret` 为空**：返回 `None`（不拦截）；`21ce0d6` 起打 **debug** 说明需配置。
+- 从 **`self._workspace.agent_id`** 取当前 Agent ID；缺失则返回「当前智能体未绑定数字工作区」类文案。
+- **POST** `{base}/im-auth`，JSON：`{"wecom_userid": sender_id}`，请求头：
+  - `X-Service-Secret`: secret
+  - `X-Agent-Id`: agent_id
+- 响应处理概要：
+  - **`status == "ok"`**：将返回的 `authorization` 写入 **`meta["dc_platform_authorization"]`**，并设 **`meta["_dc_im_auth_cleanup"] = True`**，返回 `None` 表示继续走 Agent。
+  - **`not_found` / `ambiguous` / `org_mismatch` / `workspace_not_found` / `user_inactive`**：返回对应中文固定句，由上层 **直接发企微文本** 并 **return**，不进入 Agent。
+  - 网络错误、非 200、非法 JSON、未知 status：返回「暂时无法连接平台服务」类文案。
+- **`1fc986c`**：非 200 的 **warning** 日志增加 **`im_auth_url`** 全文，并提示应为 **POST `/api/v1/internal/wecom/im-auth`**，若经网关需放行该路径（便于排查 404/反代错误）。
+
+#### 3.4 `_after_agent_round_for_payload_meta`（企微覆盖）
+
+- 先 `await super()._after_agent_round_for_payload_meta(send_meta)`。
+- 若 `send_meta` 无 **`_dc_im_auth_cleanup`** 则返回。
+- 否则 **POST** `{base}/clear-im-auth`，请求头同样带 `X-Service-Secret`、`X-Agent-Id`。
+- 异常仅打 warning，不抛给上层。
+
+#### 3.5 WebSocket 断连时按 chatid 兜底发消息（`c02c34a`）
+
+- 新增 **`_is_wecom_ws_send_dead_error(exc)`**：根据异常字符串判断是否为「WebSocket 未连接 / unable to send」类错误（Agent 思考时间较长时较常见）。
+- **`_send_text_via_frame`** 增加关键字参数 **`fallback_chatid: str = ""`**：
+  - 先走原有 SDK 的 frame 回复；
+  - 若捕获异常且判定为 WS 已死 **且** `fallback_chatid` 非空，则 **`await self._client.send_message(chatid, {"msgtype": "markdown", "markdown": {"content": text}})`** 作为兜底；
+  - 兜底失败再记 exception。
+- 在 **访问拒绝**、**im-auth 拦截回复**、**流式分片 `send_content_parts`**、**非流式分块发送** 等调用 `_send_text_via_frame` 的路径上，传入当前消息的 **`chatid`** 作为 `fallback_chatid`，保证用户仍能收到 Markdown 回复。
+
+---
+
+### 4. `CoPaw/.env` 示例与运维注意
+
+- **`WECOM_DC_INTERNAL_BASE`**：须指向正在运行的数字同事后端，例如 `http://127.0.0.1:<PORT>/api/v1/internal/wecom`（**端口须与 uvicorn 实际监听一致**；`1fc986c` 的注释说明误用端口会打到错误进程导致 im-auth 404）。
+- **`WECOM_DC_SERVICE_SECRET`**：须与 **`backend/.env` 的 `COPAW_SERVICE_SECRET`（或项目约定的服务密钥）** 一致。
+- **安全**：仓库中的 `.env` 仅作本地示例；**不要将真实密钥提交到版本库**。
+
+---
+
+### 与「IM 会话双向同步」文档的关系
+
+此前「IM 会话双向同步」一节写明 `wecom/channel.py` **被调用、无需修改**。自上述提交起，**企微 channel 已内嵌数字同事 im-auth/clear 与 WS 兜底**，升级 CoPaw 或合并上游时需保留本节行为。
+
+---
+
+### CoPaw 升级检查清单（本功能）
+
+- [ ] `WecomConfig` 是否包含 `dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret`
+- [ ] `BaseChannel` 是否在处理循环的 `finally` 中调用 `_after_agent_round_for_payload_meta`
+- [ ] `WecomChannel` 是否实现 `_dc_platform_wecom_prepare_meta`、覆盖 `_after_agent_round_for_payload_meta`
+- [ ] `from_dict` 是否在 config 为空时回退 **`os.getenv`**
+- [ ] `_send_text_via_frame` 是否支持 **`fallback_chatid`** 且在关键路径传入 **chatid**
+- [ ] 运行环境是否配置 **`WECOM_DC_INTERNAL_BASE`** 与 **`WECOM_DC_SERVICE_SECRET`**（或与 YAML 等价字段）
+- [ ] 验证：合法用户能拉取会话；非法/多账号等返回固定中文；一轮结束后后端临时授权可被清理；WS 断连时仍能收到 Markdown 兜底消息
+
+---
+
+### 相关文件（CoPaw 侧）
+
+```
+CoPaw/
+├── .env                                    # 本地示例：WECOM_DC_*（勿提交密钥）
+├── src/copaw/config/config.py              # WecomConfig 扩展
+├── src/copaw/app/channels/base.py          # 每轮结束 _after_agent_round_for_payload_meta
+└── src/copaw/app/channels/wecom/channel.py # im-auth、clear-im-auth、WS 兜底
+```
+
+**说明：** 同一主题下后端还包含 `internal_wecom` 路由、定时任务 `platform_auth` 字段、前端频道页等，不在此重复展开；CoPaw 侧仅通过 HTTP 调用上述两个 internal 路径并携带约定请求头。
