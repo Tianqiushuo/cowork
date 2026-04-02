@@ -515,7 +515,8 @@ export default function ChatPage() {
       )}
       <div
         className={chatAreaStyles.chatMessagesArea}
-        style={{ flex: 1, minHeight: 0, pointerEvents: isIMSession ? 'none' : 'auto', opacity: isIMSession ? 0.6 : 1 }}
+        data-im-readonly={isIMSession ? 'true' : undefined}
+        style={{ flex: 1, minHeight: 0 }}
       >
         <ErrorBoundary>
           <AgentScopeRuntimeWebUI ref={chatRef} options={options} />

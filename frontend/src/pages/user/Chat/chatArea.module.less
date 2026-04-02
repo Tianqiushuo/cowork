@@ -38,6 +38,12 @@
 
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+
+  /* IM 只读：仅禁用主对话区（消息+输入）；prefix 与 platformChatUiDefaults.theme.prefix 一致 */
+  &[data-im-readonly='true'] :global(.copaw-chat-anywhere-chat) {
+    pointer-events: none;
+    opacity: 0.65;
+  }
 }
 
 :global {
