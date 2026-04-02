@@ -52,7 +52,7 @@ export default function UserLayout() {
     padding: `var(--dc-content-pad-y, 24px) var(--dc-content-pad-x, 24px)`,
     paddingBottom: `calc(var(--dc-content-pad-y, 24px) + var(--dc-safe-bottom, 0px))`,
     background: 'transparent',
-    backgroundImage: 'url(/static/sundray-portal/cowork/20260303/tmpw2z3v2kp_20260303091749.png)',
+    backgroundImage: 'url(https://prm.epass.sundray.com/static/sundray-portal/cowork/20260303/tmpw2z3v2kp_20260303091749.png)',
     backgroundSize: 'cover',
     backgroundPosition: 'center',
     backgroundAttachment: 'fixed',

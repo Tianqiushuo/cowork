@@ -158,7 +158,7 @@ export default function UserReviewsPage() {
       width: 100,
       fixed: 'right',
       render: (_: unknown, r: ReviewRecord) => (
-        <Button type="link" size="small" onClick={() => openDetail(r.id)}>
+        <Button type="link" size="small" className={styles.tableLinkBtn} onClick={() => openDetail(r.id)}>
           查看详情
         </Button>
       ),
@@ -166,16 +166,18 @@ export default function UserReviewsPage() {
   ];
 
   return (
-    <div>
-      <Typography.Title level={3} className="dc-page-title" style={{ paddingBottom: 10 }}>
+    <div className={styles.page}>
+      <Typography.Title level={3} className={`dc-page-title ${styles.title}`}>
         我的审核
       </Typography.Title>
       <Card
+        className={styles.panel}
         styles={{
           body: { padding: isMobile ? 12 : 24 },
         }}
       >
         <Tabs
+          className={styles.tabs}
           activeKey={status}
           onChange={setStatus}
           size={isMobile ? 'small' : 'middle'}
@@ -277,6 +279,7 @@ export default function UserReviewsPage() {
           </Spin>
         ) : (
           <Table
+            className={styles.table}
             rowKey="id"
             columns={columns}
             dataSource={data}
@@ -297,6 +300,7 @@ export default function UserReviewsPage() {
         }}
         width={isMobile ? '100%' : 640}
         styles={{ body: { padding: isMobile ? 12 : 24 } }}
+        classNames={{ body: styles.drawerBody }}
         destroyOnClose
       >
         {detailLoading ? (

@@ -4,8 +4,21 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgb(229 231 235 / 50%);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  border: 1px solid rgb(226 232 240 / 85%);
+  background: linear-gradient(180deg, #fff 0%, #f8fbff 100%);
+  box-shadow:
+    0 1px 2px rgb(2 6 23 / 5%),
+    0 8px 20px -18px rgb(37 99 235 / 45%);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease, transform 0.22s ease;
+}
+
+.card:global(.ant-card-hoverable):hover,
+.card:hover {
+  border-color: rgb(148 163 184 / 45%);
+  box-shadow:
+    0 12px 26px -14px rgb(15 23 42 / 24%),
+    0 10px 22px -20px rgb(59 130 246 / 55%);
+  transform: translateY(-1px);
 }
 
 .card :global(.ant-card-body) {
@@ -26,6 +39,15 @@
   display: flex;
   justify-content: space-between;
   align-items: stretch;
+  position: relative;
+}
+
+.header::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, rgb(255 255 255 / 14%), transparent 45%);
+  pointer-events: none;
 }
 
 .headerLeft {
@@ -39,9 +61,11 @@
 
 .headerTitle {
   color: #fff;
-  font-size: 1.25rem;
+  font-size: 1.3rem;
   font-weight: 700;
   line-height: 1.25;
+  letter-spacing: -0.01em;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 12%));
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
@@ -64,6 +88,7 @@
   line-height: 1.25;
   color: #fff;
   background: rgb(255 255 255 / 20%);
+  backdrop-filter: blur(4px);
   max-width: 100%;
 }
 
@@ -77,6 +102,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 8px 16px -12px rgb(15 23 42 / 55%);
+  background: rgb(255 255 255 / 18%);
 }
 
 .headerIcon {
@@ -101,8 +128,9 @@
 .contentTitle {
   margin: 0;
   font-size: 1rem;
-  font-weight: 700;
-  color: #111827;
+  line-height: 1.35;
+  font-weight: 800;
+  color: #0f172a;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -110,9 +138,9 @@
 
 .desc {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
-  color: #6b7280;
+  color: #64748b;
   min-height: 2.4em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -121,11 +149,12 @@
 }
 
 .dateText {
-  font-size: 12px;
+  font-size: 12.5px;
+  color: #94a3b8;
 }
 
 .footer {
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid rgb(226 232 240 / 75%);
   padding: 8px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -134,14 +163,15 @@
 
 .actionBtn {
   height: 30px !important;
-  font-size: 12px !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
   border-radius: 8px !important;
   color: #475569 !important;
 }
 
 .actionBtn:hover {
-  color: #1e293b !important;
-  background: #f1f5f9 !important;
+  color: #334155 !important;
+  background: rgb(241 245 249 / 92%) !important;
 }
 
 .deleteBtn {
