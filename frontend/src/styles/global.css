@@ -83,3 +83,11 @@ body {
     height: 100dvh;
   }
 }
+
+.dc-page-title {
+  margin: 0 !important;
+  font-size: var(--dc-page-title-fs) !important;
+  line-height: var(--dc-page-title-lh) !important;
+  font-weight: 600 !important;
+  color: #0f172a;
+}
