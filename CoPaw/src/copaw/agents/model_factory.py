@@ -91,6 +91,11 @@ def _format_anthropic_image_block(image_block: dict) -> dict:
     url = source["url"]
     raw_url = _file_url_to_path(url)
 
+    # Handle container paths (/workspace/...) by converting to host paths
+    if raw_url.startswith("/workspace"):
+        from .tools.path_mapper import map_container_to_host_path
+        raw_url = map_container_to_host_path(raw_url)
+
     if os.path.exists(raw_url) and os.path.isfile(raw_url):
         ext = os.path.splitext(raw_url)[1].lower()
         media_type = support_image_extensions.get(ext)
@@ -106,7 +111,7 @@ def _format_anthropic_image_block(image_block: dict) -> dict:
                 },
             }
 
-    parsed_url = urlparse(raw_url)
+    parsed_url = urlparse(url)
     if parsed_url.scheme not in ("", "file"):
         return {
             "type": "image",
@@ -399,7 +404,8 @@ def _create_file_block_support_formatter(
                         )
                         multimodal_data.append((file_path, block))
                     else:
-                        # Delegate other block types to parent class
+                        # Delegate other block types (including image) to parent class
+                        # Parent class with promote_tool_result_images=True will handle image blocks
                         (
                             text,
                             data,

@@ -108,7 +108,22 @@ def _resolve_local_path(
     url: str,
     parsed: urllib.parse.ParseResult,
 ) -> Optional[str]:
-    """Return local file path for file:// or plain path; None for remote."""
+    """Return local file path for file:// or plain path; None for remote.
+
+    Also handles container paths starting with /workspace/ by converting
+    them to host paths.
+    """
+    # Handle container paths (/workspace/...) - convert to host path
+    if url.startswith("/workspace"):
+        from ...agents.tools.path_mapper import map_container_to_host_path
+        try:
+            host_path = map_container_to_host_path(url)
+            if os.path.exists(host_path) and os.path.isfile(host_path):
+                return host_path
+        except (ValueError, FileNotFoundError):
+            pass
+        return None
+
     if parsed.scheme == "file":
         local_path = Path(urllib.request.url2pathname(parsed.path))
         if not local_path.exists():

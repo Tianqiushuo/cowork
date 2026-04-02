@@ -1298,3 +1298,256 @@ CoPaw/
 ```
 
 **说明：** 同一主题下后端还包含 `internal_wecom` 路由、定时任务 `platform_auth` 字段、前端频道页等，不在此重复展开；CoPaw 侧仅通过 HTTP 调用上述两个 internal 路径并携带约定请求头。
+
+---
+
+## 2026-04-02 图片附件处理与路径隐藏适配
+
+### 问题描述
+
+1. **view_image 工具无法读取容器内图片**：Agent 使用 `/workspace/docs/xxx.jpg` 路径调用 `view_image` 时，工具无法找到文件（因为实际文件在宿主机 `/data/workspaces/...`）
+2. **view_image 返回宿主机路径**：返回的 `ImageBlock` 中 `url` 是 `/data/workspaces/...`，暴露宿主机路径
+3. **聊天附件图片处理不流畅**：前端上传图片后，Agent 需要先 `glob_search` 查找，不能直接看到图片
+4. **附件存放目录不一致**：聊天附件放在 `/workspace/media/`，而其他文件在 `/workspace/docs/`
+5. **消息提示暴露宿主机路径**：上传文件后插入的消息文本包含 `/data/workspaces/...`
+
+### 修改文件列表
+
+1. `CoPaw/src/copaw/agents/tools/sandbox_tools.py` — **修改** — `view_image` 支持宿主机路径，返回容器路径
+2. `CoPaw/src/copaw/agents/tools/view_image.py` — **修改** — 支持容器路径映射
+3. `CoPaw/src/copaw/agents/model_factory.py` — **修改** — `_format_anthropic_image_block` 处理容器路径
+4. `CoPaw/src/copaw/app/routers/console.py` — **修改** — 上传接口改为保存到 `docs` 目录，返回容器路径
+5. `CoPaw/src/copaw/agents/utils/file_handling.py` — **修改** — `_resolve_local_path` 处理容器路径
+6. `CoPaw/src/copaw/agents/utils/message_processing.py` — **修改** — 插入的消息使用容器路径
+
+---
+
+### 修改 1：sandbox_tools.py — view_image 支持双路径
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/sandbox_tools.py`
+
+**修改点 1：** `_safe_path` 同时支持容器路径和宿主机路径
+
+```python
+def _safe_path(container_path: str) -> str:
+    """安全地转换容器路径到宿主机路径"""
+    # 如果已经是宿主机路径，直接校验是否在 workspace 目录内
+    if container_path.startswith(workspace_dir_abs):
+        return container_path
+    # 容器路径转换
+    if not container_path.startswith("/workspace"):
+        raise ValueError("Path must start with /workspace")
+    relative = container_path.removeprefix("/workspace/").lstrip("/")
+    host_path = os.path.abspath(os.path.join(workspace_dir, relative))
+    if not host_path.startswith(workspace_dir_abs + os.sep) and host_path != workspace_dir_abs:
+        raise ValueError("Path traversal detected")
+    return host_path
+```
+
+**修改点 2：** `view_image` 返回容器路径给 LLM
+
+```python
+def view_image(path: str):
+    """查看图片 - 宿主机执行"""
+    from agentscope.tool import ToolResponse
+    from agentscope.message import ImageBlock, TextBlock
+
+    try:
+        host_path = _safe_path(path)
+        # 返回给 LLM 的 URL 使用容器路径格式（/workspace/...），不暴露宿主机路径
+        display_path = path if path.startswith("/workspace") else "/workspace/" + os.path.relpath(host_path, workspace_dir_abs)
+        return ToolResponse(content=[
+            ImageBlock(type="image", source={"type": "url", "url": display_path}),
+            TextBlock(type="text", text=f"Image: {os.path.basename(path)}")
+        ])
+    except Exception as e:
+        return ToolResponse(content=[
+            TextBlock(type="text", text=f"Error: {str(e)}")
+        ])
+```
+
+---
+
+### 修改 2：view_image.py — 支持容器路径映射
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/view_image.py`
+
+```python
+from .path_mapper import map_container_to_host_path
+
+async def view_image(image_path: str) -> ToolResponse:
+    # ... 原有代码 ...
+    
+    # 获取当前工作区目录
+    workspace_dir_path = get_current_workspace_dir()
+    if workspace_dir_path:
+        workspace_dir = str(workspace_dir_path)
+    else:
+        workspace_dir = str(WORKING_DIR)
+    workspace_dir_abs = os.path.abspath(workspace_dir)
+
+    # 如果路径不存在，可能是容器路径，尝试转换为宿主机路径
+    if not resolved.exists():
+        if image_path.startswith("/workspace"):
+            host_path = map_container_to_host_path(image_path)
+            resolved = Path(host_path)
+
+    # ... 原有代码 ...
+    
+    # 返回给 Agent 的显示路径（使用容器路径格式，不暴露宿主机路径）
+    display_path = str(resolved)
+    if display_path.startswith(workspace_dir_abs):
+        display_path = "/workspace/" + os.path.relpath(display_path, workspace_dir_abs)
+
+    return ToolResponse(
+        content=[
+            ImageBlock(
+                type="image",
+                source={"type": "url", "url": str(resolved)},
+            ),
+            TextBlock(
+                type="text",
+                text=f"Image loaded: {os.path.basename(display_path)}",
+            ),
+        ],
+    )
+```
+
+---
+
+### 修改 3：model_factory.py — 处理容器路径的 ImageBlock
+
+**文件路径：** `CoPaw/src/copaw/agents/model_factory.py`
+
+**修改：** `_format_anthropic_image_block` 支持容器路径
+
+```python
+def _format_anthropic_image_block(image_block: dict) -> dict:
+    # ... 原有代码 ...
+    
+    url = source["url"]
+    raw_url = _file_url_to_path(url)
+
+    # Handle container paths (/workspace/...) by converting to host paths
+    if raw_url.startswith("/workspace"):
+        from .tools.path_mapper import map_container_to_host_path
+        raw_url = map_container_to_host_path(raw_url)
+
+    if os.path.exists(raw_url) and os.path.isfile(raw_url):
+        # ... 转为 base64 ...
+```
+
+---
+
+### 修改 4：console.py — 上传接口改为 docs 目录
+
+**文件路径：** `CoPaw/src/copaw/app/routers/console.py`
+
+```python
+@router.post("/upload", response_model=dict, summary="Upload file for chat")
+async def post_console_upload(
+    request: Request,
+    file: UploadFile = File(..., description="File to attach"),
+) -> dict:
+    """Save chat attachments to workspace/docs directory."""
+
+    workspace = await get_agent_for_request(request)
+
+    # Use docs directory for chat attachments
+    docs_dir = Path(workspace.workspace_dir) / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    
+    # ... 保存文件 ...
+    
+    # 返回相对于 workspace 的路径，格式为 /workspace/docs/xxx.jpg
+    workspace_dir = Path(workspace.workspace_dir).resolve()
+    try:
+        relative_path = path.relative_to(workspace_dir)
+        display_url = f"/workspace/{relative_path}"
+    except ValueError:
+        display_url = str(path)
+
+    return {
+        "url": display_url,
+        "file_name": safe_name,
+        "size": len(data),
+    }
+```
+
+---
+
+### 修改 5：file_handling.py — 解析本地路径支持容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/utils/file_handling.py`
+
+```python
+def _resolve_local_path(
+    url: str,
+    parsed: urllib.parse.ParseResult,
+) -> Optional[str]:
+    """Return local file path for file:// or plain path; None for remote.
+
+    Also handles container paths starting with /workspace/ by converting
+    them to host paths.
+    """
+    # Handle container paths (/workspace/...) - convert to host path
+    if url.startswith("/workspace"):
+        from ...agents.tools.path_mapper import map_container_to_host_path
+        try:
+            host_path = map_container_to_host_path(url)
+            if os.path.exists(host_path) and os.path.isfile(host_path):
+                return host_path
+        except (ValueError, FileNotFoundError):
+            pass
+        return None
+
+    # ... 原有代码 ...
+```
+
+---
+
+### 修改 6：message_processing.py — 消息使用容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/utils/message_processing.py`
+
+```python
+if downloaded_files:
+    lang = load_config().agents.language
+    for i, local_path in reversed(downloaded_files):
+        # Convert host path to container path for display
+        from ...agents.tools.path_mapper import map_host_to_container_path
+        display_path = map_host_to_container_path(local_path)
+        text = (
+            f"用户上传文件，已经下载到 {display_path}"
+            if lang == "zh"
+            else f"User uploaded a file, downloaded to {display_path}"
+        )
+        text_block = {"type": "text", "text": text}
+        message.content.insert(i + 1, text_block)
+```
+
+---
+
+### CoPaw 升级检查清单
+
+- [ ] `sandbox_tools.py` 的 `_safe_path` 是否支持宿主机路径
+- [ ] `sandbox_tools.py` 的 `view_image` 是否返回容器路径
+- [ ] `view_image.py` 是否导入 `map_container_to_host_path`
+- [ ] `model_factory.py` 的 `_format_anthropic_image_block` 是否处理 `/workspace` 前缀
+- [ ] `console.py` 的上传接口是否保存到 `docs` 目录
+- [ ] `file_handling.py` 的 `_resolve_local_path` 是否处理 `/workspace` 前缀
+- [ ] `message_processing.py` 插入的消息是否使用容器路径
+- [ ] 测试上传图片后 Agent 能否直接查看（无需 glob_search）
+- [ ] 测试 `view_image` 返回的路径是否为 `/workspace/...` 格式
+
+---
+
+### 历史记录
+
+- **2026-04-02**：图片附件处理与路径隐藏适配
+  - `sandbox_tools.py`：`view_image` 支持宿主机路径，返回容器路径给 LLM
+  - `view_image.py`：支持容器路径映射
+  - `model_factory.py`：`_format_anthropic_image_block` 处理容器路径
+  - `console.py`：上传接口改为保存到 `docs` 目录，返回容器路径
+  - `file_handling.py`：`_resolve_local_path` 处理容器路径
+  - `message_processing.py`：插入的消息使用容器路径，不暴露宿主机路径

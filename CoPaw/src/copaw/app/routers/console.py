@@ -176,17 +176,13 @@ async def post_console_upload(
     request: Request,
     file: UploadFile = File(..., description="File to attach"),
 ) -> dict:
-    """Save to console channel media_dir."""
+    """Save chat attachments to workspace/docs directory."""
 
     workspace = await get_agent_for_request(request)
-    console_channel = await workspace.channel_manager.get_channel("console")
-    if console_channel is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Channel Console not found",
-        )
-    media_dir = console_channel.media_dir
-    media_dir.mkdir(parents=True, exist_ok=True)
+
+    # Use docs directory for chat attachments
+    docs_dir = Path(workspace.workspace_dir) / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
     data = await file.read()
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
@@ -197,10 +193,21 @@ async def post_console_upload(
     safe_name = _safe_filename(file.filename or "file")
     stored_name = f"{uuid.uuid4().hex}_{safe_name}"
 
-    path = (media_dir / stored_name).resolve()
+    path = (docs_dir / stored_name).resolve()
     path.write_bytes(data)
+
+    # 返回相对于 workspace 的路径，格式为 /workspace/media/xxx.jpg
+    # 这样 view_image 工具可以正确识别并转换为宿主机路径
+    workspace_dir = Path(workspace.workspace_dir).resolve()
+    try:
+        relative_path = path.relative_to(workspace_dir)
+        display_url = f"/workspace/{relative_path}"
+    except ValueError:
+        # 如果 path 不在 workspace_dir 下，使用原路径
+        display_url = str(path)
+
     return {
-        "url": path,
+        "url": display_url,
         "file_name": safe_name,
         "size": len(data),
     }

@@ -421,10 +421,13 @@ async def process_file_and_media_blocks_in_message(msg) -> None:
         if downloaded_files:
             lang = load_config().agents.language
             for i, local_path in reversed(downloaded_files):
+                # Convert host path to container path for display
+                from ...agents.tools.path_mapper import map_host_to_container_path
+                display_path = map_host_to_container_path(local_path)
                 text = (
-                    f"用户上传文件，已经下载到 {local_path}"
+                    f"用户上传文件，已经下载到 {display_path}"
                     if lang == "zh"
-                    else f"User uploaded a file, downloaded to {local_path}"
+                    else f"User uploaded a file, downloaded to {display_path}"
                 )
                 text_block = {"type": "text", "text": text}
                 message.content.insert(i + 1, text_block)

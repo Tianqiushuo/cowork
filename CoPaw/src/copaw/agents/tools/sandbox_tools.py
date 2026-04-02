@@ -34,6 +34,10 @@ def create_sandbox_tools(sandbox):
 
     def _safe_path(container_path: str) -> str:
         """安全地转换容器路径到宿主机路径"""
+        # 如果已经是宿主机路径，直接校验是否在 workspace 目录内
+        if container_path.startswith(workspace_dir_abs):
+            return container_path
+        # 容器路径转换
         if not container_path.startswith("/workspace"):
             raise ValueError("Path must start with /workspace")
         relative = container_path.removeprefix("/workspace/").lstrip("/")
@@ -58,8 +62,11 @@ def create_sandbox_tools(sandbox):
 
         try:
             host_path = _safe_path(path)
+            # 返回给 LLM 的 URL 使用容器路径格式（/workspace/...），不暴露宿主机路径
+            # model_factory.py 中的 _format_anthropic_image_block 会处理这个路径
+            display_path = path if path.startswith("/workspace") else "/workspace/" + os.path.relpath(host_path, workspace_dir_abs)
             return ToolResponse(content=[
-                ImageBlock(type="image", source={"type": "url", "url": host_path}),
+                ImageBlock(type="image", source={"type": "url", "url": display_path}),
                 TextBlock(type="text", text=f"Image: {os.path.basename(path)}")
             ])
         except Exception as e:

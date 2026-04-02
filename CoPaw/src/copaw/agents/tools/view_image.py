@@ -9,6 +9,8 @@ from pathlib import Path
 from agentscope.message import ImageBlock, TextBlock
 from agentscope.tool import ToolResponse
 
+from .path_mapper import map_container_to_host_path
+
 _IMAGE_EXTENSIONS = {
     ".png",
     ".jpg",
@@ -29,7 +31,8 @@ async def view_image(image_path: str) -> ToolResponse:
 
     Args:
         image_path (`str`):
-            Path to the image file to view.
+            Path to the image file to view. Supports container paths
+            starting with /workspace/.
 
     Returns:
         `ToolResponse`:
@@ -40,7 +43,10 @@ async def view_image(image_path: str) -> ToolResponse:
         "NFC",
         os.path.expanduser(image_path),
     )
-    resolved = Path(image_path).resolve()
+
+    # Convert container path to host path (same logic as read_file)
+    host_path = map_container_to_host_path(image_path)
+    resolved = Path(host_path).resolve()
 
     if not resolved.exists() or not resolved.is_file():
         return ToolResponse(
