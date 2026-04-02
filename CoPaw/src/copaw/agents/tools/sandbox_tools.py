@@ -1,9 +1,20 @@
-"""沙盒工具包装器 - 所有工具都在容器内执行"""
+"""沙盒工具包装器 - 部分工具在宿主机执行"""
 import httpx
+import os
 from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
 
 def create_sandbox_tools(sandbox):
-    """创建所有沙盒工具 - 直接调用 HTTP 端点"""
+    """创建所有沙盒工具"""
+    from copaw.config.context import get_current_workspace_dir
+    from copaw.constant import WORKING_DIR
+
+    # 获取工作区路径
+    workspace_dir_path = get_current_workspace_dir()
+    if workspace_dir_path:
+        workspace_dir = str(workspace_dir_path)
+    else:
+        workspace_dir = str(WORKING_DIR)
+    workspace_dir_abs = os.path.abspath(workspace_dir)
 
     # 获取沙盒容器的 HTTP 客户端
     info = sandbox.get_info()
@@ -21,67 +32,114 @@ def create_sandbox_tools(sandbox):
             response.raise_for_status()
             return response.json()
 
+    def _safe_path(container_path: str) -> str:
+        """安全地转换容器路径到宿主机路径"""
+        if not container_path.startswith("/workspace"):
+            raise ValueError("Path must start with /workspace")
+        relative = container_path.removeprefix("/workspace/").lstrip("/")
+        host_path = os.path.abspath(os.path.join(workspace_dir, relative))
+        if not host_path.startswith(workspace_dir_abs + os.sep) and host_path != workspace_dir_abs:
+            raise ValueError("Path traversal detected")
+        return host_path
+
     def read_file(path: str) -> dict:
-        """读取文件"""
-        return _call_tool_endpoint("read_file", {"path": path})
-
-    def write_file(path: str, content: str) -> dict:
-        """写入文件"""
-        return _call_tool_endpoint("write_file", {"path": path, "content": content})
-
-    def append_file(path: str, content: str) -> dict:
-        """追加文件"""
-        return _call_tool_endpoint("append_file", {"path": path, "content": content})
-
-    def glob_search(pattern: str, path: str = "/workspace") -> dict:
-        """文件名搜索"""
-        return _call_tool_endpoint("glob_search", {"pattern": pattern, "path": path})
-
-    def grep_search(pattern: str, path: str = "/workspace", context_lines: int = 0) -> dict:
-        """文件内容搜索"""
-        return _call_tool_endpoint("grep_search", {"pattern": pattern, "path": path, "context_lines": context_lines})
+        """读取文件 - 宿主机执行"""
+        try:
+            host_path = _safe_path(path)
+            with open(host_path, 'r', encoding='utf-8') as f:
+                return {"content": [{"type": "text", "text": f.read()}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 
     def view_image(path: str):
-        """查看图片 - 处理 base64 source"""
+        """查看图片 - 宿主机执行"""
         from agentscope.tool import ToolResponse
         from agentscope.message import ImageBlock, TextBlock
 
-        # 调用容器端点
-        result = _call_tool_endpoint("view_image", {"path": path})
+        try:
+            host_path = _safe_path(path)
+            return ToolResponse(content=[
+                ImageBlock(type="image", source={"type": "url", "url": host_path}),
+                TextBlock(type="text", text=f"Image: {os.path.basename(path)}")
+            ])
+        except Exception as e:
+            return ToolResponse(content=[
+                TextBlock(type="text", text=f"Error: {str(e)}")
+            ])
 
-        # 手动构造 ToolResponse
-        content = []
-        for block in result.get("content", []):
-            if block.get("type") == "image":
-                source = block.get("source", {})
-                if source.get("type") == "base64":
-                    # 转换为 AgentScope 的 Base64Source 格式
-                    from agentscope.message import Base64Source
-                    content.append(ImageBlock(
-                        type="image",
-                        source=Base64Source(
-                            type="base64",
-                            media_type=source.get("media_type", "image/png"),
-                            data=source.get("data", "")
-                        )
-                    ))
-                else:
-                    content.append(ImageBlock(**block))
-            elif block.get("type") == "text":
-                content.append(TextBlock(**block))
+    def glob_search(pattern: str, path: str = "/workspace") -> dict:
+        """文件名搜索 - 宿主机执行"""
+        import glob
+        try:
+            host_path = _safe_path(path)
+            search_pattern = os.path.join(host_path, pattern)
+            matches = glob.glob(search_pattern, recursive=True)
+            # 转换回容器路径格式
+            container_matches = [
+                m.replace(workspace_dir, "/workspace") for m in matches
+            ]
+            return {"content": [{"type": "text", "text": "\n".join(container_matches)}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 
-        return ToolResponse(content=content)
+    def grep_search(pattern: str, path: str = "/workspace", context_lines: int = 0) -> dict:
+        """文件内容搜索 - 宿主机执行"""
+        import subprocess
+        try:
+            host_path = _safe_path(path)
+            cmd = ["grep", "-r", "-n"]
+            if context_lines > 0:
+                cmd.extend(["-C", str(context_lines)])
+            cmd.extend([pattern, host_path])
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            output = result.stdout if result.stdout else "No matches found"
+            # 转换回容器路径格式
+            output = output.replace(workspace_dir, "/workspace")
+            return {"content": [{"type": "text", "text": output}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
+
+
+    def write_file(path: str, content: str) -> dict:
+        """写入文件 - 宿主机执行"""
+        try:
+            host_path = _safe_path(path)
+            os.makedirs(os.path.dirname(host_path), exist_ok=True)
+            with open(host_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+            return {"content": [{"type": "text", "text": f"File written: {path}"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
+
+    def append_file(path: str, content: str) -> dict:
+        """追加文件 - 宿主机执行"""
+        try:
+            host_path = _safe_path(path)
+            os.makedirs(os.path.dirname(host_path), exist_ok=True)
+            with open(host_path, 'a', encoding='utf-8') as f:
+                f.write(content)
+            return {"content": [{"type": "text", "text": f"Content appended: {path}"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 
     def get_current_time() -> dict:
-        """获取当前时间"""
-        return _call_tool_endpoint("get_current_time", {})
+        """获取当前时间 - 宿主机执行"""
+        from datetime import datetime
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return {"content": [{"type": "text", "text": now}]}
 
     def send_file_to_user(file_path: str) -> dict:
-        """发送文件给用户"""
-        return _call_tool_endpoint("send_file_to_user", {"file_path": file_path})
+        """发送文件给用户 - 宿主机执行"""
+        try:
+            host_path = _safe_path(file_path)
+            if not os.path.exists(host_path):
+                return {"content": [{"type": "text", "text": f"Error: File not found: {file_path}"}]}
+            return {"content": [{"type": "text", "text": f"File ready to send: {file_path}"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
 
     def browser_use(action: str, **kwargs) -> dict:
-        """浏览器自动化"""
+        """浏览器自动化 - 容器执行"""
         return _call_tool_endpoint("browser_use", {"action": action, **kwargs})
 
     return {
@@ -90,7 +148,7 @@ def create_sandbox_tools(sandbox):
         'append_file': sandbox_tool_adapter(append_file),
         'glob_search': sandbox_tool_adapter(glob_search),
         'grep_search': sandbox_tool_adapter(grep_search),
-        'view_image': view_image,  # 不使用 adapter
+        'view_image': view_image,
         'get_current_time': sandbox_tool_adapter(get_current_time),
         'send_file_to_user': sandbox_tool_adapter(send_file_to_user),
         'browser_use': sandbox_tool_adapter(browser_use),

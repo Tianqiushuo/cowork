@@ -340,8 +340,9 @@ class AgentRunner(Runner):
         self._sandbox_last_activity = time.time()
 
         # Set sandbox in context so shell tools can use it.
-        from ...config.context import set_current_sandbox
+        from ...config.context import set_current_sandbox, set_current_workspace_dir
         set_current_sandbox(self._sandbox)
+        set_current_workspace_dir(self.workspace_dir)
 
         logger.debug(
             f"AgentRunner.query_handler called: agent_id={self.agent_id}, "

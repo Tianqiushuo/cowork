@@ -24,12 +24,21 @@ def _resolve_file_path(file_path: str) -> str:
     """Resolve file path: use absolute path as-is,
     resolve relative path from current workspace or WORKING_DIR.
 
+    Handles container paths (starting with /workspace/) by converting
+    them to host paths.
+
     Args:
-        file_path: The input file path (absolute or relative).
+        file_path: The input file path (absolute, relative, or container path).
 
     Returns:
         The resolved absolute file path as string.
     """
+    from .path_mapper import map_container_to_host_path
+
+    # Handle container paths (/workspace/...)
+    if str(file_path).startswith("/workspace"):
+        return map_container_to_host_path(file_path)
+
     path = Path(file_path).expanduser()
     if path.is_absolute():
         return str(path)

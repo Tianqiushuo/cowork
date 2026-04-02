@@ -266,6 +266,11 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
                         e,
                     )
 
+        # Override skill template to hide absolute paths
+        toolkit._agent_skill_template = """## {name}
+{description}
+See workspace/skills/{name}/SKILL.md"""
+
     def _build_sys_prompt(self) -> str:
         """Build system prompt from working dir files and env context.
 

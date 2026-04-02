@@ -38,7 +38,17 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_output_path(path: str) -> str:
-    """Resolve relative output paths under workspace_dir/browser/."""
+    """Resolve relative output paths under workspace_dir/browser/.
+
+    Handles container paths (starting with /workspace/) by converting
+    them to host paths.
+    """
+    from .path_mapper import map_container_to_host_path
+
+    # Handle container paths
+    if str(path).startswith("/workspace"):
+        return map_container_to_host_path(path)
+
     if Path(path).is_absolute():
         return path
     base_dir = (get_current_workspace_dir() or WORKING_DIR) / "browser"

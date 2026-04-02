@@ -898,3 +898,253 @@ agentscope_runtime (pip 包)
 ## 联系方式
 
 如有疑问，请联系系统管理员。
+
+---
+
+## 2026-04-02 CoPaw 升级适配 - 路径映射与工具宿主机执行
+
+### 问题描述
+
+CoPaw 升级后出现三个问题：
+1. `sandbox_tools.py` 硬编码了 `/root/cowork-sundray/workspaces/default`，破坏了 user+agent 对应独立 workspace 的隔离设计
+2. 内置工具默认使用宿主机路径，但 Agent 传入容器路径（`/workspace/...`），导致文件找不到
+3. `write_file`、`append_file`、`get_current_time`、`send_file_to_user` 调用容器内 HTTP 端点返回 404（容器内无这些端点）
+
+### 修改文件列表
+
+1. `CoPaw/src/copaw/agents/tools/path_mapper.py` — **新增** — 统一路径映射函数
+2. `CoPaw/src/copaw/agents/tools/sandbox_tools.py` — **修改** — 移除 default 硬编码，工具改为宿主机执行
+3. `CoPaw/src/copaw/agents/tools/file_io.py` — **修改** — `_resolve_file_path()` 支持容器路径
+4. `CoPaw/src/copaw/agents/tools/file_search.py` — **修改** — `_resolve_search_root()` 支持容器路径
+5. `CoPaw/src/copaw/agents/tools/shell.py` — **修改** — `cwd` 参数支持容器路径
+6. `CoPaw/src/copaw/agents/tools/browser_control.py` — **修改** — `_resolve_output_path()` 支持容器路径
+7. `CoPaw/src/copaw/app/runner/runner.py` — **修改** — `query_handler` 中设置 workspace_dir context
+
+---
+
+### 修改 1：path_mapper.py（新增文件）
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/path_mapper.py`
+
+**功能：** 统一的容器路径 ↔ 宿主机路径转换，含路径遍历防护
+
+```python
+def map_container_to_host_path(container_path: str) -> str:
+    """将容器路径转换为宿主机路径"""
+    path = Path(container_path).expanduser()
+
+    # 绝对路径且不是 /workspace，直接返回
+    if path.is_absolute() and not str(path).startswith("/workspace"):
+        return str(path)
+
+    workspace_dir = get_current_workspace_dir() or WORKING_DIR
+    workspace_dir_abs = Path(workspace_dir).resolve()
+
+    if str(path).startswith("/workspace"):
+        relative = str(path).removeprefix("/workspace").lstrip("/")
+        host_path = (workspace_dir_abs / relative).resolve()
+    else:
+        host_path = (workspace_dir_abs / path).resolve()
+
+    # 防止路径遍历
+    try:
+        host_path.relative_to(workspace_dir_abs)
+    except ValueError:
+        raise ValueError(f"Path traversal detected: {container_path}")
+
+    return str(host_path)
+
+def map_host_to_container_path(host_path: str) -> str:
+    """将宿主机路径转换为容器路径"""
+    workspace_dir = get_current_workspace_dir() or WORKING_DIR
+    workspace_dir_abs = Path(workspace_dir).resolve()
+    host_path_abs = Path(host_path).resolve()
+    try:
+        relative = host_path_abs.relative_to(workspace_dir_abs)
+        return f"/workspace/{relative}"
+    except ValueError:
+        return str(host_path_abs)
+```
+
+---
+
+### 修改 2：sandbox_tools.py — 移除 default 硬编码 + 工具改宿主机执行
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/sandbox_tools.py`
+
+**修改点 1：** 移除 default 目录硬编码
+
+```python
+# 修改前
+workspace_dir = "/root/cowork-sundray/workspaces/default"
+
+# 修改后
+from copaw.constant import WORKING_DIR
+workspace_dir = str(WORKING_DIR)
+```
+
+**修改点 2：** `write_file`、`append_file`、`get_current_time`、`send_file_to_user` 从调用容器 HTTP 端点改为宿主机直接执行
+
+```python
+# 修改前（会 404）
+def write_file(path: str, content: str) -> dict:
+    return _call_tool_endpoint("write_file", {"path": path, "content": content})
+
+# 修改后
+def write_file(path: str, content: str) -> dict:
+    """写入文件 - 宿主机执行"""
+    try:
+        host_path = _safe_path(path)
+        os.makedirs(os.path.dirname(host_path), exist_ok=True)
+        with open(host_path, 'w', encoding='utf-8') as f:
+            f.write(content)
+        return {"content": [{"type": "text", "text": f"File written: {path}"}]}
+    except Exception as e:
+        return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
+
+def append_file(path: str, content: str) -> dict:
+    """追加文件 - 宿主机执行"""
+    try:
+        host_path = _safe_path(path)
+        os.makedirs(os.path.dirname(host_path), exist_ok=True)
+        with open(host_path, 'a', encoding='utf-8') as f:
+            f.write(content)
+        return {"content": [{"type": "text", "text": f"Content appended: {path}"}]}
+    except Exception as e:
+        return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
+
+def get_current_time() -> dict:
+    """获取当前时间 - 宿主机执行"""
+    from datetime import datetime
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return {"content": [{"type": "text", "text": now}]}
+
+def send_file_to_user(file_path: str) -> dict:
+    """发送文件给用户 - 宿主机执行"""
+    try:
+        host_path = _safe_path(file_path)
+        if not os.path.exists(host_path):
+            return {"content": [{"type": "text", "text": f"Error: File not found: {file_path}"}]}
+        return {"content": [{"type": "text", "text": f"File ready to send: {file_path}"}]}
+    except Exception as e:
+        return {"content": [{"type": "text", "text": f"Error: {str(e)}"}]}
+```
+
+---
+
+### 修改 3：file_io.py — `_resolve_file_path()` 支持容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/file_io.py`
+
+```python
+def _resolve_file_path(file_path: str) -> str:
+    from .path_mapper import map_container_to_host_path
+
+    # 处理容器路径 (/workspace/...)
+    if str(file_path).startswith("/workspace"):
+        return map_container_to_host_path(file_path)
+
+    path = Path(file_path).expanduser()
+    if path.is_absolute():
+        return str(path)
+    else:
+        workspace_dir = get_current_workspace_dir() or WORKING_DIR
+        return str(workspace_dir / file_path)
+```
+
+---
+
+### 修改 4：file_search.py — `_resolve_search_root()` 支持容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/file_search.py`
+
+```python
+def _resolve_search_root(path, require_dir=False):
+    if path:
+        resolved_path = _resolve_file_path(path)  # 已支持容器路径
+        search_root = Path(resolved_path)
+    else:
+        search_root = get_current_workspace_dir() or WORKING_DIR
+    # ... 原有验证逻辑
+```
+
+---
+
+### 修改 5：shell.py — `cwd` 参数支持容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/shell.py`
+
+```python
+if cwd is not None:
+    from .path_mapper import map_container_to_host_path
+    if str(cwd).startswith("/workspace"):
+        working_dir = Path(map_container_to_host_path(str(cwd)))
+    else:
+        working_dir = cwd
+else:
+    working_dir = get_current_workspace_dir() or WORKING_DIR
+```
+
+---
+
+### 修改 6：browser_control.py — `_resolve_output_path()` 支持容器路径
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/browser_control.py`
+
+```python
+def _resolve_output_path(path: str) -> str:
+    from .path_mapper import map_container_to_host_path
+
+    if str(path).startswith("/workspace"):
+        return map_container_to_host_path(path)
+
+    if Path(path).is_absolute():
+        return path
+    base_dir = (get_current_workspace_dir() or WORKING_DIR) / "browser"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return str(base_dir / path)
+```
+
+---
+
+### 修改 7：runner.py — 设置 workspace_dir context
+
+**文件路径：** `CoPaw/src/copaw/app/runner/runner.py`
+
+**位置：** `query_handler()` 方法开头
+
+```python
+from ...config.context import set_current_sandbox, set_current_workspace_dir
+set_current_sandbox(self._sandbox)
+set_current_workspace_dir(self.workspace_dir)  # 新增这行
+```
+
+**作用：** 确保 `get_current_workspace_dir()` 在工具函数中返回正确的工作区路径（如 `/data/workspace/1/49`），而不是 None。
+
+---
+
+### CoPaw 升级检查清单
+
+- [ ] 检查 `sandbox_tools.py` 是否有 default 目录硬编码
+- [ ] 检查 `sandbox_tools.py` 中 `write_file`、`append_file`、`get_current_time`、`send_file_to_user` 是否调用了不存在的 HTTP 端点
+- [ ] 检查 `path_mapper.py` 是否存在
+- [ ] 检查 `file_io.py` 的 `_resolve_file_path()` 是否处理 `/workspace` 前缀
+- [ ] 检查 `runner.py` 的 `query_handler()` 是否调用了 `set_current_workspace_dir()`
+- [ ] 测试 `read_file`、`write_file` 等工具是否能正确操作文件
+
+---
+
+### 历史记录
+
+- **2026-04-02**：CoPaw 升级适配
+  - 新增 `path_mapper.py` 路径映射模块
+  - 移除 `sandbox_tools.py` 中 default 目录硬编码
+  - 将 `write_file`、`append_file`、`get_current_time`、`send_file_to_user` 改为宿主机执行
+  - 所有内置工具集成容器路径映射
+  - `runner.py` 添加 `set_current_workspace_dir()` 调用
+
+- **2026-04-02**：隐藏 Skills 路径信息
+  - 修改文件：`CoPaw/src/copaw/agents/react_agent.py`
+  - 位置：`_register_skills()` 方法末尾
+  - 修改内容：覆盖 `toolkit._agent_skill_template`，将绝对路径改为相对路径
+  - 效果：Agent 看到 `workspace/skills/{name}/SKILL.md` 而不是 `/data/workspaces/1/29/skills/{name}/SKILL.md`

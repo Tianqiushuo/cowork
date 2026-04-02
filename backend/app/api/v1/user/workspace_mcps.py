@@ -5,7 +5,7 @@ from datetime import datetime
 from app.database import get_db
 from app.deps import get_current_user, Principal
 from app.models import BusinessWorkspace, InstanceMcpBinding, Mcp
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import NotFoundException, ForbiddenException
 
 router = APIRouter(tags=["user-workspace-mcps"])
 
@@ -66,8 +66,6 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
     mcp = mcp_result.scalar_one_or_none()
     if not mcp:
         raise NotFoundException("MCP 不存在")
-
-    # Sync to CoPaw
     copaw = request.app.state.copaw_client
     if mcp.config:
         # 提取正确的 MCP 配置格式

@@ -139,11 +139,11 @@ def _resolve_search_root(
 
     Returns a ``Path`` on success or a ``ToolResponse`` error.
     """
-    search_root = (
-        Path(_resolve_file_path(path))
-        if path
-        else (get_current_workspace_dir() or WORKING_DIR)
-    )
+    if path:
+        resolved_path = _resolve_file_path(path)
+        search_root = Path(resolved_path)
+    else:
+        search_root = get_current_workspace_dir() or WORKING_DIR
     try:
         exists = search_root.exists()
     except OSError as e:

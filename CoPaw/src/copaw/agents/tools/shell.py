@@ -268,7 +268,12 @@ async def execute_shell_command(
 
     # Use current workspace_dir from context, fallback to WORKING_DIR
     if cwd is not None:
-        working_dir = cwd
+        from .path_mapper import map_container_to_host_path
+        # Handle container paths
+        if str(cwd).startswith("/workspace"):
+            working_dir = Path(map_container_to_host_path(str(cwd)))
+        else:
+            working_dir = cwd
     else:
         working_dir = get_current_workspace_dir() or WORKING_DIR
 

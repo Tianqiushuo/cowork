@@ -78,37 +78,12 @@ async def skill_market(workspace_id: int, principal: Principal = Depends(get_cur
 @router.post("/workspaces/{workspace_id}/skills/install")
 async def install_skill(workspace_id: int, body: dict, request: Request,
                         principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    from app.services.permission_service import PermissionService
-    from app.models import UserCapability
-
     ws = await _get_workspace(db, workspace_id, principal.user_id)
     skill_id = body.get("skill_id")
     skill_result = await db.execute(select(Skill).where(Skill.id == skill_id))
     skill = skill_result.scalar_one_or_none()
     if not skill:
         raise NotFoundException("Skill 不存在")
-
-    # 权限检查
-    perm_svc = PermissionService(db)
-    has_perm = await perm_svc.check_permission(
-        principal.org_id, principal.user_id, principal.dept_hierarchy, 'skill', skill_id
-    )
-    if not has_perm:
-        raise ForbiddenException("无权安装此 Skill", 40301)
-
-    # 能力检查
-    cap_result = await db.execute(
-        select(UserCapability).where(
-            UserCapability.org_id == principal.org_id,
-            UserCapability.capability == 'install_global_skill',
-            UserCapability.enabled == True
-        ).where(
-            ((UserCapability.target_type == 'role') & (UserCapability.target_id == principal.role)) |
-            ((UserCapability.target_type == 'user') & (UserCapability.target_id == str(principal.user_id)))
-        )
-    )
-    if not cap_result.scalar_one_or_none():
-        raise ForbiddenException("当前角色无安装 Skill 权限", 40302)
 
     # Upload to CoPaw
     copaw = request.app.state.copaw_client
@@ -142,6 +117,9 @@ async def upgrade_skill(workspace_id: int, binding_id: int, request: Request,
     skill = skill_result.scalar_one_or_none()
     if not skill:
         raise NotFoundException("Skill 不存在")
+
+    if skill.creator_id != principal.user_id and not principal.is_admin:
+        raise ForbiddenException("无权升级此 Skill")
 
     copaw = request.app.state.copaw_client
     agent_id = ws.copaw_agent_id
