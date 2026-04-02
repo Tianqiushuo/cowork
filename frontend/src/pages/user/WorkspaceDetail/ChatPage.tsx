@@ -2,9 +2,10 @@
  * 工作区内聊天页 — 复用现有 Chat 逻辑，适配 WorkspaceLayout context
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { message, Space, Button } from 'antd';
-import { FolderOutlined } from '@ant-design/icons';
+import { useNavigate, useOutletContext } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { message, Space } from 'antd';
+import { SparkCopyLine } from '@agentscope-ai/icons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
   AgentScopeRuntimeWebUI,
@@ -23,6 +24,17 @@ import { PlatformSessionApi } from '@/pages/user/Chat/sessionApi';
 import { ModelSelector } from '@/layouts/ChatLayout';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 import { FileManagerDrawer } from '@/components/FileManagerDrawer';
+import { PlatformChatHeaderActions } from '@/components/PlatformChatHeaderActions';
+import { PlatformChatMobileLeftHeader } from '@/components/PlatformChatMobileLeftHeader';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import {
+  getPlatformChatUiDefaults,
+  makeReplaceMediaURL,
+  mergeWelcomeWithWorkspace,
+  mergeChatLeftHeaderTitle,
+} from '@/pages/user/Chat/platformChatUiDefaults';
+import { copyText, extractCopyableText, type CopyableResponse } from '@/pages/user/Chat/chatCopyUtils';
+import chatAreaStyles from '@/pages/user/Chat/chatArea.module.less';
 
 interface CustomWindow extends Window {
   currentSessionId?: string;
@@ -68,12 +80,18 @@ function getStreamingAssistantId(messages: IAgentScopeRuntimeWebUIMessage[]): st
 }
 
 export default function WorkspaceChatPage() {
-  const { workspaceId } = useOutletContext<WorkspaceContext>();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { workspaceId, workspace, toggleWorkspaceSider } = useOutletContext<WorkspaceContext>();
   const chatRef = useRef<IAgentScopeRuntimeWebUIRef>(null);
+  const uiDefaults = useMemo(() => getPlatformChatUiDefaults(t), [t]);
+  const welcome = useMemo(() => mergeWelcomeWithWorkspace(t, workspace), [t, workspace]);
+  const leftHeaderTitle = useMemo(() => mergeChatLeftHeaderTitle(t, workspace), [t, workspace]);
   const currentPlatformIdRef = useRef<number | null>(null);
   const sessionIdMap = useRef<Map<string, number>>(new Map());
   const sessionApi = useMemo(() => new PlatformSessionApi(workspaceId), [workspaceId]);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
+  const openFileDrawer = useCallback(() => setFileDrawerOpen(true), []);
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -155,6 +173,20 @@ export default function WorkspaceChatPage() {
     [persistSessionMessages],
   );
 
+  const copyResponse = useCallback(
+    async (response: CopyableResponse) => {
+      try {
+        await copyText(extractCopyableText(response));
+        message.success(t('chat.copied'));
+      } catch {
+        message.error(t('chat.copy_failed'));
+      }
+    },
+    [t],
+  );
+
+  const replaceMediaURL = useMemo(() => makeReplaceMediaURL(workspaceId), [workspaceId]);
+
   const customFetch = useCallback(async (data: {
     input?: any[];
     biz_params?: any;
@@ -229,27 +261,63 @@ export default function WorkspaceChatPage() {
     return new Response(uiStream, { status: response.status, statusText: response.statusText, headers: response.headers });
   }, [workspaceId, sessionApi, persistStreamSession]);
 
+  const mobileLeftHeader = useMemo(
+    () => (
+      <PlatformChatMobileLeftHeader
+        title={leftHeaderTitle}
+        onBack={() => navigate('/user/workspaces')}
+      />
+    ),
+    [leftHeaderTitle, navigate],
+  );
+
   const headerExtra = useMemo(() => (
-    <Space size={isMobile ? 4 : 8}>
-      <Button size="small" icon={<FolderOutlined />} onClick={() => setFileDrawerOpen(true)}>
-        {!isMobile && '文件'}
-      </Button>
-      <ModelSelector wid={workspaceId} />
+    <Space
+      size={isMobile ? 4 : 8}
+      wrap
+      align="center"
+      style={{
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'flex-end',
+        display: 'flex',
+      }}
+    >
+      {!isMobile && <ModelSelector wid={workspaceId} />}
+      <PlatformChatHeaderActions
+        sessionApi={sessionApi}
+        workspaceId={workspaceId}
+        onFilesClick={openFileDrawer}
+        onWorkspaceMenuToggle={toggleWorkspaceSider}
+      />
     </Space>
-  ), [workspaceId, isMobile]);
+  ), [workspaceId, isMobile, sessionApi, openFileDrawer, toggleWorkspaceSider]);
 
   const options = useMemo((): IAgentScopeRuntimeWebUIOptions => ({
-    theme: { rightHeader: headerExtra },
-    session: { multiple: true, api: wrappedSessionApi },
+    ...uiDefaults,
+    welcome,
+    theme: {
+      ...uiDefaults.theme,
+      leftHeader: isMobile
+        ? mobileLeftHeader
+        : {
+            ...uiDefaults.theme.leftHeader,
+            title: leftHeaderTitle,
+          },
+      rightHeader: headerExtra,
+    },
+    session: { multiple: true, hideBuiltInSessionList: true, api: wrappedSessionApi },
     api: {
-      baseURL: '', token: '',
+      ...uiDefaults.api,
       fetch: customFetch,
+      replaceMediaURL,
       cancel: () => {
         const platformId = currentPlatformIdRef.current;
         if (platformId) chatApi.stopChat(workspaceId, platformId).catch(() => {});
       },
     },
     sender: {
+      ...uiDefaults.sender,
       attachments: {
         accept: 'image/*,application/pdf,.txt,.md,.csv,.xlsx,.docx',
         customRequest: async (opts: any) => {
@@ -278,12 +346,29 @@ export default function WorkspaceChatPage() {
         },
       },
     },
-  } as unknown as IAgentScopeRuntimeWebUIOptions), [wrappedSessionApi, customFetch, headerExtra, workspaceId]);
+    actions: {
+      list: [
+        {
+          icon: (
+            <span title={t('chat.copy')}>
+              <SparkCopyLine />
+            </span>
+          ),
+          onClick: ({ data }: { data: CopyableResponse }) => {
+            void copyResponse(data);
+          },
+        },
+      ],
+      replace: true,
+    },
+  } as unknown as IAgentScopeRuntimeWebUIOptions), [uiDefaults, welcome, leftHeaderTitle, mobileLeftHeader, isMobile, wrappedSessionApi, customFetch, headerExtra, workspaceId, replaceMediaURL, copyResponse, t]);
 
   return (
-    <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <AgentScopeRuntimeWebUI ref={chatRef} options={options} />
+    <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div className={chatAreaStyles.chatMessagesArea} style={{ flex: 1, minHeight: 0 }}>
+        <ErrorBoundary>
+          <AgentScopeRuntimeWebUI ref={chatRef} options={options} />
+        </ErrorBoundary>
       </div>
       <FileManagerDrawer
         open={fileDrawerOpen}

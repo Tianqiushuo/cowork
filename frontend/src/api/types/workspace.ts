@@ -20,6 +20,14 @@ export interface Workspace {
   sync_status: string;
   status: string;
   created_at: string;
+  /** GET /workspaces/:id 解析：欢迎主文案（对应 welcome_content） */
+  chat_welcome_content?: string | null;
+  /** 应用描述，用于欢迎区说明文案 */
+  chat_app_description?: string | null;
+  /** 展示图标 URL（广场模板 display_icon_url 或工作区头像） */
+  chat_icon_url?: string | null;
+  /** 示例问题，结构与模板/自建表单一致 */
+  chat_example_questions?: Array<Record<string, unknown>> | null;
 }
 
 export interface UseTemplateResult {

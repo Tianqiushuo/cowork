@@ -15,6 +15,11 @@ class WorkspaceResponse(BaseModel):
     sync_status: str
     status: str
     created_at: datetime
+    # 聊天欢迎区（get 详情时由服务层解析：广场直链读 plaza_template，工作区读 business_workspace）
+    chat_welcome_content: str | None = None
+    chat_app_description: str | None = None
+    chat_icon_url: str | None = None
+    chat_example_questions: list[dict] | None = None
 
     class Config:
         from_attributes = True

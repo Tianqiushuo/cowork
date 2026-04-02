@@ -23,6 +23,10 @@ const HEADER_GRADIENTS = [
   'linear-gradient(to bottom right, #10B981, #34D399, #6EE7B7)',
 ];
 
+/** 用户新建个人 Agent 时表单默认应用图标（可再上传替换） */
+const DEFAULT_USER_AGENT_APP_ICON_URL =
+  'https://prm.epass.sundray.com/static/sundray-portal/clue/20260401/defAiImg_20260401155631.png';
+
 export default function WorkspacesPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -148,6 +152,7 @@ export default function WorkspacesPage() {
         .find((v) => !!v);
       form.setFieldsValue({
         display_tags: firstTagValue ? [firstTagValue] : [],
+        display_icon_url: DEFAULT_USER_AGENT_APP_ICON_URL,
       });
     }
   }, [modalOpen, tagOptions, form]);
@@ -156,11 +161,11 @@ export default function WorkspacesPage() {
     try {
       const values = await form.validateFields();
       setCreating(true);
-      const result = await workspacesApi.createWorkspace(values);
+      await workspacesApi.createWorkspace(values);
       message.success(t('workspace.create_success'));
       setModalOpen(false);
       form.resetFields();
-      navigate(`/user/workspaces/${result.workspace_id}`);
+      load();
     } catch (err: any) {
       if (err?.errorFields) return; // form validation
       message.error(t('workspace.create_fail'));

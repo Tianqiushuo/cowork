@@ -54,7 +54,17 @@
     "new_session": "New Chat",
     "input_placeholder": "Type a message...",
     "send": "Send",
-    "stop": "Stop"
+    "stop": "Stop",
+    "header_title": "Chat with your colleague",
+    "assistant_nick": "Colleague",
+    "welcome_greeting": "Hello, how can I help you today?",
+    "welcome_description": "I am your digital colleague. I can answer questions, handle tasks, and use workspace skills and tools.",
+    "welcome_disclaimer": "Works for you, grows with you",
+    "welcome_prompt1": "What can you do?",
+    "welcome_prompt2": "Summarize the key points of our chat",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copy_failed": "Copy failed"
   },
   "workspace": {
     "title": "My Workspaces",
@@ -78,7 +88,8 @@
     "sidebar_config": "Agent Config",
     "sidebar_memory": "Memory",
     "sidebar_models": "Models",
-    "sidebar_sessions": "Sessions"
+    "sidebar_sessions": "Sessions",
+    "open_menu": "Open navigation menu"
   },
   "common": {
     "create": "Create",

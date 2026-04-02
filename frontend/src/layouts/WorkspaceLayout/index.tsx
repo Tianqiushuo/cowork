@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router-dom';
-import { Layout, Menu, Typography, Spin, Button } from 'antd';
+import { Layout, Menu, Typography, Spin, Button, Drawer } from 'antd';
 import {
   MessageOutlined, FolderOutlined, AppstoreOutlined, ApiOutlined,
   SettingOutlined, RobotOutlined, DatabaseOutlined, TeamOutlined,
-  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined, MenuOutlined,
+  ArrowLeftOutlined, WechatOutlined, ClockCircleOutlined,
 } from '@ant-design/icons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
@@ -30,6 +30,8 @@ const MENU_ITEMS = [
 export interface WorkspaceContext {
   workspaceId: number;
   workspace: Workspace | null;
+  /** 窄屏：打开/关闭左侧导航抽屉（设置按钮或顶栏入口） */
+  toggleWorkspaceSider?: () => void;
 }
 
 export default function WorkspaceLayout() {
@@ -42,7 +44,7 @@ export default function WorkspaceLayout() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
-  const [siderCollapsed, setSiderCollapsed] = useState(true);
+  const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
 
   useEffect(() => {
     workspacesApi.getWorkspace(wid)
@@ -54,6 +56,7 @@ export default function WorkspaceLayout() {
   // Derive selected key from URL
   const pathParts = location.pathname.split('/');
   const selectedKey = pathParts[pathParts.length - 1] || 'chat';
+  const isWorkspaceChatView = selectedKey === 'chat';
 
   const menuItems = MENU_ITEMS.map((group) => ({
     ...group,
@@ -64,77 +67,153 @@ export default function WorkspaceLayout() {
     })),
   }));
 
-  const handleMenuClick = ({ key }: { key: string }) => {
-    navigate(`/user/workspaces/${wid}/${key}`);
-  };
+  const handleMenuClick = useCallback(
+    ({ key }: { key: string }) => {
+      navigate(`/user/workspaces/${wid}/${key}`);
+      if (isMobile) setMenuDrawerOpen(false);
+    },
+    [wid, navigate, isMobile],
+  );
+
+  const toggleWorkspaceSider = useCallback(() => {
+    setMenuDrawerOpen((o) => !o);
+  }, []);
+
+  const outletContext = useMemo(
+    (): WorkspaceContext => ({
+      workspaceId: wid,
+      workspace,
+      toggleWorkspaceSider: isMobile ? toggleWorkspaceSider : undefined,
+    }),
+    [wid, workspace, isMobile, toggleWorkspaceSider],
+  );
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+      <div className="dc-full-viewport" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
         <Spin size="large" />
       </div>
     );
   }
 
-  return (
-    <Layout style={{ height: '100vh' }}>
-      <Sider
-        width={240}
-        collapsible
-        collapsed={isMobile ? siderCollapsed : false}
-        collapsedWidth={isMobile ? 0 : 80}
-        trigger={null}
-        breakpoint="md"
+  const sidebarContent = (
+    <>
+      <div
         style={{
-          background: '#fff',
-          borderRight: '1px solid #f0f0f0',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{
           height: 56,
           display: 'flex',
           alignItems: 'center',
           padding: '0 12px',
           gap: 8,
           borderBottom: '1px solid #f0f0f0',
-        }}>
-          <Button
-            type="text"
-            size="small"
-            icon={<ArrowLeftOutlined />}
-            onClick={() => navigate('/user/workspaces')}
-          />
-          <Typography.Text strong ellipsis style={{ flex: 1 }}>
-            {workspace?.name || `Agent #${wid}`}
-          </Typography.Text>
-        </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[selectedKey]}
-          onClick={handleMenuClick}
-          items={menuItems}
-          style={{ border: 'none', flex: 1, overflow: 'auto' }}
+          flexShrink: 0,
+        }}
+      >
+        <Button
+          type="text"
+          size="small"
+          icon={<ArrowLeftOutlined />}
+          onClick={() => navigate('/user/workspaces')}
         />
-      </Sider>
-      <Content style={{ overflow: 'auto', background: '#f5f5f5', position: 'relative' }}>
-        {isMobile && (
-          <Button
-            type="primary"
-            icon={<MenuOutlined />}
-            onClick={() => setSiderCollapsed(!siderCollapsed)}
+        <Typography.Text strong ellipsis style={{ flex: 1 }}>
+          {workspace?.name || `Agent #${wid}`}
+        </Typography.Text>
+      </div>
+      <Menu
+        mode="inline"
+        selectedKeys={[selectedKey]}
+        onClick={handleMenuClick}
+        items={menuItems}
+        style={{ border: 'none', flex: 1, overflow: 'auto' }}
+      />
+    </>
+  );
+
+  return (
+    <Layout className="dc-workspace-layout">
+      {!isMobile ? (
+        <Sider
+          width={240}
+          collapsible
+          collapsed={false}
+          collapsedWidth={80}
+          trigger={null}
+          breakpoint="md"
+          style={{
+            background: '#fff',
+            borderRight: '1px solid #f0f0f0',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          {sidebarContent}
+        </Sider>
+      ) : null}
+      <Content
+        style={{
+          flex: 1,
+          minHeight: 0,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: isWorkspaceChatView ? 'hidden' : 'auto',
+          background: '#f5f5f5',
+          position: 'relative',
+        }}
+      >
+        {isMobile && !isWorkspaceChatView && (
+          <div
             style={{
-              position: 'fixed',
-              top: 16,
-              left: 16,
-              zIndex: 1000,
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              padding: '8px 12px',
+              background: '#fff',
+              borderBottom: '1px solid #f0f0f0',
             }}
-          />
+          >
+            <Button
+              type="text"
+              icon={<SettingOutlined />}
+              onClick={toggleWorkspaceSider}
+              aria-label={t('workspace.open_menu')}
+            />
+          </div>
         )}
-        <Outlet context={{ workspaceId: wid, workspace } satisfies WorkspaceContext} />
+        <Outlet context={outletContext} />
       </Content>
+      {isMobile ? (
+        <Drawer
+          placement="left"
+          width={280}
+          open={menuDrawerOpen}
+          onClose={() => setMenuDrawerOpen(false)}
+          closable={false}
+          maskClosable
+          destroyOnClose={false}
+          styles={{
+            body: {
+              padding: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              height: '100%',
+            },
+          }}
+          style={{ zIndex: 1100 }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              height: '100%',
+              background: '#fff',
+            }}
+          >
+            {sidebarContent}
+          </div>
+        </Drawer>
+      ) : null}
     </Layout>
   );
 }

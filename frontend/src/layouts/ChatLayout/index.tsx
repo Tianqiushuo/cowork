@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, Outlet } from 'react-router-dom';
-import { Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography } from 'antd';
+import { Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip } from 'antd';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import {
   ArrowLeftOutlined, AppstoreOutlined, ApiOutlined, ClockCircleOutlined,
-  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined, FolderOutlined,
+  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import { workspaceModelsApi } from '@/api/modules/user/workspaceModels';
@@ -14,14 +15,17 @@ import { workspaceMemoryApi } from '@/api/modules/user/workspaceMemory';
 import MarkdownEditor from '@/components/MarkdownEditor';
 import { FileManagerDrawer } from '@/components/FileManagerDrawer';
 import type { Workspace, ModelEntry, SkillBinding, McpBinding, SkillMarketItem, ScheduledTask } from '@/api/types';
+import layoutStyles from '@/layouts/ChatLayout/index.module.less';
+import { ROUTES } from '@/router/constants';
 
 export interface ChatContext {
   workspaceId: number;
   workspace: Workspace | null;
   headerExtra: React.ReactNode;
+  openFileDrawer: () => void;
 }
 
-// ===== 模型选择器 =====
+// ===== 模型选择器（桌面顶栏；移动端见 PlatformChatHeaderActions 内图标下拉）=====
 export function ModelSelector({ wid }: { wid: number }) {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -53,7 +57,7 @@ export function ModelSelector({ wid }: { wid: number }) {
 }
 
 // ===== 设置面板（仅个人实例）=====
-function SettingsPanel({ wid }: { wid: number }) {
+function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('skills');
   const [skills, setSkills] = useState<SkillBinding[]>([]);
@@ -122,19 +126,30 @@ function SettingsPanel({ wid }: { wid: number }) {
 
   return (
     <>
-      <Button
-        size="small"
-        icon={<SettingOutlined />}
-        onClick={() => openDrawer('skills')}
-      >
-        设置
-      </Button>
+      {compact ? (
+        <Tooltip title="设置">
+          <Button
+            size="small"
+            icon={<SettingOutlined />}
+            onClick={() => openDrawer('skills')}
+            aria-label="设置"
+          />
+        </Tooltip>
+      ) : (
+        <Button
+          size="small"
+          icon={<SettingOutlined />}
+          onClick={() => openDrawer('skills')}
+        >
+          设置
+        </Button>
+      )}
 
       <Drawer
         title="工作区设置"
         open={drawerOpen}
         onClose={() => { setDrawerOpen(false); setShowMarket(false); }}
-        width={420}
+        width={compact ? '100%' : 420}
         styles={{ body: { padding: 0 } }}
       >
         {/* 设置导航 */}
@@ -266,6 +281,7 @@ export default function ChatLayout() {
   const wid = Number(workspaceId);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     workspacesApi.getWorkspace(wid).then(setWorkspace).catch(() => {});
@@ -273,25 +289,32 @@ export default function ChatLayout() {
 
   const isPersonal = workspace?.type === 'personal_instance';
 
-  // 传给 AgentScopeRuntimeWebUI 的 rightHeader 内容
+  const openFileDrawer = useCallback(() => setFileDrawerOpen(true), []);
+
+  // 传给 AgentScopeRuntimeWebUI 的 rightHeader 内容（文件入口在 Chat 页与新建/历史同组图标）
   // 必须 memoize，否则每次 ChatLayout 重渲染都产生新对象，
   // 导致 options 变化，AgentScopeRuntimeWebUI 重新初始化，消息丢失
   const headerExtra = useMemo(() => (
-    <Space size={8}>
-      <Button size="small" icon={<FolderOutlined />} onClick={() => setFileDrawerOpen(true)}>
-        文件
-      </Button>
-      <ModelSelector wid={wid} />
-      {isPersonal && <SettingsPanel wid={wid} />}
-      <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/user/workspaces')}>
-        返回
-      </Button>
+    <Space size={isMobile ? 4 : 8} wrap align="center" style={{ rowGap: 4 }}>
+      {!isMobile && <ModelSelector wid={wid} />}
+      {isPersonal && <SettingsPanel wid={wid} compact={isMobile} />}
+      {!isMobile && (
+        <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate(ROUTES.USER_PLAZA)}>
+          返回
+        </Button>
+      )}
     </Space>
-  ), [wid, isPersonal, navigate]);
+  ), [wid, isPersonal, navigate, isMobile]);
 
   return (
-    <div style={{ height: '100vh', width: '100%' }}>
-      <Outlet context={{ workspaceId: wid, workspace, headerExtra } satisfies ChatContext} />
+    <div className={layoutStyles.root}>
+      <div className={layoutStyles.outlet}>
+        <Outlet
+          context={
+            { workspaceId: wid, workspace, headerExtra, openFileDrawer } satisfies ChatContext
+          }
+        />
+      </div>
       <FileManagerDrawer
         open={fileDrawerOpen}
         onClose={() => setFileDrawerOpen(false)}

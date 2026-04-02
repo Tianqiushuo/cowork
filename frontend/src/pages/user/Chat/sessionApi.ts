@@ -39,6 +39,8 @@ interface ExtendedSession extends IAgentScopeRuntimeWebUISession {
   meta: Record<string, unknown>;
   realId?: string;   // 临时 timestamp ID 解析后的真实后端 ID
   status?: 'idle' | 'running';
+  /** 后端创建时间，供右侧会话抽屉展示与排序 */
+  createdAt?: string | null;
 }
 
 const LIVE_MESSAGE_STATUSES = new Set(['generating', 'created', 'in_progress']);
@@ -208,7 +210,16 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
 
   // 将平台 Session 转为组件期望的 ExtendedSession
   // 平台用数字 DB id，这里用 String(id) 作为 id 和 sessionId
-  private platformSessionToExtended(s: { id: number; title?: string | null; copaw_session_id?: string | null; copaw_user_id?: string; session_source_type?: string; is_channel_fixed?: boolean; channel_enabled?: boolean }): ExtendedSession {
+  private platformSessionToExtended(s: {
+    id: number;
+    title?: string | null;
+    copaw_session_id?: string | null;
+    copaw_user_id?: string;
+    session_source_type?: string;
+    is_channel_fixed?: boolean;
+    channel_enabled?: boolean;
+    created_at?: string;
+  }): ExtendedSession {
     const strId = String(s.id);
 
     // IM 会话名称加渠道前缀
@@ -226,6 +237,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
       userId: s.copaw_user_id || `platform_user_${s.id}`,
       channel: s.session_source_type === 'web' ? DEFAULT_CHANNEL : (s.session_source_type || DEFAULT_CHANNEL),
       messages: [],
+      createdAt: s.created_at ?? null,
       meta: {
         isChannelFixed: s.is_channel_fixed || false,
         channelEnabled: s.channel_enabled !== false,
@@ -326,6 +338,17 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
     try { return await req; } finally { this.sessionRequests.delete(sessionId); }
   }
 
+  /** 拉取后端历史；CoPaw/网关失败时不抛错，避免聊天组件 useAsyncEffect 崩溃白屏 */
+  private async safeLoadHistoryMessages(platformId: number): Promise<IAgentScopeRuntimeWebUIMessage[]> {
+    try {
+      const history = await chatApi.getHistory(platformId);
+      return convertMessages((history.messages || []) as BackendMsg[]);
+    } catch (e) {
+      console.error('[PlatformSessionApi] getHistory failed, session_id=', platformId, e);
+      return [];
+    }
+  }
+
   private async _doGetSession(sessionId: string): Promise<IAgentScopeRuntimeWebUISession> {
     // 本地 timestamp session（新建还没发消息）
     if (isLocalTimestamp(sessionId)) {
@@ -337,8 +360,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
       if (fromList?.realId) {
         // 已解析到真实 ID，从后端加载历史
         const platformId = Number(fromList.realId);
-        const history = await chatApi.getHistory(platformId);
-        const remote = convertMessages((history.messages || []) as BackendMsg[]);
+        const remote = await this.safeLoadHistoryMessages(platformId);
         if (shouldPreferLocalMessages(fromList.messages, remote)) {
           this.updateWindowVariables(fromList);
           return fromList;
@@ -368,8 +390,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
 
     const platformId = Number(sessionId);
     if (!isNaN(platformId)) {
-      const history = await chatApi.getHistory(platformId);
-      const remote = convertMessages((history.messages || []) as BackendMsg[]);
+      const remote = await this.safeLoadHistoryMessages(platformId);
       if (fromList && shouldPreferLocalMessages(fromList.messages, remote)) {
         this.updateWindowVariables(fromList);
         return fromList;

@@ -1,0 +1,69 @@
+/* 对齐 CoPaw console Chat/index.module.less — 消息区滚动与头部 flex */
+
+.chatMessagesArea {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* 刘海屏 / Home 条，避免输入区贴底被遮挡 */
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  -webkit-overflow-scrolling: touch;
+
+  :global {
+    [class*="chat-anywhere-default-header-right"] {
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+  }
+
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.2);
+    border-radius: 4px;
+
+    &:hover {
+      background: rgba(0, 0, 0, 0.3);
+    }
+  }
+
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+}
+
+:global {
+  .chat-anywhere-prompt-icon,
+  [class*="prompt-icon"],
+  [class*="PromptIcon"] {
+    color: #ff7f16 !important;
+  }
+
+  /* 自定义窄屏顶栏：返回在左、标题在右（覆盖库内 default-header-inner 的 row-reverse） */
+  [class*="chat-anywhere-default-header-inner"] {
+    flex: 1;
+    min-width: 0;
+    flex-direction: row !important;
+    gap: 8px;
+  }
+
+  /* 欢迎区应用说明：窄屏长文案换行 */
+  [class*="welcome-prompts-description"] {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0 16px;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}

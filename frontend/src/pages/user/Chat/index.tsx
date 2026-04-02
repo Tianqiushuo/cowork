@@ -9,8 +9,12 @@
  * SSE 格式、tee()、persistStreamSession、updateSession 机制完全一致。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { message, Alert } from 'antd';
+import { useResponsive } from 'ahooks';
+import { useIsMobile } from '@/hooks/useIsMobile';
+import { useNavigate, useOutletContext } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { message, Alert, Space } from 'antd';
+import { SparkCopyLine } from '@agentscope-ai/icons';
 import {
   AgentScopeRuntimeWebUI,
   type IAgentScopeRuntimeWebUIRef,
@@ -26,7 +30,18 @@ import { workspacesApi } from '@/api/modules/user/workspaces';
 import { chatApi } from '@/api/modules/user/chat';
 import { PlatformSessionApi } from './sessionApi';
 import type { ChatContext } from '@/layouts/ChatLayout';
+import { ROUTES } from '@/router/constants';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { PlatformChatHeaderActions } from '@/components/PlatformChatHeaderActions';
+import { PlatformChatMobileLeftHeader } from '@/components/PlatformChatMobileLeftHeader';
+import {
+  getPlatformChatUiDefaults,
+  makeReplaceMediaURL,
+  mergeWelcomeWithWorkspace,
+  mergeChatLeftHeaderTitle,
+} from '@/pages/user/Chat/platformChatUiDefaults';
+import { copyText, extractCopyableText, type CopyableResponse } from '@/pages/user/Chat/chatCopyUtils';
+import chatAreaStyles from '@/pages/user/Chat/chatArea.module.less';
 
 // ─── window 全局（与 CoPaw 完全一致）────────────────────────────────
 interface CustomWindow extends Window {
@@ -77,8 +92,17 @@ function getStreamingAssistantId(messages: IAgentScopeRuntimeWebUIMessage[]): st
 // ─── 主组件 ────────────────────────────────────────────────────────
 
 export default function ChatPage() {
-  const { workspaceId, headerExtra } = useOutletContext<ChatContext>();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { workspaceId, workspace, headerExtra, openFileDrawer } = useOutletContext<ChatContext>();
+  const isMobile = useIsMobile();
+  /** 与 AgentScopeRuntimeWebUI 内 narrowMode（!responsive.lg，lg=992）一致，避免窄屏仍走对象 leftHeader 而显示库默认 LOGO */
+  const responsive = useResponsive();
+  const chatNarrowLayout = responsive?.lg !== true;
   const chatRef = useRef<IAgentScopeRuntimeWebUIRef>(null);
+  const uiDefaults = useMemo(() => getPlatformChatUiDefaults(t), [t]);
+  const welcome = useMemo(() => mergeWelcomeWithWorkspace(t, workspace), [t, workspace]);
+  const leftHeaderTitle = useMemo(() => mergeChatLeftHeaderTitle(t, workspace), [t, workspace]);
 
   // 检测当前会话是否为 IM 会话
   const [isIMSession, setIsIMSession] = useState(false);
@@ -245,7 +269,6 @@ export default function ChatPage() {
     // 读取 window.currentSessionId（由 sessionApi.updateWindowVariables 设置）
     // 这是组件的 session ID 字符串（可能是 timestamp 或数字字符串）
     const uiSessionId = data.session_id ?? window.currentSessionId ?? '';
-    console.log('[customFetch] uiSessionId:', uiSessionId, 'sessionIdMap size:', sessionIdMap.current.size);
 
     // 将 uiSessionId 映射到平台数字 ID
     let platformId = sessionIdMap.current.get(uiSessionId);
@@ -260,20 +283,15 @@ export default function ChatPage() {
 
     // 如果是 timestamp（本地临时 session），需要先创建后端 session
     if (!platformId) {
-      console.log('[customFetch] Creating backend session for tempId:', uiSessionId);
       try {
         const newSession = await workspacesApi.createSession(workspaceId);
         platformId = newSession.id;
         sessionIdMap.current.set(uiSessionId, platformId);
         sessionIdMap.current.set(String(platformId), platformId);
-        console.log('[customFetch] Created session:', platformId);
-        // 通知 sessionApi 解析 tempId → realId
         sessionApi.onSessionIdResolved?.(uiSessionId, String(platformId));
       } catch {
         return new Response(JSON.stringify({ error: '创建会话失败' }), { status: 500 });
       }
-    } else {
-      console.log('[customFetch] Reusing existing session:', platformId);
     }
 
     currentPlatformIdRef.current = platformId;
@@ -328,21 +346,76 @@ export default function ChatPage() {
     });
   }, [workspaceId, sessionApi, persistStreamSession]);
 
-  // ── options ─────────────────────────────────────────────────────────
+  const copyResponse = useCallback(
+    async (response: CopyableResponse) => {
+      try {
+        await copyText(extractCopyableText(response));
+        message.success(t('chat.copied'));
+      } catch {
+        message.error(t('chat.copy_failed'));
+      }
+    },
+    [t],
+  );
+
+  const replaceMediaURL = useMemo(() => makeReplaceMediaURL(workspaceId), [workspaceId]);
+
+  const mobileLeftHeader = useMemo(
+    () => (
+      <PlatformChatMobileLeftHeader
+        title={leftHeaderTitle}
+        onBack={() => navigate(ROUTES.USER_PLAZA)}
+      />
+    ),
+    [leftHeaderTitle, navigate],
+  );
+
+  // ── options（对齐 CoPaw console：welcome / theme / sender 基线 + 平台 API）────────
   const options = useMemo((): IAgentScopeRuntimeWebUIOptions => {
     return {
+      ...uiDefaults,
+      welcome,
       theme: {
-        rightHeader: headerExtra,
+        ...uiDefaults.theme,
+        leftHeader: chatNarrowLayout
+          ? mobileLeftHeader
+          : {
+              ...uiDefaults.theme.leftHeader,
+              logo: '',
+              title: leftHeaderTitle,
+            },
+        rightHeader: (
+          <Space
+            size={isMobile ? 4 : 8}
+            wrap
+            align="center"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              justifyContent: 'flex-end',
+              display: 'flex',
+              rowGap: 4,
+            }}
+          >
+            {headerExtra}
+            <PlatformChatHeaderActions
+              sessionApi={sessionApi}
+              workspaceId={workspaceId}
+              onFilesClick={openFileDrawer}
+            />
+          </Space>
+        ),
       },
       session: {
         multiple: true,
+        hideBuiltInSessionList: true,
         api: wrappedSessionApi,
       },
       api: {
-        baseURL: '',
-        token: '',
+        ...uiDefaults.api,
         fetch: customFetch,
-        cancel: (cancelData: any) => {
+        replaceMediaURL,
+        cancel: () => {
           const platformId = currentPlatformIdRef.current;
           if (platformId) {
             chatApi.stopChat(workspaceId, platformId).catch(() => {});
@@ -350,6 +423,7 @@ export default function ChatPage() {
         },
       },
       sender: {
+        ...uiDefaults.sender,
         attachments: {
           accept: 'image/*,application/pdf,.txt,.md,.csv,.xlsx,.docx',
           customRequest: async (opts: {
@@ -383,21 +457,66 @@ export default function ChatPage() {
           },
         },
       },
+      actions: {
+        list: [
+          {
+            icon: (
+              <span title={t('chat.copy')}>
+                <SparkCopyLine />
+              </span>
+            ),
+            onClick: ({ data }: { data: CopyableResponse }) => {
+              void copyResponse(data);
+            },
+          },
+        ],
+        replace: true,
+      },
     } as unknown as IAgentScopeRuntimeWebUIOptions;
-  }, [wrappedSessionApi, customFetch, headerExtra, workspaceId]);
+  }, [
+    uiDefaults,
+    welcome,
+    leftHeaderTitle,
+    mobileLeftHeader,
+    wrappedSessionApi,
+    customFetch,
+    headerExtra,
+    openFileDrawer,
+    workspaceId,
+    sessionApi,
+    replaceMediaURL,
+    copyResponse,
+    t,
+    isMobile,
+    chatNarrowLayout,
+  ]);
 
   return (
-    <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div
+      style={{
+        flex: 1,
+        minHeight: 0,
+        width: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       {isIMSession && (
         <Alert
           message="IM 会话只读"
           description="此会话来自 IM 渠道，只能在 IM 客户端发送消息"
           type="info"
           showIcon
-          style={{ margin: '16px 16px 0 16px' }}
+          style={{
+            margin: isMobile ? '12px 12px 0 12px' : '16px 16px 0 16px',
+            flexShrink: 0,
+          }}
         />
       )}
-      <div style={{ flex: 1, minHeight: 0, pointerEvents: isIMSession ? 'none' : 'auto', opacity: isIMSession ? 0.6 : 1 }}>
+      <div
+        className={chatAreaStyles.chatMessagesArea}
+        style={{ flex: 1, minHeight: 0, pointerEvents: isIMSession ? 'none' : 'auto', opacity: isIMSession ? 0.6 : 1 }}
+      >
         <ErrorBoundary>
           <AgentScopeRuntimeWebUI ref={chatRef} options={options} />
         </ErrorBoundary>

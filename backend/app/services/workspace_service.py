@@ -292,6 +292,61 @@ class WorkspaceService:
             responses.append(resp)
         return responses
 
+    async def _load_template_row(self, template_id: int | None):
+        if not template_id:
+            return None
+        r = await self.db.execute(
+            select(PlazaTemplate).where(PlazaTemplate.id == template_id)
+        )
+        return r.scalar_one_or_none()
+
+    def _resolve_chat_ui_from_workspace(
+        self, ws: BusinessWorkspace, template: PlazaTemplate | None
+    ) -> dict:
+        """解析聊天欢迎区数据源：template_direct 以模板为准；personal_instance 以工作区为准并回退模板。"""
+        ic = ws.instance_config if isinstance(ws.instance_config, dict) else {}
+        wtype = getattr(ws.type, "value", ws.type)
+
+        chat_welcome_content: str | None = None
+        chat_app_description: str | None = None
+        chat_icon_url: str | None = None
+        chat_example_questions: list | None = None
+
+        if wtype == "template_direct":
+            if template:
+                chat_app_description = template.description
+                chat_icon_url = template.display_icon_url
+                chat_welcome_content = template.welcome_content
+                raw_ex = template.example_questions
+                if isinstance(raw_ex, list) and len(raw_ex) > 0:
+                    chat_example_questions = raw_ex
+        elif wtype == "personal_instance":
+            chat_app_description = ws.description
+            if not (chat_app_description and str(chat_app_description).strip()):
+                if template and template.description:
+                    chat_app_description = template.description
+            if ws.avatar_url:
+                chat_icon_url = ws.avatar_url
+            elif template and template.display_icon_url:
+                chat_icon_url = template.display_icon_url
+            wc_ic = ic.get("welcome_content")
+            if isinstance(wc_ic, str) and wc_ic.strip():
+                chat_welcome_content = wc_ic
+            elif template and template.welcome_content:
+                chat_welcome_content = template.welcome_content
+            ex_ic = ic.get("example_questions")
+            if isinstance(ex_ic, list) and len(ex_ic) > 0:
+                chat_example_questions = ex_ic
+            elif template and isinstance(template.example_questions, list):
+                if len(template.example_questions) > 0:
+                    chat_example_questions = template.example_questions
+        return {
+            "chat_welcome_content": chat_welcome_content,
+            "chat_app_description": chat_app_description,
+            "chat_icon_url": chat_icon_url,
+            "chat_example_questions": chat_example_questions,
+        }
+
     async def get_workspace(self, workspace_id: int, user_id: int) -> WorkspaceResponse:
         result = await self.db.execute(
             select(BusinessWorkspace).where(
@@ -302,4 +357,11 @@ class WorkspaceService:
         workspace = result.scalar_one_or_none()
         if not workspace:
             raise NotFoundException("工作区不存在")
-        return WorkspaceResponse.model_validate(workspace)
+        resp = WorkspaceResponse.model_validate(workspace)
+        template = await self._load_template_row(workspace.source_template_id)
+        if template:
+            resp.template_name = template.name
+        chat_fields = self._resolve_chat_ui_from_workspace(workspace, template)
+        for key, val in chat_fields.items():
+            setattr(resp, key, val)
+        return resp

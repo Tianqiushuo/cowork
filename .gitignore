@@ -10,6 +10,7 @@ frontend/tsconfig.tsbuildinfo
 
 # CoPaw: setuptools metadata (pip install -e / build; must not be committed)
 CoPaw/src/copaw.egg-info/
+CoPaw/console/node_modules/
 
 # Python
 __pycache__/

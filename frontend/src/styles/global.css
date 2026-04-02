@@ -6,6 +6,13 @@
 
 html, body, #root {
   height: 100%;
+  min-height: 100%;
+}
+
+@supports (min-height: 100dvh) {
+  html, body, #root {
+    min-height: 100dvh;
+  }
 }
 
 body {
@@ -50,3 +57,29 @@ body {
   color: #0f172a;
 }
 
+
+/* 工作区全屏壳层：与 ChatLayout 一致使用 dvh，减少移动端视口跳动 */
+.dc-workspace-layout.ant-layout {
+  height: 100vh;
+  min-height: 100vh;
+}
+
+@supports (height: 100dvh) {
+  .dc-workspace-layout.ant-layout {
+    height: 100dvh;
+    min-height: 100dvh;
+  }
+}
+
+.dc-full-viewport {
+  min-height: 100vh;
+  height: 100vh;
+  box-sizing: border-box;
+}
+
+@supports (min-height: 100dvh) {
+  .dc-full-viewport {
+    min-height: 100dvh;
+    height: 100dvh;
+  }
+}
