@@ -195,6 +195,14 @@ export default function ShareWorkspaceModal({
           <InputNumber placeholder="数字越小越靠前" style={{ width: '100%' }} />
         </Form.Item>
 
+        <Form.Item
+          name="suggested_scope_ids"
+          label={t('workspace.select_departments')}
+          rules={[{ required: true, message: '请选择部门' }]}
+        >
+          <DepartmentTreeSelect orgTree={deptOrgTree} loading={deptLoading} />
+        </Form.Item>
+
         <Form.Item name="display_link" label="应用链接">
           <Input placeholder="https://..." />
         </Form.Item>
@@ -249,14 +257,6 @@ export default function ShareWorkspaceModal({
               </>
             )}
           </Form.List>
-        </Form.Item>
-
-        <Form.Item
-          name="suggested_scope_ids"
-          label={t('workspace.select_departments')}
-          rules={[{ required: true, message: '请选择部门' }]}
-        >
-          <DepartmentTreeSelect orgTree={deptOrgTree} loading={deptLoading} />
         </Form.Item>
       </Form>
     </Modal>

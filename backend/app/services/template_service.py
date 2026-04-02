@@ -439,8 +439,18 @@ class TemplateService:
             raise NotFoundException("模板不存在")
         return await self.get_template(template_id, principal.org_id)
 
-    async def update_template(self, template_id: int, data: TemplateUpdateRequest) -> TemplateResponse:
-        result = await self.db.execute(select(PlazaTemplate).where(PlazaTemplate.id == template_id))
+    async def update_template(
+        self,
+        template_id: int,
+        org_id: int,
+        data: TemplateUpdateRequest,
+    ) -> TemplateResponse:
+        result = await self.db.execute(
+            select(PlazaTemplate).where(
+                PlazaTemplate.id == template_id,
+                PlazaTemplate.org_id == org_id,
+            )
+        )
         template = result.scalar_one_or_none()
         if not template:
             raise NotFoundException("模板不存在")
@@ -463,6 +473,30 @@ class TemplateService:
             template.welcome_content = data.welcome_content
         if data.example_questions is not None:
             template.example_questions = data.example_questions
+
+        if data.department_ids is not None:
+            await self.db.execute(
+                sql_delete(Permission).where(
+                    Permission.asset_type == "template",
+                    Permission.asset_id == template_id,
+                )
+            )
+            seen: set[str] = set()
+            for raw in data.department_ids:
+                did = str(raw or "").strip()
+                if not did or did in seen:
+                    continue
+                seen.add(did)
+                self.db.add(
+                    Permission(
+                        org_id=org_id,
+                        asset_type="template",
+                        asset_id=template_id,
+                        grantee_type="department",
+                        grantee_id=did,
+                        created_at=datetime.utcnow(),
+                    )
+                )
 
         template.updated_at = datetime.utcnow()
         await self.db.commit()

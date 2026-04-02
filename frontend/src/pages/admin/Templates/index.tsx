@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Card, Table, Button, Space, Tag, Image, message, Popconfirm } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
+import { loadDeptOrgTreeOnce } from '@/api/modules/user/hrmSysDept';
+import { loadTemplateFormDictsOnce } from '@/api/modules/user/sysDict';
 import type { Template } from '@/api/types';
 import type { ColumnsType } from 'antd/es/table';
 
@@ -32,6 +34,15 @@ export default function TemplatesList() {
   };
 
   useEffect(() => { load(); }, [page]);
+
+  useEffect(() => {
+    loadDeptOrgTreeOnce().catch(() => {
+      /* 列表页不阻断；编辑页会再依赖缓存/重试 */
+    });
+    loadTemplateFormDictsOnce().catch(() => {
+      /* 同上 */
+    });
+  }, []);
 
   const handleDelete = async (id: number) => {
     await adminTemplatesApi.delete(id);

@@ -49,7 +49,9 @@ async def update_template(
     db: AsyncSession = Depends(get_db),
 ):
     service = TemplateService(db)
-    return await service.update_template(template_id, request)
+    return await service.update_template(
+        template_id, principal.org_id, request
+    )
 
 
 @router.delete("/{template_id}")

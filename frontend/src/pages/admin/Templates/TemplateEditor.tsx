@@ -1,36 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Card, Form, Input, Button, message, Space, Spin, Select, InputNumber } from 'antd';
+import { Card, Form, Input, Button, message, Space, Spin, Select, InputNumber, Grid } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
 import ImageUpload from '@/components/ImageUpload';
-import { sysDictApi, type SysDictItem } from '@/api/modules/user/sysDict';
+import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
+import { loadDeptOrgTreeOnce } from '@/api/modules/user/hrmSysDept';
+import type { HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
+import { loadTemplateFormDictsOnce, type SysDictItem } from '@/api/modules/user/sysDict';
+import styles from './index.module.css';
 
 const { TextArea } = Input;
-const APP_LAYER_DICT_TYPE = 'AI智能体应用分层';
-const APP_TAG_DICT_TYPE = 'AI智能体应用标签';
-let cachedCategoryOptions: SysDictItem[] | null = null;
-let cachedTagOptions: SysDictItem[] | null = null;
-let dictsLoadingPromise: Promise<{ categories: SysDictItem[]; tags: SysDictItem[] }> | null = null;
-
-function loadTemplateDictsOnce() {
-  if (cachedCategoryOptions && cachedTagOptions) {
-    return Promise.resolve({ categories: cachedCategoryOptions, tags: cachedTagOptions });
-  }
-  if (!dictsLoadingPromise) {
-    dictsLoadingPromise = Promise.all([
-      sysDictApi.listByTypeName(APP_LAYER_DICT_TYPE),
-      sysDictApi.listByTypeName(APP_TAG_DICT_TYPE),
-    ]).then(([categories, tags]) => {
-      cachedCategoryOptions = categories;
-      cachedTagOptions = tags;
-      return { categories, tags };
-    }).finally(() => {
-      dictsLoadingPromise = null;
-    });
-  }
-  return dictsLoadingPromise;
-}
 
 export default function TemplateEditor() {
   const { t } = useTranslation();
@@ -42,12 +22,33 @@ export default function TemplateEditor() {
   const [categoryLoading, setCategoryLoading] = useState(false);
   const [tagOptions, setTagOptions] = useState<SysDictItem[]>([]);
   const [tagLoading, setTagLoading] = useState(false);
+  const [deptOrgTree, setDeptOrgTree] = useState<HrmSysDeptOrgNode[] | undefined>(undefined);
+  const [deptLoading, setDeptLoading] = useState(false);
   const [form] = Form.useForm();
+  const screens = Grid.useBreakpoint();
+  const isMobile = screens.md === false;
+  const formItemLayout = isMobile
+    ? {}
+    : ({
+        labelCol: { flex: '0 0 6em' },
+        wrapperCol: { flex: 1 },
+      } as const);
 
   useEffect(() => {
     if (!id) { navigate('/admin/templates'); return; }
     adminTemplatesApi.get(Number(id))
       .then((tpl) => {
+        const perms = tpl.permissions || [];
+        const deptIds = perms
+          .filter((p) => (p as { grantee_type?: string }).grantee_type === 'department')
+          .map((p) => String((p as { grantee_id?: string }).grantee_id || '').trim())
+          .filter(Boolean);
+        const hasAll = perms.some((p) => (p as { grantee_type?: string }).grantee_type === 'all');
+        if (hasAll && deptIds.length === 0) {
+          message.warning(
+            '当前模板为全公司可见。保存将按下方所选部门重写权限；不选部门则无人可见。',
+          );
+        }
         form.setFieldsValue({
           name: tpl.name,
           description: tpl.description,
@@ -58,6 +59,7 @@ export default function TemplateEditor() {
           display_link: tpl.display_link,
           welcome_content: tpl.welcome_content,
           example_questions: tpl.example_questions,
+          department_ids: deptIds,
         });
       })
       .catch(() => { message.error('加载失败'); navigate('/admin/templates'); })
@@ -68,7 +70,7 @@ export default function TemplateEditor() {
     let cancelled = false;
     setCategoryLoading(true);
     setTagLoading(true);
-    loadTemplateDictsOnce()
+    loadTemplateFormDictsOnce()
       .then(({ categories, tags }) => {
         if (cancelled) return;
         setCategoryOptions(categories);
@@ -92,9 +94,31 @@ export default function TemplateEditor() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    setDeptLoading(true);
+    loadDeptOrgTreeOnce()
+      .then((tree) => {
+        if (!cancelled) setDeptOrgTree(tree);
+      })
+      .catch(() => {
+        if (!cancelled) setDeptOrgTree([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDeptLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const onFinish = async (values: Record<string, unknown>) => {
     setSaving(true);
     try {
+      const deptRaw = values.department_ids;
+      const department_ids = Array.isArray(deptRaw)
+        ? deptRaw.map((x) => String(x ?? '').trim()).filter(Boolean)
+        : [];
       await adminTemplatesApi.update(Number(id), {
         name: values.name,
         description: values.description,
@@ -105,6 +129,7 @@ export default function TemplateEditor() {
         display_link: values.display_link,
         welcome_content: values.welcome_content,
         example_questions: values.example_questions,
+        department_ids,
       });
       message.success(t('common.success'));
       navigate('/admin/templates');
@@ -119,7 +144,17 @@ export default function TemplateEditor() {
 
   return (
     <Card title="编辑模板">
-      <Form form={form} layout="vertical" onFinish={onFinish} style={{ maxWidth: 800 }}>
+      <Form
+        className={isMobile ? undefined : styles.formDesktop}
+        form={form}
+        layout={isMobile ? 'vertical' : 'horizontal'}
+        labelAlign={isMobile ? 'left' : 'right'}
+        colon={false}
+        labelWrap
+        {...formItemLayout}
+        onFinish={onFinish}
+        style={{ maxWidth: 860 }}
+      >
         <Form.Item label={t('common.name')} name="name" rules={[{ required: true }]}>
           <Input placeholder="模板名称" />
         </Form.Item>
@@ -166,30 +201,60 @@ export default function TemplateEditor() {
         <Form.Item label="展示排序" name="display_order">
           <InputNumber placeholder="数字越小越靠前" style={{ width: '100%' }} />
         </Form.Item>
+        <Form.Item
+          name="department_ids"
+          label={t('workspace.select_departments')}
+          rules={[{ required: true, message: '请选择部门' }]}
+        >
+          <DepartmentTreeSelect orgTree={deptOrgTree} loading={deptLoading} />
+        </Form.Item>
         <Form.Item label="应用链接" name="display_link">
           <Input placeholder="https://..." />
         </Form.Item>
         <Form.Item label="欢迎页内容" name="welcome_content">
           <TextArea rows={4} placeholder="支持 Markdown 格式" />
         </Form.Item>
-        <Form.Item label="示例问题（最多6个）">
+        <Form.Item label="示例问题">
           <Form.List name="example_questions">
             {(fields, { add, remove }) => (
               <>
-                {fields.map((field) => (
-                  <Space key={field.key} style={{ display: 'flex', marginBottom: 8 }} align="baseline">
-                    <Form.Item {...field} name={[field.name, 'title']} noStyle>
-                      <Input placeholder="短标题" style={{ width: 120 }} />
-                    </Form.Item>
-                    <Form.Item {...field} name={[field.name, 'content']} noStyle>
-                      <Input placeholder="提示内容" style={{ width: 280 }} />
-                    </Form.Item>
-                    <Button onClick={() => remove(field.name)}>删除</Button>
-                  </Space>
-                ))}
+                {fields.map((field) => {
+                  const { key, ...restField } = field;
+                  return (
+                    <div
+                      key={key}
+                      className={isMobile ? styles.exampleRowMobile : undefined}
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        alignItems: 'flex-start',
+                        width: '100%',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
+                        <Form.Item {...restField} name={[field.name, 'title']} noStyle>
+                          <Input placeholder="短标题" style={{ width: '100%' }} />
+                        </Form.Item>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <Form.Item {...restField} name={[field.name, 'content']} noStyle>
+                          <Input placeholder="提示内容" style={{ width: '100%' }} />
+                        </Form.Item>
+                      </div>
+                      <Button
+                        className={isMobile ? styles.exampleRowMobileDelete : undefined}
+                        style={{ flexShrink: 0 }}
+                        onClick={() => remove(field.name)}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  );
+                })}
                 {fields.length < 6 && (
                   <Button type="dashed" onClick={() => add()} block>
-                    添加示例问题
+                    添加示例问题（最多6个）
                   </Button>
                 )}
               </>
