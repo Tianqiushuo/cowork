@@ -1,8 +1,6 @@
 .plaza {
   --plaza-gap: var(--dc-plaza-gap, 16px);
   --plaza-sticky-top: 64px;
-  --plaza-title-fs: var(--dc-plaza-title-fs, 22px);
-  --plaza-title-lh: var(--dc-plaza-title-lh, 1.35);
   --plaza-card-radius: var(--dc-plaza-card-radius, 12px);
   --plaza-avatar-size: var(--dc-plaza-avatar-size, 32px);
   --plaza-meta-gap: var(--dc-plaza-meta-gap, 12px);
@@ -12,20 +10,13 @@
   padding: 8px 0 20px;
 }
 
-.title {
-  margin-bottom: 8px !important;
-  padding-bottom: var(--dc-page-title-pb, 10px);
-  word-break: break-word;
-  text-align: center;
-}
-
 .stickySentinel {
   height: 0;
 }
 
 .stickyTop {
   position: sticky;
-  top: var(--plaza-sticky-top);
+  top: calc(var(--plaza-sticky-top) + 0px);
   z-index: 40;
   padding-top: 0;
   background: linear-gradient(
@@ -60,6 +51,7 @@
   align-items: center;
   flex-wrap: nowrap;
   gap: 12px;
+  padding-top: 15px;
   padding-bottom: var(--plaza-gap);
   margin-bottom: 6px;
 }

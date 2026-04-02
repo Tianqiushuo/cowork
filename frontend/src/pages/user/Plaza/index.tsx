@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Row, Col, Card, Button, Typography, Empty, Spin, message, Input } from 'antd';
-import { RobotOutlined, StarOutlined, StarFilled, UserOutlined, ThunderboltOutlined, SearchOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Row, Col, Card, Button, Empty, Spin, message, Input } from 'antd';
+import { RobotOutlined, StarOutlined, StarFilled, UserOutlined, LineChartOutlined, SearchOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { plazaApi } from '@/api/modules/user/plaza';
@@ -321,9 +321,6 @@ export default function PlazaPage() {
   return (
     <div className={styles.plaza}>
       <div className={styles.stickyTop}>
-        <Typography.Title level={3} className={`${styles.title} dc-page-title`}>
-          {t('plaza.title')}
-        </Typography.Title>
         <div className={styles.tabsBar}>
           <Button
             className={`${styles.tabBtn} ${activeLayer === 'all' ? styles.tabBtnActive : ''}`}
@@ -441,7 +438,7 @@ export default function PlazaPage() {
                               </span>
                             </span>
                             <span className={styles.statItem}>
-                              <ThunderboltOutlined className={styles.statIcon} />
+                              <LineChartOutlined className={styles.statIcon} />
                               <span className={styles.statText}>
                                 {t('plaza.enter_click_label', { count: enterClickCount })}
                               </span>
