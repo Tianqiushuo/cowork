@@ -23,6 +23,9 @@ class PlazaTemplate(Base):
     display_link = Column(String(500))
     welcome_content = Column(Text)
     example_questions = Column(JSON)
+    wecom_bot_id = Column(String(128), nullable=True)
+    wecom_secret_encrypted = Column(Text, nullable=True)
+    wecom_gateway_copaw_agent_id = Column(String(128), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 

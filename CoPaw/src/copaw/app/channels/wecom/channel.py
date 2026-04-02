@@ -16,18 +16,21 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import os
 import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from agentscope_runtime.engine.schemas.agent_schemas import (
     AgentRequest,
     FileContent,
     ImageContent,
+    RunStatus,
     TextContent,
     VideoContent,
 )
@@ -62,6 +65,20 @@ _WECOM_DC_MSG_WORKSPACE_NOT_FOUND = (
     "当前智能体未绑定数字工作区，请联系管理员。"
 )
 _WECOM_DC_MSG_USER_INACTIVE = "账号已停用，请联系管理员。"
+_WECOM_GROUP_NOT_SUPPORTED = "当前机器人仅支持单聊，请在私聊中使用。"
+_WECOM_DC_MSG_TEMPLATE_UNAVAILABLE = "当前应用暂不可用，请稍后再试或联系管理员。"
+_WECOM_DC_MSG_PROVISION_FAILED = "系统繁忙，请稍后再试或联系管理员。"
+
+
+def _json_to_ns(obj: Any) -> Any:
+    """Recursively convert JSON dict/list to SimpleNamespace for renderer."""
+    if isinstance(obj, dict):
+        return SimpleNamespace(
+            **{k: _json_to_ns(v) for k, v in obj.items()},
+        )
+    if isinstance(obj, list):
+        return [_json_to_ns(x) for x in obj]
+    return obj
 
 
 def _wecom_dc_internal_base_url(
@@ -320,7 +337,14 @@ class WecomChannel(BaseChannel):
                 return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
             meta["dc_platform_authorization"] = auth
             meta["_dc_im_auth_cleanup"] = True
+            tgt = (data.get("target_agent_id") or "").strip()
+            if tgt:
+                meta["dc_target_agent_id"] = tgt
+                meta["dc_clear_target_agent_id"] = tgt
             return None
+        user_msg = (data.get("user_message") or "").strip()
+        if user_msg:
+            return user_msg
         if status == "not_found":
             return _WECOM_DC_MSG_NOT_FOUND
         if status == "ambiguous":
@@ -331,6 +355,10 @@ class WecomChannel(BaseChannel):
             return _WECOM_DC_MSG_WORKSPACE_NOT_FOUND
         if status == "user_inactive":
             return _WECOM_DC_MSG_USER_INACTIVE
+        if status == "template_unavailable":
+            return _WECOM_DC_MSG_TEMPLATE_UNAVAILABLE
+        if status == "provision_failed":
+            return _WECOM_DC_MSG_PROVISION_FAILED
         logger.warning("wecom dc im-auth: unexpected payload %s", data)
         return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
 
@@ -349,15 +377,20 @@ class WecomChannel(BaseChannel):
         if not base or not secret or not wid:
             return
         clear_url = f"{base}/clear-im-auth"
+        clear_tgt = (
+            (send_meta.get("dc_clear_target_agent_id") or "").strip()
+            if send_meta
+            else ""
+        )
+        headers = {
+            "X-Service-Secret": secret,
+            "X-Agent-Id": wid,
+        }
+        if clear_tgt:
+            headers["X-Target-Agent-Id"] = clear_tgt
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                await client.post(
-                    clear_url,
-                    headers={
-                        "X-Service-Secret": secret,
-                        "X-Agent-Id": wid,
-                    },
-                )
+                await client.post(clear_url, headers=headers)
         except Exception:
             logger.warning("wecom dc clear-im-auth failed", exc_info=True)
 
@@ -458,6 +491,137 @@ class WecomChannel(BaseChannel):
             "content_parts": merged_parts,
             "meta": dict(last.get("meta") or {}),
         }
+
+    def _copaw_loopback_api_base(self) -> str:
+        return (
+            os.getenv("COPAW_LOOPBACK_API_BASE", "http://127.0.0.1:8088")
+            .strip()
+            .rstrip("/")
+        )
+
+    async def _consume_one_request(self, payload: Any) -> None:
+        if isinstance(payload, dict):
+            meta = payload.get("meta") or {}
+            tid = (meta.get("dc_target_agent_id") or "").strip()
+            if tid:
+                await self._consume_via_remote_copaw_agent(payload, tid)
+                return
+        await super()._consume_one_request(payload)
+
+    async def _consume_via_remote_copaw_agent(
+        self,
+        payload: dict,
+        target_agent_id: str,
+    ) -> None:
+        """广场企微网关：将对话转发到用户专属 CoPaw agent 的 console/chat SSE。"""
+        request = self._payload_to_request(payload)
+        if isinstance(payload, dict):
+            send_meta = dict(payload.get("meta") or {})
+            if payload.get("session_webhook"):
+                send_meta["session_webhook"] = payload["session_webhook"]
+        else:
+            send_meta = getattr(request, "channel_meta", None) or {}
+
+        bot_prefix = getattr(self, "bot_prefix", "") or ""
+        if bot_prefix and "bot_prefix" not in send_meta:
+            send_meta = {**send_meta, "bot_prefix": bot_prefix}
+
+        to_handle = self.get_to_handle_from_request(request)
+        await self._before_consume_process(request)
+
+        base = self._copaw_loopback_api_base()
+        url = f"{base}/api/agents/{target_agent_id}/console/chat"
+
+        try:
+            body = request.model_dump(mode="json", exclude_none=True)
+        except Exception:
+            logger.exception("wecom plaza proxy: model_dump failed")
+            await self._on_consume_error(request, to_handle, "Internal error")
+            await self._after_agent_round_for_payload_meta(send_meta)
+            return
+
+        remote_meta = dict(send_meta)
+        remote_meta.pop("wecom_frame", None)
+        remote_meta.pop("wecom_processing_stream_id", None)
+        body["meta"] = remote_meta
+        body["stream"] = True
+        body["reconnect"] = False
+
+        last_response: Any = None
+        try:
+            timeout = httpx.Timeout(600.0, connect=30.0)
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", url, json=body) as resp:
+                    if resp.status_code != 200:
+                        raw = (await resp.aread())[:800]
+                        logger.warning(
+                            "wecom plaza proxy: HTTP %s body=%s",
+                            resp.status_code,
+                            raw.decode("utf-8", errors="replace"),
+                        )
+                        await self._on_consume_error(
+                            request,
+                            to_handle,
+                            "Agent request failed",
+                        )
+                        return
+
+                    buf = ""
+                    async for chunk in resp.aiter_text():
+                        buf += chunk
+                        while "\n\n" in buf:
+                            block, buf = buf.split("\n\n", 1)
+                            for line in block.split("\n"):
+                                line_st = line.strip()
+                                if not line_st.startswith("data:"):
+                                    continue
+                                raw_json = line_st[5:].strip()
+                                if not raw_json or raw_json == "[DONE]":
+                                    continue
+                                try:
+                                    ev_dict = json.loads(raw_json)
+                                except json.JSONDecodeError:
+                                    continue
+                                event = _json_to_ns(ev_dict)
+                                obj = getattr(event, "object", None)
+                                status = getattr(event, "status", None)
+                                done = status in (
+                                    RunStatus.Completed,
+                                    "completed",
+                                )
+                                if obj == "message" and done:
+                                    await self.on_event_message_completed(
+                                        request,
+                                        to_handle,
+                                        event,
+                                        send_meta,
+                                    )
+                                elif obj == "response":
+                                    last_response = event
+                                    await self.on_event_response(
+                                        request,
+                                        event,
+                                    )
+
+            err_msg = self._get_response_error_message(last_response)
+            if err_msg:
+                await self._on_consume_error(
+                    request,
+                    to_handle,
+                    f"Error: {err_msg}",
+                )
+            if self._on_reply_sent:
+                args = self.get_on_reply_sent_args(request, to_handle)
+                self._on_reply_sent(self.channel, *args)
+        except Exception:
+            logger.exception("wecom plaza proxy failed")
+            await self._on_consume_error(
+                request,
+                to_handle,
+                "Internal error",
+            )
+        finally:
+            await self._after_agent_round_for_payload_meta(send_meta)
 
     # ------------------------------------------------------------------
     # Message dedup helper
@@ -635,6 +799,18 @@ class WecomChannel(BaseChannel):
                 "wecom_frame": frame,
                 "is_group": is_group,
             }
+
+            if is_group:
+                logger.info(
+                    "wecom: group chat not supported chatid=%s",
+                    (chatid or "")[:20],
+                )
+                await self._send_text_via_frame(
+                    frame,
+                    _WECOM_GROUP_NOT_SUPPORTED,
+                    fallback_chatid=chatid,
+                )
+                return
 
             allowed, error_msg = self._check_allowlist(sender_id, is_group)
             if not allowed:

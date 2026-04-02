@@ -40,10 +40,22 @@ class Settings(BaseSettings):
     IDT_USER_INFO_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/get_user_info"
     # 第一步未带 state 时：OAuth redirect_uri = {本字段}/api/v1/auth/login_idt（须与控制台完全一致）
     IDT_PUBLIC_API_BASE: str = "https://agent-sundray.atrust.sangfor.com"
+    PLATFORM_PUBLIC_BASE: str = ""
 
     @property
     def database_url(self) -> str:
         return f"mysql+asyncmy://{self.MYSQL_USER}:{self.MYSQL_PASSWORD}@{self.MYSQL_HOST}:{self.MYSQL_PORT}/{self.MYSQL_DB}"
+
+    @property
+    def internal_wecom_api_base(self) -> str:
+        root = (
+            (self.PLATFORM_PUBLIC_BASE or self.IDT_PUBLIC_API_BASE or "").strip().rstrip(
+                "/"
+            )
+        )
+        if not root:
+            return ""
+        return f"{root}/api/v1/internal/wecom"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

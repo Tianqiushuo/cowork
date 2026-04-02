@@ -74,6 +74,17 @@ class TemplateDetailResponse(TemplateResponse):
     permissions: list[dict]
 
 
+class PlazaTemplateWecomResponse(BaseModel):
+    bot_id: str | None = None
+    secret_configured: bool = False
+    gateway_copaw_agent_id: str | None = None
+
+
+class PlazaTemplateWecomUpdateRequest(BaseModel):
+    bot_id: str
+    secret: str | None = None
+
+
 class PublishVersionRequest(BaseModel):
     version_label: str | None = None
     changelog: str

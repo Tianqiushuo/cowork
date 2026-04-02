@@ -1,8 +1,21 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Card, Table, Button, Space, Tag, Image, message, Popconfirm } from 'antd';
+import {
+  Card,
+  Table,
+  Button,
+  Space,
+  Tag,
+  Image,
+  message,
+  Popconfirm,
+  Drawer,
+  Form,
+  Input,
+} from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
+import { ApiError } from '@/api/request';
 import { loadDeptOrgTreeOnce } from '@/api/modules/user/hrmSysDept';
 import { loadTemplateFormDictsOnce } from '@/api/modules/user/sysDict';
 import type { Template } from '@/api/types';
@@ -19,6 +32,11 @@ export default function TemplatesList() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [wecomOpen, setWecomOpen] = useState(false);
+  const [wecomTplId, setWecomTplId] = useState<number | null>(null);
+  const [wecomTplName, setWecomTplName] = useState('');
+  const [wecomLoading, setWecomLoading] = useState(false);
+  const [wecomForm] = Form.useForm<{ bot_id: string; secret?: string }>();
 
   const load = async (p = page) => {
     setLoading(true);
@@ -54,6 +72,46 @@ export default function TemplatesList() {
     await adminTemplatesApi.offline(id);
     message.success(t('common.success'));
     load();
+  };
+
+  const openWecom = async (id: number, name: string) => {
+    setWecomTplId(id);
+    setWecomTplName(name);
+    setWecomOpen(true);
+    setWecomLoading(true);
+    wecomForm.resetFields();
+    try {
+      const cfg = await adminTemplatesApi.getWecom(id);
+      wecomForm.setFieldsValue({
+        bot_id: cfg.bot_id ?? '',
+        secret: '',
+      });
+    } catch {
+      message.error('加载企微配置失败');
+      setWecomOpen(false);
+    } finally {
+      setWecomLoading(false);
+    }
+  };
+
+  const saveWecom = async () => {
+    if (wecomTplId == null) return;
+    try {
+      const v = await wecomForm.validateFields();
+      setWecomLoading(true);
+      await adminTemplatesApi.putWecom(wecomTplId, {
+        bot_id: v.bot_id.trim(),
+        secret: v.secret?.trim() || undefined,
+      });
+      message.success('已保存');
+      setWecomOpen(false);
+    } catch (e: unknown) {
+      if (e instanceof ApiError) {
+        message.error(e.message);
+      }
+    } finally {
+      setWecomLoading(false);
+    }
   };
 
   const columns: ColumnsType<Template> = [
@@ -124,12 +182,15 @@ export default function TemplatesList() {
     {
       title: t('common.actions'),
       key: 'actions',
-      width: 220,
+      width: 300,
       fixed: 'right',
       render: (_: unknown, record: Template) => (
         <Space>
           <Button size="small" onClick={() => navigate(`/admin/templates/${record.id}/edit`)}>
             {t('common.edit')}
+          </Button>
+          <Button size="small" onClick={() => openWecom(record.id, record.name)}>
+            企微配置
           </Button>
           {record.status === 'published' && (
             <Popconfirm title="确定下线？" onConfirm={() => handleOffline(record.id)}>
@@ -150,6 +211,42 @@ export default function TemplatesList() {
 
   return (
     <Card title={t('admin.templates')}>
+      <Drawer
+        title={`企微配置 — ${wecomTplName}`}
+        width={420}
+        open={wecomOpen}
+        onClose={() => setWecomOpen(false)}
+        destroyOnClose
+        extra={
+          <Space>
+            <Button onClick={() => setWecomOpen(false)}>取消</Button>
+            <Button type="primary" loading={wecomLoading} onClick={() => void saveWecom()}>
+              保存
+            </Button>
+          </Space>
+        }
+      >
+        <p style={{ marginBottom: 16, color: 'rgba(0,0,0,0.55)', fontSize: 13 }}>
+          每个广场模板对应独立企微机器人。保存后将创建/更新 CoPaw 网关 Agent 并下发企微渠道（需平台
+          PLATFORM_PUBLIC_BASE 或 IDT_PUBLIC_API_BASE 可被 CoPaw 访问以完成鉴权）。
+        </p>
+        <Form form={wecomForm} layout="vertical">
+          <Form.Item
+            name="bot_id"
+            label="企微 Bot ID"
+            rules={[{ required: true, message: '请输入 Bot ID' }]}
+          >
+            <Input placeholder="企业微信智能机器人 bot_id" />
+          </Form.Item>
+          <Form.Item
+            name="secret"
+            label="企微 Secret"
+            extra="留空表示不修改已保存的 Secret（首次必须填写）"
+          >
+            <Input.Password placeholder="智能机器人 secret" autoComplete="new-password" />
+          </Form.Item>
+        </Form>
+      </Drawer>
       <Table
         rowKey="id"
         columns={columns}

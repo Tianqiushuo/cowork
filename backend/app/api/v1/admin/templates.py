@@ -1,9 +1,25 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import BadRequestException, NotFoundException
 from app.database import get_db
 from app.deps import require_admin, Principal
-from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, TemplateResponse, TemplateDetailResponse
+from app.models.template import PlazaTemplate
+from app.schemas.template import (
+    PlazaTemplateWecomResponse,
+    PlazaTemplateWecomUpdateRequest,
+    TemplateCreateRequest,
+    TemplateDetailResponse,
+    TemplateResponse,
+    TemplateUpdateRequest,
+)
 from app.schemas.common import PaginatedData
+from app.services.plaza_wecom_service import (
+    decrypt_wecom_secret,
+    encrypt_wecom_secret,
+    ensure_gateway_and_sync_wecom,
+)
 from app.services.template_service import TemplateService
 
 router = APIRouter(prefix="/templates", tags=["admin-templates"])
@@ -74,3 +90,83 @@ async def offline_template(
     service = TemplateService(db)
     await service.offline_template(template_id)
     return {"message": "ok"}
+
+
+@router.get(
+    "/{template_id}/wecom",
+    response_model=PlazaTemplateWecomResponse,
+)
+async def get_template_wecom(
+    template_id: int,
+    principal: Principal = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    r = await db.execute(
+        select(PlazaTemplate).where(
+            PlazaTemplate.id == template_id,
+            PlazaTemplate.org_id == principal.org_id,
+        ),
+    )
+    tpl = r.scalar_one_or_none()
+    if not tpl:
+        raise NotFoundException("模板不存在")
+    return PlazaTemplateWecomResponse(
+        bot_id=tpl.wecom_bot_id,
+        secret_configured=bool(tpl.wecom_secret_encrypted),
+        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+    )
+
+
+@router.put(
+    "/{template_id}/wecom",
+    response_model=PlazaTemplateWecomResponse,
+)
+async def put_template_wecom(
+    template_id: int,
+    body: PlazaTemplateWecomUpdateRequest,
+    request: Request,
+    principal: Principal = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    r = await db.execute(
+        select(PlazaTemplate).where(
+            PlazaTemplate.id == template_id,
+            PlazaTemplate.org_id == principal.org_id,
+        ),
+    )
+    tpl = r.scalar_one_or_none()
+    if not tpl:
+        raise NotFoundException("模板不存在")
+
+    bot_id = (body.bot_id or "").strip()
+    if not bot_id:
+        raise BadRequestException("bot_id 不能为空")
+
+    secret_in = (body.secret or "").strip()
+    if secret_in:
+        secret_plain = secret_in
+    else:
+        secret_plain = decrypt_wecom_secret(tpl.wecom_secret_encrypted)
+    if not secret_plain:
+        raise BadRequestException("请填写企微 Secret（首次配置必填）")
+
+    tpl.wecom_bot_id = bot_id
+    tpl.wecom_secret_encrypted = encrypt_wecom_secret(secret_plain)
+
+    copaw = request.app.state.copaw_client
+    await ensure_gateway_and_sync_wecom(
+        db,
+        copaw,
+        tpl,
+        principal.org_id,
+        bot_id,
+        secret_plain,
+    )
+    await db.commit()
+    await db.refresh(tpl)
+
+    return PlazaTemplateWecomResponse(
+        bot_id=tpl.wecom_bot_id,
+        secret_configured=bool(tpl.wecom_secret_encrypted),
+        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+    )
