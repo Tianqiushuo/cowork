@@ -297,8 +297,11 @@ class WecomChannel(BaseChannel):
 
         if resp.status_code != 200:
             logger.warning(
-                "wecom dc im-auth: HTTP %s body=%s",
+                "wecom dc im-auth: HTTP %s url=%s body=%s "
+                "(数字同事 FastAPI 应为 POST /api/v1/internal/wecom/im-auth；"
+                "若经网关，需放行该路径)",
                 resp.status_code,
+                im_auth_url,
                 (resp.text or "")[:200],
             )
             return _WECOM_DC_MSG_RESOLVE_UNAVAILABLE
