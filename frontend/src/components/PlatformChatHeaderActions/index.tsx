@@ -66,6 +66,9 @@ function PlatformChatSessionDrawer(props: {
 
   const sortedSessions = useMemo(() => {
     return [...sessions].sort((a, b) => {
+      const aIsIM = !!(a as ExtendedSession).meta?.isChannelFixed;
+      const bIsIM = !!(b as ExtendedSession).meta?.isChannelFixed;
+      if (aIsIM !== bIsIM) return aIsIM ? 1 : -1;
       const aTime = (a as ExtendedSession).createdAt;
       const bTime = (b as ExtendedSession).createdAt;
       if (!aTime && !bTime) return 0;

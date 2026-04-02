@@ -90,6 +90,13 @@ export default function SessionsPage() {
 
       {sessions.length === 0 ? <Empty description="暂无会话" /> : (
         <>
+          {consoleSessions.length > 0 && (
+            <>
+              <Divider orientation="left">Web 会话</Divider>
+              <List dataSource={consoleSessions} renderItem={renderSession} />
+            </>
+          )}
+
           {activeIMSessions.length > 0 && (
             <>
               <Divider orientation="left">IM 固定会话</Divider>
@@ -101,13 +108,6 @@ export default function SessionsPage() {
             <>
               <Divider orientation="left">已禁用的 IM 会话</Divider>
               <List dataSource={disabledIMSessions} renderItem={renderSession} />
-            </>
-          )}
-
-          {consoleSessions.length > 0 && (
-            <>
-              <Divider orientation="left">Web 会话</Divider>
-              <List dataSource={consoleSessions} renderItem={renderSession} />
             </>
           )}
         </>

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { message, Space } from 'antd';
+import { message, Space, Alert } from 'antd';
 import { SparkCopyLine } from '@agentscope-ai/icons';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
@@ -94,6 +94,8 @@ export default function WorkspaceChatPage() {
   const openFileDrawer = useCallback(() => setFileDrawerOpen(true), []);
   const isMobile = useIsMobile();
 
+  const [isIMSession, setIsIMSession] = useState(false);
+
   useEffect(() => {
     sessionApi.setChatRef(chatRef);
     return () => sessionApi.setChatRef(null);
@@ -108,6 +110,26 @@ export default function WorkspaceChatPage() {
     };
     return () => { sessionApi.onSessionIdResolved = null; };
   }, [sessionApi]);
+
+  useEffect(() => {
+    const checkIMSession = async () => {
+      const currentSessionId = window.currentSessionId;
+      if (!currentSessionId) {
+        setIsIMSession(false);
+        return;
+      }
+      try {
+        const sessions = await workspacesApi.listSessions(workspaceId);
+        const session = sessions.find((s) => String(s.id) === currentSessionId);
+        setIsIMSession(session?.is_channel_fixed || false);
+      } catch {
+        setIsIMSession(false);
+      }
+    };
+    checkIMSession();
+    const interval = setInterval(checkIMSession, 1000);
+    return () => clearInterval(interval);
+  }, [workspaceId]);
 
   const wrappedSessionApi = useMemo(() => ({
     getSessionList: sessionApi.getSessionList.bind(sessionApi),
@@ -365,7 +387,23 @@ export default function WorkspaceChatPage() {
 
   return (
     <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div className={chatAreaStyles.chatMessagesArea} style={{ flex: 1, minHeight: 0 }}>
+      {isIMSession && (
+        <Alert
+          message="IM 会话只读"
+          description="此会话来自 IM 渠道，只能在 IM 客户端发送消息"
+          type="info"
+          showIcon
+          style={{
+            margin: isMobile ? '12px 12px 0 12px' : '16px 16px 0 16px',
+            flexShrink: 0,
+          }}
+        />
+      )}
+      <div
+        className={chatAreaStyles.chatMessagesArea}
+        data-im-readonly={isIMSession ? 'true' : undefined}
+        style={{ flex: 1, minHeight: 0 }}
+      >
         <ErrorBoundary>
           <AgentScopeRuntimeWebUI ref={chatRef} options={options} />
         </ErrorBoundary>
