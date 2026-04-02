@@ -646,12 +646,17 @@ class WecomChannel(BaseChannel):
                 await self._send_text_via_frame(
                     frame,
                     error_msg or "Access denied.",
+                    fallback_chatid=chatid,
                 )
                 return
 
             block_msg = await self._dc_platform_wecom_prepare_meta(sender_id, meta)
             if block_msg:
-                await self._send_text_via_frame(frame, block_msg)
+                await self._send_text_via_frame(
+                    frame,
+                    block_msg,
+                    fallback_chatid=chatid,
+                )
                 return
 
             # Send "processing" indicator only if message has text content
@@ -939,19 +944,33 @@ class WecomChannel(BaseChannel):
                     chatid[:20],
                 )
 
+    def _is_wecom_ws_send_dead_error(self, exc: BaseException) -> bool:
+        """True when SDK refuses send because the long connection is gone."""
+        msg = str(exc).lower()
+        return "websocket not connected" in msg or (
+            "not connected" in msg and "unable to send" in msg
+        )
+
     async def _send_text_via_frame(
         self,
         frame: Any,
         text: str,
         stream_id: str = "",
+        *,
+        fallback_chatid: str = "",
     ) -> None:
         """Send a text reply using the SDK reply method (stream finish).
+
+        If the WebSocket drops while the agent is thinking (common), fall back
+        to ``send_message(chatid)`` so the user still gets a reply.
 
         Args:
             frame: WebSocket frame from the incoming message.
             text: Content to send.
             stream_id: Optional stream ID to overwrite existing message.
                        If empty, a new UUID is generated.
+            fallback_chatid: Single/group chat id for REST-style send when WS
+                is dead (same as ``wecom_chatid`` in meta).
         """
         if not self._client or not text:
             return
@@ -963,7 +982,27 @@ class WecomChannel(BaseChannel):
                 content=text,
                 finish=True,
             )
-        except Exception:
+        except Exception as e:
+            if (
+                self._is_wecom_ws_send_dead_error(e)
+                and (fallback_chatid or "").strip()
+            ):
+                try:
+                    logger.warning(
+                        "wecom: WebSocket disconnected before reply; "
+                        "using send_message fallback chatid=%s",
+                        (fallback_chatid or "")[:24],
+                    )
+                    await self._client.send_message(
+                        fallback_chatid.strip(),
+                        {
+                            "msgtype": "markdown",
+                            "markdown": {"content": text},
+                        },
+                    )
+                except Exception:
+                    logger.exception("wecom send_message fallback failed")
+                return
             logger.exception("wecom _send_text_via_frame failed")
 
     async def send_content_parts(  # pylint: disable=too-many-locals
@@ -1025,7 +1064,12 @@ class WecomChannel(BaseChannel):
             sid = processing_sid if first_chunk else ""
             first_chunk = False
             if frame:
-                await self._send_text_via_frame(frame, chunk, sid)
+                await self._send_text_via_frame(
+                    frame,
+                    chunk,
+                    sid,
+                    fallback_chatid=chatid,
+                )
             elif chatid:
                 try:
                     await self._client.send_message(
@@ -1080,7 +1124,11 @@ class WecomChannel(BaseChannel):
 
         for chunk in split_text(body):
             if frame:
-                await self._send_text_via_frame(frame, chunk)
+                await self._send_text_via_frame(
+                    frame,
+                    chunk,
+                    fallback_chatid=chatid,
+                )
             elif chatid and self._client:
                 try:
                     await self._client.send_message(
