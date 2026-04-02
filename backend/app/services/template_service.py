@@ -1,6 +1,15 @@
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, distinct, delete as sql_delete
+from sqlalchemy import (
+    select,
+    func,
+    distinct,
+    delete as sql_delete,
+    exists,
+    false,
+    literal,
+    union_all,
+)
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from datetime import datetime
 from app.models import (
@@ -19,12 +28,68 @@ from app.schemas.template import TemplateCreateRequest, TemplateUpdateRequest, T
 from app.schemas.common import PaginatedData
 from app.core.exceptions import NotFoundException
 from app.services.sys_dict_service import SysDictService
+from app.deps import Principal
 
 logger = logging.getLogger(__name__)
 APP_TAG_DICT_TYPE_NAME = "AI智能体应用标签"
 
 
 class TemplateService:
+    @staticmethod
+    def _plaza_permission_exists_union(
+        principal: Principal,
+        template_id_expr,
+    ):
+        """广场数据权限：EXISTS( UNION ALL all/department/user )。"""
+        org_id = principal.org_id
+        viewer_user_id = principal.user_id
+        dept_ids = [
+            str(d).strip()
+            for d in (principal.dept_hierarchy or [])
+            if d is not None and str(d).strip()
+        ]
+        p = Permission
+        common = (
+            p.org_id == org_id,
+            p.asset_type == "template",
+            p.asset_id == template_id_expr,
+        )
+        # 三段命中任一即可可见：全员、部门链命中、指定用户。
+        q_all = (
+            select(literal(1))
+            .select_from(p)
+            .where(*common, p.grantee_type == "all")
+            .correlate_except(Permission)
+        )
+        dept_ok = p.grantee_id.in_(dept_ids) if dept_ids else false()
+        q_dept = (
+            select(literal(1))
+            .select_from(p)
+            .where(
+                *common,
+                p.grantee_type == "department",
+                dept_ok,
+            )
+            .correlate_except(Permission)
+        )
+        q_user = (
+            select(literal(1))
+            .select_from(p)
+            .where(
+                *common,
+                p.grantee_type == "user",
+                p.grantee_id == str(viewer_user_id),
+            )
+            .correlate_except(Permission)
+        )
+        permission_union = union_all(q_all, q_dept, q_user).subquery("perm_hit")
+        # 外层只判断子查询是否有记录，不返回任何权限明细。
+        return exists(
+            select(literal(1))
+            .select_from(permission_union)
+            .correlate(PlazaTemplate)
+        )
+
     @staticmethod
     def _normalize_tag_values(raw_tags) -> list[str]:
         if not isinstance(raw_tags, list):
@@ -241,7 +306,44 @@ class TemplateService:
 
         return PaginatedData(items=items, total=total or 0, page=page, page_size=page_size)
 
-    async def list_templates_all(self, org_id: int, status: str = None, user_id: int | None = None) -> list[TemplateResponse]:
+    async def list_plaza_templates(
+        self,
+        principal: Principal,
+        page: int = 1,
+        page_size: int = 20,
+        status: str = "published",
+    ) -> PaginatedData:
+        """用户广场分页列表（permission 子查询，仅广场使用）。"""
+        base_where = [
+            PlazaTemplate.org_id == principal.org_id,
+            PlazaTemplate.status == status,
+            self._plaza_permission_exists_union(principal, PlazaTemplate.id),
+        ]
+        count_q = select(func.count()).select_from(PlazaTemplate).where(*base_where)
+        total = await self.db.scalar(count_q)
+        list_q = (
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(*base_where)
+            .order_by(PlazaTemplate.created_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        result = await self.db.execute(list_q)
+        paired = [(r[0], r[1]) for r in result.all()]
+        items = await self._with_collect_meta(
+            principal.org_id, paired, principal.user_id
+        )
+        return PaginatedData(
+            items=items, total=total or 0, page=page, page_size=page_size
+        )
+
+    async def list_templates_all(
+        self, org_id: int, status: str = None, user_id: int | None = None
+    ) -> list[TemplateResponse]:
         base_where = [PlazaTemplate.org_id == org_id]
         if status:
             base_where.append(PlazaTemplate.status == status)
@@ -258,6 +360,32 @@ class TemplateService:
         result = await self.db.execute(list_q)
         paired = [(r[0], r[1]) for r in result.all()]
         return await self._with_collect_meta(org_id, paired, user_id)
+
+    async def list_plaza_template_cards(
+        self,
+        principal: Principal,
+        status: str = "published",
+    ) -> list[TemplateResponse]:
+        """用户广场卡片全量列表（permission 子查询，仅广场使用）。"""
+        # 仅返回当前租户、已发布、且命中 permission 的模板卡片。
+        base_where = [
+            PlazaTemplate.org_id == principal.org_id,
+            PlazaTemplate.status == status,
+            self._plaza_permission_exists_union(principal, PlazaTemplate.id),
+        ]
+        list_q = (
+            select(PlazaTemplate, SysDict.name)
+            .outerjoin(
+                SysDict,
+                ai_app_layer_join_on(PlazaTemplate.display_category),
+            )
+            .where(*base_where)
+            .order_by(PlazaTemplate.created_at.desc())
+        )
+        result = await self.db.execute(list_q)
+        paired = [(r[0], r[1]) for r in result.all()]
+        # 统一补充「是否已收藏」与展示字段映射。
+        return await self._with_collect_meta(principal.org_id, paired, principal.user_id)
 
     async def get_template(self, template_id: int, org_id: int) -> TemplateDetailResponse:
         result = await self.db.execute(
@@ -328,6 +456,23 @@ class TemplateService:
             permissions=permissions_list,
         )
 
+    async def get_plaza_template_detail(
+        self,
+        principal: Principal,
+        template_id: int,
+    ) -> TemplateDetailResponse:
+        """广场模板详情：须通过 permission（与列表一致）。"""
+        hit = await self.db.scalar(
+            select(PlazaTemplate.id).where(
+                PlazaTemplate.id == template_id,
+                PlazaTemplate.org_id == principal.org_id,
+                self._plaza_permission_exists_union(principal, PlazaTemplate.id),
+            )
+        )
+        if hit is None:
+            raise NotFoundException("模板不存在")
+        return await self.get_template(template_id, principal.org_id)
+
     async def update_template(self, template_id: int, data: TemplateUpdateRequest) -> TemplateResponse:
         result = await self.db.execute(select(PlazaTemplate).where(PlazaTemplate.id == template_id))
         template = result.scalar_one_or_none()
@@ -391,28 +536,31 @@ class TemplateService:
         template.updated_at = datetime.utcnow()
         await self.db.commit()
 
-    async def record_plaza_template_enter(
-        self, org_id: int, template_id: int, user_id: int
+    async def record_plaza_enter_click(
+        self,
+        principal: Principal,
+        template_id: int,
     ) -> tuple[int, int]:
-        """写入一条进入流水，返回该模板当前 (总次数, 去重人数)。"""
+        """广场进入打点：须通过 permission。"""
         result = await self.db.execute(
             select(PlazaTemplate.id).where(
                 PlazaTemplate.id == template_id,
-                PlazaTemplate.org_id == org_id,
+                PlazaTemplate.org_id == principal.org_id,
                 PlazaTemplate.status == "published",
+                self._plaza_permission_exists_union(principal, PlazaTemplate.id),
             )
         )
         if result.scalar_one_or_none() is None:
             raise NotFoundException("模板不存在或已下线")
 
         row = PlazaTemplateLog(
-            org_id=org_id,
+            org_id=principal.org_id,
             template_id=template_id,
-            user_id=user_id,
+            user_id=principal.user_id,
             created_at=datetime.utcnow(),
         )
         self.db.add(row)
         await self.db.commit()
 
-        stats = await self._enter_log_stats(org_id, [template_id])
+        stats = await self._enter_log_stats(principal.org_id, [template_id])
         return stats.get(int(template_id), (0, 0))
