@@ -16,14 +16,14 @@ const { Sider, Content } = Layout;
 const MENU_ITEMS = [
   { type: 'group' as const, label: '', key: 'chat-group', children: [
     { key: 'chat', icon: <MessageOutlined />, labelKey: 'workspace.sidebar_chat' },
-    { key: 'basic', icon: <IdcardOutlined />, labelKey: 'workspace.sidebar_basic_info' },
   ]},
   { type: 'group' as const, label: 'Agent', key: 'agent-group', children: [
-    { key: 'workspace', icon: <FolderOutlined />, labelKey: 'workspace.sidebar_workspace' },
     { key: 'skills', icon: <AppstoreOutlined />, labelKey: 'workspace.sidebar_skills' },
     { key: 'mcps', icon: <ApiOutlined />, labelKey: 'workspace.sidebar_mcp' },
     { key: 'channels', icon: <WechatOutlined />, label: 'IM 配置' },
+    { key: 'workspace', icon: <FolderOutlined />, labelKey: 'workspace.sidebar_workspace' },
     { key: 'config', icon: <SettingOutlined />, label: '运行配置' },
+    { key: 'basic', icon: <IdcardOutlined />, labelKey: 'workspace.sidebar_basic_info' },
     { key: 'crons', icon: <ClockCircleOutlined />, label: '定时任务' },
   ]},
 ];
@@ -158,7 +158,7 @@ export default function WorkspaceLayout() {
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
-          overflow: isWorkspaceChatView ? 'hidden' : 'auto',
+          overflow: 'hidden',
           background: '#f5f5f5',
           position: 'relative',
         }}
@@ -189,7 +189,8 @@ export default function WorkspaceLayout() {
             minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'hidden',
+            overflow: isWorkspaceChatView ? 'hidden' : 'auto',
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           <Outlet context={outletContext} />
