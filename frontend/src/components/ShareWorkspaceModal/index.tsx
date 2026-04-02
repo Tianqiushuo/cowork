@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Modal, Form, Input, Select, InputNumber, Button, message } from 'antd';
+import { Modal, Form, Input, Select, InputNumber, Button, message, Grid } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import ImageUpload from '@/components/ImageUpload';
@@ -58,11 +58,17 @@ export default function ShareWorkspaceModal({
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
-  /** 标签列约 5 个汉字宽；输入区占满剩余宽度 */
-  const formItemLayout = {
-    labelCol: { flex: '0 0 6em' },
-    wrapperCol: { flex: 1 },
-  } as const;
+  const screens = Grid.useBreakpoint();
+  /** 与 UserLayout 一致：md 未就绪时先按桌面，避免首屏误判 */
+  const isMobile = screens.md === false;
+
+  /** 桌面：标签列约 6em；移动端：纵向表单项由 antd 默认占满宽 */
+  const formItemLayout = isMobile
+    ? {}
+    : ({
+        labelCol: { flex: '0 0 6em' },
+        wrapperCol: { flex: 1 },
+      } as const);
 
   /** 弹框整体不超过视口 80%，仅中间区域滚动，标题与底部按钮固定 */
   const modalStyles = {
@@ -76,9 +82,9 @@ export default function ShareWorkspaceModal({
       flex: 1,
       minHeight: 0,
       overflowY: 'auto' as const,
-      /* 首行与标题区留白加大；右侧与滚动条留出间距（antd 默认约 24px） */
-      paddingTop: 32,
-      paddingRight: 32,
+      paddingTop: isMobile ? 16 : 32,
+      paddingRight: isMobile ? 16 : 32,
+      paddingLeft: isMobile ? 16 : undefined,
     },
   };
 
@@ -120,15 +126,15 @@ export default function ShareWorkspaceModal({
       onOk={handleSubmit}
       onCancel={onClose}
       confirmLoading={loading}
-      width={720}
+      width={isMobile ? 'calc(100vw - 32px)' : 720}
       styles={modalStyles}
       centered
     >
       <Form
-        className={styles.form}
+        className={isMobile ? undefined : styles.formDesktop}
         form={form}
-        layout="horizontal"
-        labelAlign="right"
+        layout={isMobile ? 'vertical' : 'horizontal'}
+        labelAlign={isMobile ? 'left' : 'right'}
         colon={false}
         labelWrap
         {...formItemLayout}
@@ -206,7 +212,14 @@ export default function ShareWorkspaceModal({
                   return (
                   <div
                     key={key}
-                    style={{ display: 'flex', gap: 8, alignItems: 'flex-start', width: '100%', marginBottom: 8 }}
+                    className={isMobile ? styles.exampleRowMobile : undefined}
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      alignItems: 'flex-start',
+                      width: '100%',
+                      marginBottom: 8,
+                    }}
                   >
                     <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
                       <Form.Item {...restField} name={[field.name, 'title']} noStyle>
@@ -218,7 +231,13 @@ export default function ShareWorkspaceModal({
                         <Input placeholder="提示内容" style={{ width: '100%' }} />
                       </Form.Item>
                     </div>
-                    <Button style={{ flexShrink: 0 }} onClick={() => remove(field.name)}>删除</Button>
+                    <Button
+                      className={isMobile ? styles.exampleRowMobileDelete : undefined}
+                      style={{ flexShrink: 0 }}
+                      onClick={() => remove(field.name)}
+                    >
+                      删除
+                    </Button>
                   </div>
                   );
                 })}

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Row, Col, Card, Tag, Typography, Empty, Spin, Button, Modal, Form, Input, Select, InputNumber, message, Popconfirm } from 'antd';
+import { Row, Col, Card, Tag, Typography, Empty, Spin, Button, Modal, Form, Input, Select, InputNumber, message, Popconfirm, Grid } from 'antd';
 import { PlusOutlined, MessageOutlined, SettingOutlined, ShareAltOutlined, DeleteOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
@@ -42,6 +42,10 @@ export default function WorkspacesPage() {
   const [tagLoading, setTagLoading] = useState(false);
   const [deptOrgTree, setDeptOrgTree] = useState<HrmSysDeptOrgNode[]>([]);
   const [deptLoading, setDeptLoading] = useState(false);
+
+  const screens = Grid.useBreakpoint();
+  /** 与 UserLayout 一致：md 未就绪时先按桌面，避免首屏误判 */
+  const isMobile = screens.md === false;
 
   const load = () => {
     setLoading(true);
@@ -124,10 +128,12 @@ export default function WorkspacesPage() {
     };
   }, []);
 
-  const createFormLayout = {
-    labelCol: { flex: '0 0 6em' },
-    wrapperCol: { flex: 1 },
-  } as const;
+  const createFormLayout = isMobile
+    ? {}
+    : ({
+        labelCol: { flex: '0 0 6em' },
+        wrapperCol: { flex: 1 },
+      } as const);
 
   const createModalStyles = {
     content: {
@@ -140,8 +146,9 @@ export default function WorkspacesPage() {
       flex: 1,
       minHeight: 0,
       overflowY: 'auto' as const,
-      paddingTop: 32,
-      paddingRight: 32,
+      paddingTop: isMobile ? 16 : 32,
+      paddingRight: isMobile ? 16 : 32,
+      paddingLeft: isMobile ? 16 : undefined,
     },
   };
 
@@ -321,15 +328,15 @@ export default function WorkspacesPage() {
         onOk={handleCreate}
         onCancel={() => { setModalOpen(false); form.resetFields(); }}
         confirmLoading={creating}
-        width={720}
+        width={isMobile ? 'calc(100vw - 32px)' : 720}
         centered
         styles={createModalStyles}
       >
         <Form
-          className={shareFormStyles.form}
+          className={isMobile ? undefined : shareFormStyles.formDesktop}
           form={form}
-          layout="horizontal"
-          labelAlign="right"
+          layout={isMobile ? 'vertical' : 'horizontal'}
+          labelAlign={isMobile ? 'left' : 'right'}
           colon={false}
           labelWrap
           {...createFormLayout}
@@ -403,7 +410,14 @@ export default function WorkspacesPage() {
                     return (
                     <div
                       key={key}
-                      style={{ display: 'flex', gap: 8, alignItems: 'flex-start', width: '100%', marginBottom: 8 }}
+                      className={isMobile ? shareFormStyles.exampleRowMobile : undefined}
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        alignItems: 'flex-start',
+                        width: '100%',
+                        marginBottom: 8,
+                      }}
                     >
                       <div style={{ flex: '0 0 26%', minWidth: 96, maxWidth: 200 }}>
                         <Form.Item {...restField} name={[field.name, 'title']} noStyle>
@@ -415,7 +429,13 @@ export default function WorkspacesPage() {
                           <Input placeholder="提示内容" style={{ width: '100%' }} />
                         </Form.Item>
                       </div>
-                      <Button style={{ flexShrink: 0 }} onClick={() => remove(field.name)}>删除</Button>
+                      <Button
+                        className={isMobile ? shareFormStyles.exampleRowMobileDelete : undefined}
+                        style={{ flexShrink: 0 }}
+                        onClick={() => remove(field.name)}
+                      >
+                        删除
+                      </Button>
                     </div>
                     );
                   })}
