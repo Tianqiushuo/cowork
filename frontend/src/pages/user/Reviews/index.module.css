@@ -1,0 +1,163 @@
+.mobileStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+
+.mobileCard :global(.ant-card-body) {
+  padding: 14px 12px;
+}
+
+/* 图标只与标题区并排，不贯穿整卡高度 */
+.mobileTopRow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.mobileThumb {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ant-color-fill-secondary, #f5f5f5);
+}
+
+.mobileHeadText {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 卡片名称与审核状态同一行，状态靠右 */
+.mobileTitleBlock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileCardRest {
+  width: 100%;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.mobileTitle {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobileStatusRow {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* 标题与内容同一行（分类、标签） */
+.mobileFieldRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+  margin-top: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileCardRest > .mobileFieldRow:first-child {
+  margin-top: 0;
+}
+
+.mobileFieldLabelInline {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.45));
+}
+
+.mobileFieldValueInline {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.mobileFieldBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 22px;
+}
+
+.mobileFieldPlaceholder {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ant-color-text-quaternary, rgba(0, 0, 0, 0.25));
+}
+
+.mobileTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileTags :global(.ant-tag) {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobileMeta {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.45));
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ant-color-split, rgba(5, 5, 5, 0.06));
+}
+
+.mobileMetaTopRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileSubmitDate {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  padding-top: 2px;
+}
+
+.mobileMetaLine {
+  margin-top: 2px;
+}
+
+.mobileDetailBtn {
+  flex-shrink: 0;
+  padding: 0 !important;
+  margin: 0 !important;
+  height: auto;
+  line-height: 1.4;
+}

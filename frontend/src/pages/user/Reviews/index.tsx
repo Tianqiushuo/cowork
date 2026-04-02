@@ -13,11 +13,13 @@ import {
   Typography,
   message,
   Spin,
+  Grid,
 } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { userReviewsApi } from '@/api/modules/user/reviews';
 import type { ReviewRecord, UserReviewDetail } from '@/api/types';
 import type { ColumnsType } from 'antd/es/table';
+import styles from './index.module.css';
 
 const statusColors: Record<string, string> = { pending: 'processing', approved: 'success', rejected: 'error' };
 const statusLabels: Record<string, string> = { pending: '审核中', approved: '已通过', rejected: '已拒绝' };
@@ -29,6 +31,20 @@ function scopeLabel(type: string | null | undefined, ids: string[] | null | unde
   return type || '—';
 }
 
+function categoryDisplay(row: ReviewRecord) {
+  return (
+    (row.display_category_name && row.display_category_name.trim()) ||
+    row.display_category ||
+    '—'
+  );
+}
+
+/** 应用标签可能为 null / [] / 含空串，统一成可展示列表 */
+function normalizedDisplayTags(tags: string[] | null | undefined): string[] {
+  if (!Array.isArray(tags)) return [];
+  return tags.map((x) => String(x ?? '').trim()).filter(Boolean);
+}
+
 export default function UserReviewsPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<ReviewRecord[]>([]);
@@ -37,6 +53,9 @@ export default function UserReviewsPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<UserReviewDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  const screens = Grid.useBreakpoint();
+  const isMobile = screens.md === false;
 
   useEffect(() => {
     let cancelled = false;
@@ -86,10 +105,7 @@ export default function UserReviewsPage() {
       dataIndex: 'display_category',
       key: 'display_category',
       width: 100,
-      render: (_: string | null | undefined, row: ReviewRecord) =>
-        (row.display_category_name && row.display_category_name.trim()) ||
-        row.display_category ||
-        '—',
+      render: (_: string | null | undefined, row: ReviewRecord) => categoryDisplay(row),
     },
     {
       title: '应用标签',
@@ -154,22 +170,122 @@ export default function UserReviewsPage() {
       <Typography.Title level={3} className="dc-page-title" style={{ paddingBottom: 10 }}>
         我的审核
       </Typography.Title>
-      <Card>
-        <Tabs activeKey={status} onChange={setStatus}>
+      <Card
+        styles={{
+          body: { padding: isMobile ? 12 : 24 },
+        }}
+      >
+        <Tabs
+          activeKey={status}
+          onChange={setStatus}
+          size={isMobile ? 'small' : 'middle'}
+          tabBarStyle={{ marginBottom: isMobile ? 8 : 16 }}
+        >
           <Tabs.TabPane tab="全部" key="" />
           <Tabs.TabPane tab="审核中" key="pending" />
           <Tabs.TabPane tab="已通过" key="approved" />
           <Tabs.TabPane tab="已拒绝" key="rejected" />
         </Tabs>
-        <Table
-          rowKey="id"
-          columns={columns}
-          dataSource={data}
-          loading={loading}
-          pagination={false}
-          locale={{ emptyText: <Empty description="暂无审核记录" /> }}
-          scroll={{ x: 1200 }}
-        />
+        {isMobile ? (
+          <Spin spinning={loading}>
+            {data.length === 0 && !loading ? (
+              <Empty description="暂无审核记录" />
+            ) : (
+              <div className={styles.mobileStack}>
+                {data.map((r) => {
+                  const tagList = normalizedDisplayTags(r.display_tags);
+                  return (
+                  <Card key={r.id} size="small" className={styles.mobileCard} bordered>
+                    <div className={styles.mobileTopRow}>
+                      <div className={styles.mobileThumb}>
+                        {r.display_icon_url ? (
+                          <Image
+                            src={r.display_icon_url}
+                            alt=""
+                            width={44}
+                            height={44}
+                            style={{ objectFit: 'cover', display: 'block' }}
+                            preview={false}
+                          />
+                        ) : null}
+                      </div>
+                      <div className={styles.mobileHeadText}>
+                        <div className={styles.mobileTitleBlock}>
+                          <div className={styles.mobileTitle} title={r.name || undefined}>
+                            {r.name || '—'}
+                          </div>
+                          <div className={styles.mobileStatusRow}>
+                            <Tag color={statusColors[r.status]} style={{ margin: 0 }}>
+                              {statusLabels[r.status] || r.status}
+                            </Tag>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div className={styles.mobileCardRest}>
+                      <div className={styles.mobileFieldRow}>
+                        <span className={styles.mobileFieldLabelInline}>应用分类</span>
+                        <span className={styles.mobileFieldValueInline}>{categoryDisplay(r)}</span>
+                      </div>
+                      <div className={styles.mobileFieldRow}>
+                        <span className={styles.mobileFieldLabelInline}>应用标签</span>
+                        <div className={styles.mobileFieldBody}>
+                          {tagList.length > 0 ? (
+                            <div className={styles.mobileTags}>
+                              {tagList.map((x, i) => (
+                                <Tag key={`${i}-${x}`} title={x}>
+                                  {x}
+                                </Tag>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className={styles.mobileFieldPlaceholder}>—</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className={styles.mobileMeta}>
+                        <div className={styles.mobileMetaTopRow}>
+                          <div className={styles.mobileSubmitDate}>
+                            提交日期：{new Date(r.created_at).toLocaleString()}
+                          </div>
+                          <Button
+                            type="link"
+                            size="small"
+                            className={styles.mobileDetailBtn}
+                            onClick={() => openDetail(r.id)}
+                          >
+                            查看详情
+                          </Button>
+                        </div>
+                        {r.reviewed_at ? (
+                          <div className={styles.mobileMetaLine}>
+                            审核：{new Date(r.reviewed_at).toLocaleString()}
+                          </div>
+                        ) : null}
+                        {r.review_comment ? (
+                          <div className={styles.mobileMetaLine}>
+                            意见：{r.review_comment}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </Card>
+                  );
+                })}
+              </div>
+            )}
+          </Spin>
+        ) : (
+          <Table
+            rowKey="id"
+            columns={columns}
+            dataSource={data}
+            loading={loading}
+            pagination={false}
+            locale={{ emptyText: <Empty description="暂无审核记录" /> }}
+            scroll={{ x: 1200 }}
+          />
+        )}
       </Card>
 
       <Drawer
@@ -179,7 +295,8 @@ export default function UserReviewsPage() {
           setDetailOpen(false);
           setDetail(null);
         }}
-        width={640}
+        width={isMobile ? '100%' : 640}
+        styles={{ body: { padding: isMobile ? 12 : 24 } }}
         destroyOnClose
       >
         {detailLoading ? (
