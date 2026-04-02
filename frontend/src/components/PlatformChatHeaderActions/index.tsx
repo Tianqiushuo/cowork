@@ -14,8 +14,8 @@ import { SparkHistoryLine, SparkLocalFileLine, SparkNewChatFill } from '@agentsc
 import {
   useChatAnywhereSessions,
   useChatAnywhereSessionsState,
-  type IAgentScopeRuntimeWebUISession,
-} from '@agentscope-ai/chat';
+} from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI';
+import type { IAgentScopeRuntimeWebUISession } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/types/ISessions';
 import type { PlatformSessionApi } from '@/pages/user/Chat/sessionApi';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
