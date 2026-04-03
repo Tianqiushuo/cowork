@@ -282,9 +282,6 @@ export default function WorkspacesPage() {
                 <div className={styles.content}>
                   <h3 className={styles.contentTitle}>{ws.name || `Agent #${ws.id}`}</h3>
                   <p className={styles.desc}>{ws.description || '暂无描述'}</p>
-                  <Typography.Text type="secondary" className={styles.dateText}>
-                    {new Date(ws.created_at).toLocaleDateString()}
-                  </Typography.Text>
                 </div>
 
                 <div className={styles.footer}>

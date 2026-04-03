@@ -65,6 +65,8 @@ export type WorkspaceChatUiSource = {
   chat_app_description?: string | null;
   chat_icon_url?: string | null;
   avatar_url?: string | null;
+  /** 个人工作区应用图标（与卡片一致）；后端 GET 会并入 chat_icon_url，此处作兜底 */
+  instance_config?: { display_icon_url?: string | null } | null;
   chat_example_questions?: unknown;
 };
 
@@ -95,8 +97,10 @@ export function mergeWelcomeWithWorkspace(
     defaults.nick;
   const greeting = workspace.chat_welcome_content?.trim() || defaults.greeting;
   const description = workspace.chat_app_description?.trim() || defaults.description;
+  const iconFromConfig = workspace.instance_config?.display_icon_url?.trim();
   const avatar =
     workspace.chat_icon_url?.trim() ||
+    iconFromConfig ||
     workspace.avatar_url?.trim() ||
     defaults.avatar;
   const parsed = exampleQuestionsToPrompts(workspace.chat_example_questions);

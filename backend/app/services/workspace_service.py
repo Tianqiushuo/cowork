@@ -395,7 +395,9 @@ class WorkspaceService:
         if wtype == "template_direct":
             if template:
                 chat_app_description = template.description
-                chat_icon_url = template.display_icon_url
+                raw_tpl_icon = template.display_icon_url
+                if isinstance(raw_tpl_icon, str) and raw_tpl_icon.strip():
+                    chat_icon_url = raw_tpl_icon.strip()
                 chat_welcome_content = template.welcome_content
                 raw_ex = template.example_questions
                 if isinstance(raw_ex, list) and len(raw_ex) > 0:
@@ -405,10 +407,15 @@ class WorkspaceService:
             if not (chat_app_description and str(chat_app_description).strip()):
                 if template and template.description:
                     chat_app_description = template.description
-            if ws.avatar_url:
-                chat_icon_url = ws.avatar_url
+            icon_ic = ic.get("display_icon_url")
+            if isinstance(icon_ic, str) and icon_ic.strip():
+                chat_icon_url = icon_ic.strip()
+            elif ws.avatar_url and str(ws.avatar_url).strip():
+                chat_icon_url = str(ws.avatar_url).strip()
             elif template and template.display_icon_url:
-                chat_icon_url = template.display_icon_url
+                raw = template.display_icon_url
+                if isinstance(raw, str) and raw.strip():
+                    chat_icon_url = raw.strip()
             wc_ic = ic.get("welcome_content")
             if isinstance(wc_ic, str) and wc_ic.strip():
                 chat_welcome_content = wc_ic

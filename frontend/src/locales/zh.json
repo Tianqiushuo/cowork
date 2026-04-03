@@ -121,8 +121,8 @@
     "disabled": "已禁用"
   },
   "channels": {
-    "title": "频道",
-    "description": "管理和配置消息频道",
+    "title": "IM配置",
+    "description": "管理和配置IM 通话",
     "loading": "正在加载频道...",
     "configSaved": "配置保存成功",
     "configFailed": "配置保存失败",
