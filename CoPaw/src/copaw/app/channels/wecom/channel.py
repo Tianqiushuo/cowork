@@ -468,6 +468,22 @@ class WecomChannel(BaseChannel):
             return h.removeprefix("wecom:")
         return h
 
+    def _effective_wecom_recipient(
+        self,
+        meta: Optional[Dict[str, Any]],
+        to_handle: str,
+    ) -> str:
+        """Target for send_message: chatid, else single-chat sender userid, else handle."""
+        m = meta or {}
+        cid = (m.get("wecom_chatid") or "").strip()
+        if cid:
+            return cid
+        if not m.get("is_group"):
+            sid = (m.get("wecom_sender_id") or "").strip()
+            if sid:
+                return sid
+        return (self._parse_chatid_from_handle(to_handle) or "").strip()
+
     def to_handle_from_target(self, *, user_id: str, session_id: str) -> str:
         """Return send handle; session_id takes priority."""
         return session_id or f"wecom:{user_id}"
@@ -1377,10 +1393,15 @@ class WecomChannel(BaseChannel):
             return
         m = meta or {}
         frame = m.get("wecom_frame")
-        chatid = (
-            m.get("wecom_chatid")
-            or self._parse_chatid_from_handle(to_handle)
-            or ""
+        chatid = self._effective_wecom_recipient(m, to_handle)
+        plaza_proxy = bool((m.get("dc_target_agent_id") or "").strip())
+        # 广场 HTTP 转发耗时数十秒，原消息的 reply_stream 上下文常已失效；单聊改走
+        # send_message，避免长回复卡在 SDK/WebSocket 上不到达企微。
+        plaza_send_message = (
+            plaza_proxy
+            and bool(chatid)
+            and not m.get("is_group")
+            and self._client is not None
         )
 
         prefix = m.get("bot_prefix", "") or self.bot_prefix or ""
@@ -1419,6 +1440,45 @@ class WecomChannel(BaseChannel):
         # Use processing stream_id to overwrite "thinking..." indicator
         # Only first reply uses it; subsequent replies get new stream_id
         processing_sid = m.pop("wecom_processing_stream_id", "")
+
+        if plaza_send_message:
+            if frame and processing_sid and self._client:
+                try:
+                    await self._client.reply_stream(
+                        frame,
+                        stream_id=processing_sid,
+                        content=" ",
+                        finish=True,
+                    )
+                except Exception:
+                    logger.debug(
+                        "wecom plaza: dismiss processing via frame failed",
+                        exc_info=True,
+                    )
+            text_chunks = list(split_text(body)) if body else []
+            for chunk in text_chunks:
+                try:
+                    await self._send_message_resilient(
+                        chatid,
+                        {
+                            "msgtype": "markdown",
+                            "markdown": {"content": chunk},
+                        },
+                    )
+                except Exception:
+                    logger.exception(
+                        "wecom plaza send_message chunk failed chatid=%s",
+                        chatid[:24],
+                    )
+                    raise
+            logger.debug(
+                "wecom plaza: send_message path chunks=%s chatid=%s",
+                len(text_chunks),
+                chatid[:24],
+            )
+            for part in media_parts:
+                await self._send_media_part(chatid, part, None)
+            return
 
         first_chunk = True
         for chunk in split_text(body) if body else []:
@@ -1472,11 +1532,7 @@ class WecomChannel(BaseChannel):
         if not self.enabled:
             return
         m = meta or {}
-        chatid = (
-            m.get("wecom_chatid")
-            or self._parse_chatid_from_handle(to_handle)
-            or ""
-        )
+        chatid = self._effective_wecom_recipient(m, to_handle)
         frame = m.get("wecom_frame")
         prefix = m.get("bot_prefix", "") or self.bot_prefix or ""
         body = (prefix + text) if text else prefix
