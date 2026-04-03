@@ -138,6 +138,10 @@ class ConsoleConfig(BaseChannelConfig):
 class WecomConfig(BaseChannelConfig):
     """WeCom (Enterprise WeChat) AI Bot channel config."""
 
+    # IM 侧默认不推送思考过程与工具调用，仅推送最终对用户可见的文案
+    filter_tool_messages: bool = True
+    filter_thinking: bool = True
+
     bot_id: str = ""
     secret: str = ""
     media_dir: Optional[str] = None

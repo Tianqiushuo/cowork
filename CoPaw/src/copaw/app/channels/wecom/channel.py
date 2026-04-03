@@ -136,9 +136,9 @@ class WecomChannel(BaseChannel):
         media_dir: str = "",
         welcome_text: str = "",
         on_reply_sent: OnReplySent = None,
-        show_tool_details: bool = True,
-        filter_tool_messages: bool = False,
-        filter_thinking: bool = False,
+        show_tool_details: bool = False,
+        filter_tool_messages: bool = True,
+        filter_thinking: bool = True,
         dm_policy: str = "open",
         group_policy: str = "open",
         allow_from: Optional[List[str]] = None,
@@ -225,6 +225,10 @@ class WecomChannel(BaseChannel):
             dc_internal_wecom_base=os.getenv("WECOM_DC_INTERNAL_BASE", ""),
             dc_resolve_user_url=os.getenv("WECOM_DC_RESOLVE_USER_URL", ""),
             dc_service_secret=os.getenv("WECOM_DC_SERVICE_SECRET", ""),
+            show_tool_details=os.getenv("WECOM_SHOW_TOOL_DETAILS", "0") == "1",
+            filter_tool_messages=os.getenv("WECOM_FILTER_TOOL_MESSAGES", "1")
+            != "0",
+            filter_thinking=os.getenv("WECOM_FILTER_THINKING", "1") != "0",
         )
 
     @classmethod
@@ -233,9 +237,9 @@ class WecomChannel(BaseChannel):
         process: ProcessHandler,
         config: Any,
         on_reply_sent: OnReplySent = None,
-        show_tool_details: bool = True,
-        filter_tool_messages: bool = False,
-        filter_thinking: bool = False,
+        show_tool_details: bool = False,
+        filter_tool_messages: bool = True,
+        filter_thinking: bool = True,
     ) -> "WecomChannel":
         # Workspace YAML 常不写 dc_*；与 from_env 对齐，空则回退到进程环境变量
         # （否则 im-auth 被静默跳过，.dc_platform_authorization 不会出现）

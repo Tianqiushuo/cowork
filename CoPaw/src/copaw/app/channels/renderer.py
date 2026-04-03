@@ -355,6 +355,10 @@ class MessageRenderer:
                 name = _tool_payload_get(data, "name")
                 output = _tool_payload_get(data, "output")
                 args = _tool_payload_get(data, "arguments")
+                if s.filter_tool_messages and name is not None and (
+                    output is not None or args is not None
+                ):
+                    continue
                 if name is not None and (
                     output is not None or args is not None
                 ):

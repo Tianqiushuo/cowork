@@ -138,9 +138,13 @@ class ChannelManager:
                 continue
             if isinstance(ch_cfg, dict):
                 from types import SimpleNamespace
-                from ...config.config import BaseChannelConfig
+                from ...config.config import BaseChannelConfig, WecomConfig
 
-                defaults = BaseChannelConfig().model_dump()
+                # 企微 IM 默认不推送思考/工具过程；与 WecomConfig 一致
+                if key == "wecom":
+                    defaults = WecomConfig().model_dump()
+                else:
+                    defaults = BaseChannelConfig().model_dump()
                 defaults.update(ch_cfg)
                 ch_cfg = SimpleNamespace(**defaults)
 
