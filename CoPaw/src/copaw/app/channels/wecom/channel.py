@@ -187,6 +187,14 @@ class WecomChannel(BaseChannel):
         self._upload_ack_futures: Dict[str, "asyncio.Future[Any]"] = {}
         self._upload_lock: Optional[asyncio.Lock] = None  # init in start()
 
+        # Main-loop task: periodic WS check so idle sessions still receive pushes
+        # after AiBotSDK stops the heartbeat timer (see _wecom_ws_periodic_keepalive).
+        self._ws_keepalive_task: Optional[asyncio.Task[None]] = None
+        self._ws_keepalive_interval = max(
+            15.0,
+            float(os.getenv("WECOM_WS_KEEPALIVE_INTERVAL", "40")),
+        )
+
     @classmethod
     def from_env(
         cls,
@@ -667,6 +675,19 @@ class WecomChannel(BaseChannel):
             )
         finally:
             await self._after_agent_round_for_payload_meta(send_meta)
+            # Long console/chat SSE 结束后 SDK 常已停心跳；不拉活则企微侧可能不再推送，
+            # 用户发消息网关收不到 → 无回复。
+            try:
+                if not await self._ensure_wecom_ws_alive():
+                    logger.warning(
+                        "wecom plaza: post-round WebSocket recovery failed "
+                        "(idle messages may not be delivered until reconnect)",
+                    )
+            except Exception:
+                logger.debug(
+                    "wecom plaza: post-round ensure ws failed",
+                    exc_info=True,
+                )
 
     # ------------------------------------------------------------------
     # Message dedup helper
@@ -1184,6 +1205,39 @@ class WecomChannel(BaseChannel):
             return bool(open_prop)
         return True
 
+    @staticmethod
+    def _try_restart_sdk_heartbeat(ws_mgr: Any) -> None:
+        """Restart AiBotSDK heartbeat timer if the socket is up but timer stopped."""
+        start = getattr(ws_mgr, "_start_heartbeat", None)
+        if not callable(start):
+            return
+        try:
+            start()
+        except Exception:
+            logger.debug("wecom: SDK _start_heartbeat failed", exc_info=True)
+
+    async def _wecom_ws_periodic_keepalive(self) -> None:
+        """While channel runs, periodically ensure WS + heartbeat (idle push path)."""
+        try:
+            while True:
+                await asyncio.sleep(self._ws_keepalive_interval)
+                try:
+                    if not await self._ensure_wecom_ws_alive():
+                        logger.info(
+                            "wecom periodic keepalive: socket not ready "
+                            "(will retry in %ss)",
+                            self._ws_keepalive_interval,
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.debug(
+                        "wecom periodic keepalive failed",
+                        exc_info=True,
+                    )
+        except asyncio.CancelledError:
+            pass
+
     async def _ensure_wecom_ws_alive(self, timeout: float = 25.0) -> bool:
         """Run reconnect on the SDK thread and wait until the socket is open.
 
@@ -1196,6 +1250,7 @@ class WecomChannel(BaseChannel):
         async def _on_ws_loop() -> bool:
             ws_mgr = self._client._ws_manager
             if self._sdk_ws_is_open(getattr(ws_mgr, "_ws", None)):
+                self._try_restart_sdk_heartbeat(ws_mgr)
                 return True
             sched = getattr(ws_mgr, "_schedule_reconnect", None)
             if callable(sched):
@@ -1207,6 +1262,7 @@ class WecomChannel(BaseChannel):
             steps = max(1, int(timeout / interval))
             for _ in range(steps):
                 if self._sdk_ws_is_open(getattr(ws_mgr, "_ws", None)):
+                    self._try_restart_sdk_heartbeat(ws_mgr)
                     return True
                 await asyncio.sleep(interval)
             return False
@@ -1591,6 +1647,9 @@ class WecomChannel(BaseChannel):
             name="wecom-ws",
         )
         self._ws_thread.start()
+        self._ws_keepalive_task = asyncio.create_task(
+            self._wecom_ws_periodic_keepalive(),
+        )
         logger.info(
             "wecom channel started (bot_id=%s)",
             (self.bot_id or "")[:12],
@@ -1599,6 +1658,13 @@ class WecomChannel(BaseChannel):
     async def stop(self) -> None:
         if not self.enabled:
             return
+        if self._ws_keepalive_task:
+            self._ws_keepalive_task.cancel()
+            try:
+                await self._ws_keepalive_task
+            except asyncio.CancelledError:
+                pass
+            self._ws_keepalive_task = None
         if self._client:
             try:
                 self._client.disconnect()
