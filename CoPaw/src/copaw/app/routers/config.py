@@ -320,9 +320,16 @@ async def put_channel(
 
     agent = await get_agent_for_request(request)
 
-    # Initialize channels if not exists
-    if agent.config.channels is None:
-        agent.config.channels = ChannelConfig()
+    profile = agent.config
+    if profile.channels is None:
+        profile = profile.model_copy(update={"channels": ChannelConfig()})
+        setattr(agent, "_config", profile)
+    channels = profile.channels
+    if channels is None:
+        raise HTTPException(
+            status_code=500,
+            detail="ChannelConfig initialization failed",
+        )
 
     config_class = _CHANNEL_CONFIG_CLASS_MAP.get(channel_name)
     if config_class is not None:
@@ -331,9 +338,13 @@ async def put_channel(
         # For custom channels, just use the dict
         channel_config = single_channel_config
 
-    # Set channel config in agent's config
-    setattr(agent.config.channels, channel_name, channel_config)
-    save_agent_config(agent.agent_id, agent.config)
+    # Immutable nested update so model_dump matches what we persist (in-place
+    # setattr on nested Pydantic models can leave agent.json stale for some
+    # fields, e.g. wecom filter_tool_messages / filter_thinking).
+    new_channels = channels.model_copy(update={channel_name: channel_config})
+    new_profile = profile.model_copy(update={"channels": new_channels})
+    save_agent_config(agent.agent_id, new_profile)
+    setattr(agent, "_config", new_profile)
 
     # Hot reload config (async, non-blocking)
     schedule_agent_reload(request, agent.agent_id)
