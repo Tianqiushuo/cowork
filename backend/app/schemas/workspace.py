@@ -12,6 +12,7 @@ class WorkspaceResponse(BaseModel):
     source_template_id: int | None
     template_name: str | None = None
     copaw_agent_id: str
+    default_model_id: int | None = None
     sync_status: str
     status: str
     created_at: datetime

@@ -17,6 +17,8 @@ export interface Workspace {
   source_template_id: number | null;
   template_name: string | null;
   copaw_agent_id: string;
+  /** 当前聊天使用的模型条目 ID（PUT /models/active 会更新） */
+  default_model_id?: number | null;
   sync_status: string;
   status: string;
   created_at: string;

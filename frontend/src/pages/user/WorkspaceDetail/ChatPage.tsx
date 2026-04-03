@@ -317,15 +317,28 @@ export default function WorkspaceChatPage() {
         display: 'flex',
       }}
     >
-      {!isMobile && <ModelSelector wid={workspaceId} />}
+      {!isMobile && (
+        <ModelSelector
+          wid={workspaceId}
+          defaultModelId={workspace?.default_model_id ?? null}
+        />
+      )}
       <PlatformChatHeaderActions
         sessionApi={sessionApi}
         workspaceId={workspaceId}
+        defaultModelId={workspace?.default_model_id ?? null}
         onFilesClick={openFileDrawer}
         onWorkspaceMenuToggle={toggleWorkspaceSider}
       />
     </Space>
-  ), [workspaceId, isMobile, sessionApi, openFileDrawer, toggleWorkspaceSider]);
+  ), [
+    workspaceId,
+    workspace?.default_model_id,
+    isMobile,
+    sessionApi,
+    openFileDrawer,
+    toggleWorkspaceSider,
+  ]);
 
   const options = useMemo((): IAgentScopeRuntimeWebUIOptions => ({
     ...uiDefaults,

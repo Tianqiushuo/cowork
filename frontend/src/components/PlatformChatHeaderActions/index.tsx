@@ -2,7 +2,7 @@
  * 与 CoPaw console ChatActionGroup + ChatSessionDrawer 一致：
  * 在聊天顶栏右侧提供「新建会话」「聊天记录」，会话列表从右侧抽屉打开。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Dropdown, Flex, Popconfirm, Tooltip, Typography, message } from 'antd';
 import {
   CloseOutlined,
@@ -190,17 +190,42 @@ function PlatformChatSessionDrawer(props: {
   );
 }
 
-function PlatformModelIconDropdown({ workspaceId }: { workspaceId: number }) {
+function PlatformModelIconDropdown({
+  workspaceId,
+  defaultModelId,
+}: {
+  workspaceId: number;
+  defaultModelId?: number | null;
+}) {
   const [models, setModels] = useState<ModelEntry[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const userChangedRef = useRef(false);
+
+  useEffect(() => {
+    userChangedRef.current = false;
+  }, [workspaceId]);
 
   useEffect(() => {
     workspaceModelsApi.available(workspaceId).then(setModels).catch(() => {});
   }, [workspaceId]);
 
+  useEffect(() => {
+    if (models.length === 0 || userChangedRef.current) return;
+    const fromWs =
+      defaultModelId != null && models.some((m) => m.id === defaultModelId)
+        ? defaultModelId
+        : null;
+    const fallback =
+      models.find((m) => m.is_default)?.id ?? models[0]?.id ?? null;
+    setActiveId(fromWs ?? fallback);
+  }, [models, defaultModelId]);
+
   const onPick = useCallback(
     async (id: number) => {
+      userChangedRef.current = true;
       try {
         await workspaceModelsApi.switchActive(workspaceId, id);
+        setActiveId(id);
         message.success('模型已切换');
       } catch {
         message.error('切换失败');
@@ -211,9 +236,14 @@ function PlatformModelIconDropdown({ workspaceId }: { workspaceId: number }) {
 
   if (models.length === 0) return null;
 
+  const activeLabel =
+    models.find((m) => m.id === activeId)?.display_name ?? '切换模型';
+
   return (
     <Dropdown
       menu={{
+        selectable: true,
+        selectedKeys: activeId != null ? [String(activeId)] : [],
         items: models.map((m) => ({
           key: String(m.id),
           label: m.display_name,
@@ -223,7 +253,7 @@ function PlatformModelIconDropdown({ workspaceId }: { workspaceId: number }) {
       trigger={['click']}
       placement="bottomRight"
     >
-      <Tooltip title="切换模型" mouseEnterDelay={0.5}>
+      <Tooltip title={activeLabel} mouseEnterDelay={0.5}>
         <Button
           type="text"
           icon={<DeploymentUnitOutlined style={{ fontSize: 18 }} />}
@@ -238,6 +268,8 @@ export function PlatformChatHeaderActions(props: {
   sessionApi: PlatformSessionApi;
   /** 窄屏时在顶栏以图标下拉切换模型（与桌面 Select 二选一），排在文件按钮之后 */
   workspaceId?: number;
+  /** 与 GET workspace 的 default_model_id 一致，用于初始高亮当前模型 */
+  defaultModelId?: number | null;
   /** 提供时显示与新建/历史同风格的「文件」图标 */
   onFilesClick?: () => void;
   /** 工作区窄屏：在模型按钮右侧显示设置图标，用于展开/收起左侧导航 */
@@ -277,7 +309,10 @@ export function PlatformChatHeaderActions(props: {
         </Tooltip>
       ) : null}
       {isMobile && props.workspaceId != null ? (
-        <PlatformModelIconDropdown workspaceId={props.workspaceId} />
+        <PlatformModelIconDropdown
+          workspaceId={props.workspaceId}
+          defaultModelId={props.defaultModelId}
+        />
       ) : null}
       {isMobile && props.onWorkspaceMenuToggle ? (
         <Tooltip title={t('workspace.open_menu')} mouseEnterDelay={0.5}>

@@ -410,6 +410,7 @@ export default function ChatPage() {
             <PlatformChatHeaderActions
               sessionApi={sessionApi}
               workspaceId={workspaceId}
+              defaultModelId={workspace?.default_model_id ?? null}
               onFilesClick={openFileDrawer}
             />
           </Space>
@@ -491,6 +492,7 @@ export default function ChatPage() {
     customFetch,
     headerExtra,
     openFileDrawer,
+    workspace?.default_model_id,
     workspaceId,
     sessionApi,
     replaceMediaURL,

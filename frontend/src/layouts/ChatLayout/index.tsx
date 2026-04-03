@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Outlet } from 'react-router-dom';
 import { Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip } from 'antd';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -26,20 +26,46 @@ export interface ChatContext {
 }
 
 // ===== 模型选择器（桌面顶栏；移动端见 PlatformChatHeaderActions 内图标下拉）=====
-export function ModelSelector({ wid }: { wid: number }) {
+export function ModelSelector({
+  wid,
+  defaultModelId,
+}: {
+  wid: number;
+  /** 工作区详情中的当前模型，与后端 default_model_id 一致 */
+  defaultModelId?: number | null;
+}) {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
+  const userChangedRef = useRef(false);
+
+  useEffect(() => {
+    userChangedRef.current = false;
+  }, [wid]);
 
   useEffect(() => {
     workspaceModelsApi.available(wid).then(setModels).catch(() => {});
   }, [wid]);
 
+  useEffect(() => {
+    if (models.length === 0 || userChangedRef.current) return;
+    const fromWs =
+      defaultModelId != null && models.some((m) => m.id === defaultModelId)
+        ? defaultModelId
+        : null;
+    const fallback =
+      models.find((m) => m.is_default)?.id ?? models[0]?.id ?? null;
+    setActiveId(fromWs ?? fallback);
+  }, [models, defaultModelId]);
+
   const handleChange = async (id: number) => {
+    userChangedRef.current = true;
     try {
       await workspaceModelsApi.switchActive(wid, id);
       setActiveId(id);
       message.success('模型已切换');
-    } catch { message.error('切换失败'); }
+    } catch {
+      message.error('切换失败');
+    }
   };
 
   if (models.length === 0) return null;
@@ -49,7 +75,7 @@ export function ModelSelector({ wid }: { wid: number }) {
       size="small"
       style={{ width: 160 }}
       placeholder="选择模型"
-      value={activeId}
+      value={activeId ?? undefined}
       onChange={handleChange}
       options={models.map((m) => ({ value: m.id, label: m.display_name }))}
     />
@@ -296,7 +322,12 @@ export default function ChatLayout() {
   // 导致 options 变化，AgentScopeRuntimeWebUI 重新初始化，消息丢失
   const headerExtra = useMemo(() => (
     <Space size={isMobile ? 4 : 8} wrap align="center" style={{ rowGap: 4 }}>
-      {!isMobile && <ModelSelector wid={wid} />}
+      {!isMobile && (
+        <ModelSelector
+          wid={wid}
+          defaultModelId={workspace?.default_model_id ?? null}
+        />
+      )}
       {isPersonal && <SettingsPanel wid={wid} compact={isMobile} />}
       {!isMobile && (
         <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate(ROUTES.USER_PLAZA)}>
@@ -304,7 +335,7 @@ export default function ChatLayout() {
         </Button>
       )}
     </Space>
-  ), [wid, isPersonal, navigate, isMobile]);
+  ), [wid, workspace?.default_model_id, isPersonal, navigate, isMobile]);
 
   return (
     <div className={layoutStyles.root}>
