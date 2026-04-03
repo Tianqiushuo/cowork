@@ -161,6 +161,12 @@ backend/
   - Agent 回复同时发送到 Web UI 和 IM 客户端
   - 用户消息同时发送到 Web UI 和 IM 客户端
 
+- **2026-04-03**：广场 Agent 企微 IM 网关（CoPaw）
+  - 网关企微 channel 经 `im-auth` 解析用户后，将对话 **HTTP 代理**到用户专属 Agent 的 `console/chat` SSE
+  - 远端 Agent 的 meta 去掉 `wecom_frame`；**ConsoleChannel** 识别广场场景后 **不再**向本机 wecom 重复转发，由网关侧 `on_event_message_completed` 回推
+  - 企微侧：入站图片/语音/视频/文件下载、**WS 分片上传**发媒体、`send_message` 长耗时单聊路径、WS 保活与轮次结束拉活
+  - 详见下文「2026-04-03 广场 Agent 企微 IM（CoPaw 侧）」
+
 ---
 
 ## IM 会话双向同步适配
@@ -176,7 +182,7 @@ backend/
 ### 修改文件列表
 
 1. `CoPaw/src/copaw/app/routers/console.py` - 支持 meta 信息传递
-2. `CoPaw/src/copaw/app/channels/console/channel.py` - 转发消息到 IM channel
+2. `CoPaw/src/copaw/app/channels/console/channel.py` - 转发消息到 IM channel；**广场网关**场景下完成事件转发规则见「2026-04-03 广场 Agent 企微 IM」
 
 ---
 
@@ -374,7 +380,7 @@ if session.session_source_type != "web":
 - [ ] 确认 `AgentRequest` 分支是否提取 meta 信息
 - [ ] 检查 `src/copaw/app/channels/console/channel.py` 的 `stream_one()` 方法
 - [ ] 确认用户消息转发逻辑（约第 350 行）
-- [ ] 确认 Agent 回复转发逻辑（约第 392 行）
+- [ ] 确认 Agent 回复转发逻辑（约第 408 行起）：含 **`has_wecom_route` / `plaza_wecom_hint`** 的广场分流（见「2026-04-03 广场 Agent 企微 IM」）
 - [ ] 测试 IM 会话双向同步功能
 
 ---
@@ -407,8 +413,11 @@ if session.session_source_type != "web":
 ```
 CoPaw/
 ├── src/copaw/app/routers/console.py              # 需要补丁（meta 提取）
-├── src/copaw/app/channels/console/channel.py     # 需要补丁（消息转发）
-└── src/copaw/app/channels/wecom/channel.py       # 另见「企微 IM 与数字同事平台鉴权」：im-auth / WS 兜底等
+├── src/copaw/app/channels/console/channel.py     # 需要补丁（消息转发 + 广场分流）
+├── src/copaw/app/channels/manager.py             # 企微 channel 为 dict 时默认合并 WecomConfig
+├── src/copaw/app/channels/renderer.py            # 工具输出媒体块 / internal_tools（如 view_image）
+├── src/copaw/app/routers/config.py               # 单渠道热更新用 model_copy，避免 agent.json 嵌套字段丢失
+└── src/copaw/app/channels/wecom/channel.py       # 广场代理、媒体上下行、im-auth 扩展等（见专节）
 
 backend/
 ├── app/api/v1/user/chat.py                       # 需要修改（移除只读限制，传递 meta）
@@ -1152,6 +1161,9 @@ set_current_workspace_dir(self.workspace_dir)  # 新增这行
 - **2026-04-02**：企微 IM 与数字同事平台鉴权（Web + IM Token）
   - 提交：`f6c2720`、`21ce0d6`、`1fc986c`、`c02c34a`（见下文专节）
 
+- **2026-04-03**：广场 Agent 企微 IM（CoPaw 网关 + 控制台分流 + 媒体/配置）
+  - 提交：`ec91b397` … `253ff2a2`（完整表见「2026-04-03 广场 Agent 企微 IM（CoPaw 侧）」）
+
 ---
 
 ## 2026-04-02 企微 IM 与数字同事平台鉴权（Web + IM Token）
@@ -1161,7 +1173,7 @@ set_current_workspace_dir(self.workspace_dir)  # 新增这行
 | 提交 | 说明 |
 |------|------|
 | `f6c2720b46f405e2c9e3a64fe74fb3b960e9fc41` | web+IM token 处理：BaseChannel 钩子、企微 channel 调 `/im-auth`/`/clear-im-auth`、WecomConfig 字段、`.env` 示例 |
-| `21ce0d6ad6e7b60e141845f63bd921d163bb46b8` | 企微 token 创建：`from_dict` 回退环境变量、跳过 im-auth 时的 debug 日志 |
+| `21ce0d6ad6e7b60e141845f63bd921d163bb46b8` | 企微 token 创建：`from_config` 回退环境变量、跳过 im-auth 时的 debug 日志 |
 | `1fc986c1ef75515a216e8741442141cd55bb118d` | 企微 token 创建2：`.env` 注释（端口/主机）、im-auth 非 200 日志带 URL |
 | `c02c34a215712cd40f93df366698babec68c2bf1` | 企微 token 创建3：WebSocket 断连时用 `send_message` 按 chatid 兜底发 Markdown |
 
@@ -1178,7 +1190,7 @@ set_current_workspace_dir(self.workspace_dir)  # 新增这行
 | `CoPaw/.env` | 增加/注释 `WECOM_DC_INTERNAL_BASE`、`WECOM_DC_SERVICE_SECRET`（**勿将真实密钥提交 Git**） |
 | `CoPaw/src/copaw/config/config.py` | `WecomConfig` 增加 `dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret` |
 | `CoPaw/src/copaw/app/channels/base.py` | 处理循环 `finally` 中调用 `_after_agent_round_for_payload_meta`；新增可被子类覆盖的空钩子 |
-| `CoPaw/src/copaw/app/channels/wecom/channel.py` | 数字同事 im-auth/clear、错误文案、配置推导、`from_dict` 回退 env、HTTP 日志、WS 断连兜底发送 |
+| `CoPaw/src/copaw/app/channels/wecom/channel.py` | 数字同事 im-auth/clear、错误文案、配置推导、`from_config` 回退 env、HTTP 日志、WS 断连兜底发送 |
 
 ---
 
@@ -1192,7 +1204,7 @@ set_current_workspace_dir(self.workspace_dir)  # 新增这行
 - **`dc_resolve_user_url`**：兼容旧配置；若只配置了 `.../resolve-user` 形式的 URL，可通过去掉后缀推导与 `dc_internal_wecom_base` 等价的基路径。
 - **`dc_service_secret`**：与后端服务间认证一致，请求头 **`X-Service-Secret`**（与 `backend` 的 `COPAW_SERVICE_SECRET` 等配置对齐）。
 
-Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from_env` / `from_dict` 回退到进程环境变量（见下）。
+Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from_env` / **`from_config`**（加载 workspace 渠道配置时）回退到进程环境变量（见下）。
 
 ---
 
@@ -1226,7 +1238,7 @@ Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from
 
 - 构造函数新增参数：`dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret`，在 `__init__` 内用 `_wecom_dc_internal_base_url` 归一化得到 **`self._dc_internal_wecom_base`**，以及 **`self._dc_service_secret`**。
 - **`from_env`**：从 `WECOM_DC_INTERNAL_BASE`、`WECOM_DC_RESOLVE_USER_URL`、`WECOM_DC_SERVICE_SECRET` 读取。
-- **`from_dict`（`21ce0d6`）**：Workspace YAML 里 **`dc_*` 常为空**。逻辑改为：先读 config 上的三个字段；**任一为空则回退到与 `from_env` 相同的环境变量**。避免「YAML 带了空字符串导致永远不读 env、im-auth 被静默跳过」的问题。
+- **`from_config`（`21ce0d6` 及后续）**：Workspace YAML 里 **`dc_*` 常为空**。逻辑改为：先读 config 上的三个字段；**任一为空则回退到与 `from_env` 相同的环境变量**。避免「YAML 带了空字符串导致永远不读 env、im-auth 被静默跳过」的问题。
 
 #### 3.3 `_dc_platform_wecom_prepare_meta(sender_id, meta)`
 
@@ -1239,7 +1251,10 @@ Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from
   - `X-Agent-Id`: agent_id
 - 响应处理概要：
   - **`status == "ok"`**：将返回的 `authorization` 写入 **`meta["dc_platform_authorization"]`**，并设 **`meta["_dc_im_auth_cleanup"] = True`**，返回 `None` 表示继续走 Agent。
+    - **广场网关（2026-04-03）**：若响应体含非空 **`target_agent_id`**，同时写入 **`meta["dc_target_agent_id"]`** 与 **`meta["dc_clear_target_agent_id"]`**。后续 `_consume_one_request` 发现该字段则 **不走本机 `super()._consume_one_request`**，改为 HTTP 调用用户 Agent 的 `console/chat`（见「广场 Agent 企微 IM」）。
+  - 若存在非空 **`user_message`**：优先将该字符串作为 **直接回复用户的文案** 返回（不进入 Agent）。
   - **`not_found` / `ambiguous` / `org_mismatch` / `workspace_not_found` / `user_inactive`**：返回对应中文固定句，由上层 **直接发企微文本** 并 **return**，不进入 Agent。
+  - **`template_unavailable` / `provision_failed`**（2026-04-03）：分别映射为固定中文提示（模板不可用 / 开通失败类文案）。
   - 网络错误、非 200、非法 JSON、未知 status：返回「暂时无法连接平台服务」类文案。
 - **`1fc986c`**：非 200 的 **warning** 日志增加 **`im_auth_url`** 全文，并提示应为 **POST `/api/v1/internal/wecom/im-auth`**，若经网关需放行该路径（便于排查 404/反代错误）。
 
@@ -1247,7 +1262,8 @@ Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from
 
 - 先 `await super()._after_agent_round_for_payload_meta(send_meta)`。
 - 若 `send_meta` 无 **`_dc_im_auth_cleanup`** 则返回。
-- 否则 **POST** `{base}/clear-im-auth`，请求头同样带 `X-Service-Secret`、`X-Agent-Id`。
+- 否则 **POST** `{base}/clear-im-auth`，请求头同样带 `X-Service-Secret`、`X-Agent-Id`（网关 **`agent_id`**）。
+- **广场场景（2026-04-03）**：若 `send_meta` 含 **`dc_clear_target_agent_id`**（与用户专属 Agent 一致），额外设置请求头 **`X-Target-Agent-Id`**，便于后端清理 **目标 Agent** 侧临时授权，而非仅网关 Agent。
 - 异常仅打 warning，不抛给上层。
 
 #### 3.5 WebSocket 断连时按 chatid 兜底发消息（`c02c34a`）
@@ -1273,6 +1289,8 @@ Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from
 
 此前「IM 会话双向同步」一节写明 `wecom/channel.py` **被调用、无需修改**。自上述提交起，**企微 channel 已内嵌数字同事 im-auth/clear 与 WS 兜底**，升级 CoPaw 或合并上游时需保留本节行为。
 
+**广场 Agent（2026-04-03）**：同一 `wecom/channel.py` 进一步承担 **网关代理**（`dc_target_agent_id` → 远端 `console/chat`），并与 **ConsoleChannel** 的「仅在有 `wecom_frame` / `wecom_chatid` 时向本机 wecom 转发」规则配合，避免 **双份推送**。
+
 ---
 
 ### CoPaw 升级检查清单（本功能）
@@ -1280,9 +1298,11 @@ Workspace YAML 里可写上述字段；未写时由 `wecom/channel.py` 的 `from
 - [ ] `WecomConfig` 是否包含 `dc_internal_wecom_base`、`dc_resolve_user_url`、`dc_service_secret`
 - [ ] `BaseChannel` 是否在处理循环的 `finally` 中调用 `_after_agent_round_for_payload_meta`
 - [ ] `WecomChannel` 是否实现 `_dc_platform_wecom_prepare_meta`、覆盖 `_after_agent_round_for_payload_meta`
-- [ ] `from_dict` 是否在 config 为空时回退 **`os.getenv`**
+- [ ] `from_config` / `from_dict` 是否在 config 的 `dc_*` 为空时回退 **`os.getenv`**
 - [ ] `_send_text_via_frame` 是否支持 **`fallback_chatid`** 且在关键路径传入 **chatid**
 - [ ] 运行环境是否配置 **`WECOM_DC_INTERNAL_BASE`** 与 **`WECOM_DC_SERVICE_SECRET`**（或与 YAML 等价字段）
+- [ ] **`im-auth` ok 分支** 是否处理 **`target_agent_id`**、**`user_message`** 及 **`template_unavailable` / `provision_failed`**
+- [ ] **`clear-im-auth`** 是否在存在 **`dc_clear_target_agent_id`** 时携带 **`X-Target-Agent-Id`**
 - [ ] 验证：合法用户能拉取会话；非法/多账号等返回固定中文；一轮结束后后端临时授权可被清理；WS 断连时仍能收到 Markdown 兜底消息
 
 ---
@@ -1294,10 +1314,169 @@ CoPaw/
 ├── .env                                    # 本地示例：WECOM_DC_*（勿提交密钥）
 ├── src/copaw/config/config.py              # WecomConfig 扩展
 ├── src/copaw/app/channels/base.py          # 每轮结束 _after_agent_round_for_payload_meta
-└── src/copaw/app/channels/wecom/channel.py # im-auth、clear-im-auth、WS 兜底
+└── src/copaw/app/channels/wecom/channel.py # im-auth、clear-im-auth、WS 兜底、广场代理等
 ```
 
-**说明：** 同一主题下后端还包含 `internal_wecom` 路由、定时任务 `platform_auth` 字段、前端频道页等，不在此重复展开；CoPaw 侧仅通过 HTTP 调用上述两个 internal 路径并携带约定请求头。
+**说明：** 同一主题下后端还包含 `internal_wecom` 路由、定时任务 `platform_auth` 字段、前端频道页等，不在此重复展开；CoPaw 侧仅通过 HTTP 调用上述两个 internal 路径并携带约定请求头。广场网关扩展见下一节。
+
+---
+
+## 2026-04-03 广场 Agent 企微 IM（CoPaw 侧）
+
+本节对应你列出的企微 IM 相关提交中 **触及 `CoPaw/` 目录** 的改动（按实现链从先到后；中间部分提交仅改前端/后端，无 CoPaw 文件，表中注明）。
+
+### 提交索引
+
+| 提交 | 说明（摘要） | CoPaw |
+|------|----------------|-------|
+| `ec91b397065535f5de292323c7b23abffd3b6d0d` | 广场 agent 增加企微 IM 功能 | `wecom/channel.py` |
+| `fb488c6df3f13f9d9759a9d6ee8393b1f0ef1123` | 广场 agent 增加企微 IM 功能 2 | `wecom/channel.py` |
+| `4890b070748970291a22fb4b5eccbae02ab2cf0b` | 广场 agent 增加企微 IM 功能 3 | `wecom/channel.py` |
+| `7f24be84b8a7ec23170d48c6b38f172b212eebdf` | 广场 agent 增加企微 IM 功能 4 | 无 |
+| `1b195517c4b491cd8cc6aafe5b06939990e9026c` | 广场 agent 增加企微 IM 功能 5 | 无 |
+| `0f765a0a2614f5bb0b949ec80d173197b2031ba1` | 广场 agent 增加企微 IM 功能 6 | 无 |
+| `e5c4dadc7621ea74a13d39177eef4db2e6abd665` | 广场 agent 增加企微 IM 功能 7 | `wecom/channel.py` |
+| `5878b12f5efe78ed6fdb7e03d08921e81f07c829` | 广场 agent 增加企微 IM 功能 8 | `console/channel.py`、`wecom/channel.py` |
+| `0c2a6e4bd6aedee355bd75fab7cd79c57b980be5` | 广场 agent 增加企微 IM 功能 10 | `CoPaw/.env`、`wecom/channel.py` |
+| `a917b6209d47ea238fcaf1f929dcad0a34bc5f97` | 广场 agent 增加企微 IM 功能 11 | `renderer.py` |
+| `b31924f89cd84c57bfe6afe1742f9212812f1a4c` | 广场 agent 增加企微 IM 功能 12 | `wecom/channel.py` |
+| `2319232078e5220575c293d7f275eee8a8f48db8` | 广场 agent 增加企微 IM 功能 13 | `manager.py`、`renderer.py`、`wecom/channel.py`、`config/config.py` |
+| `1c32f7af5bb6d8325dd6c60f13a1801a335444b5` | 广场 agent 增加企微 IM 功能 14 | 无 |
+| `65310f76b5739b514f478171c559e7f6a3514425` | 广场 agent 增加企微 IM 功能 15 | `CoPaw/src/copaw/app/routers/config.py` |
+| `253ff2a2a5c06f0f57e26da0d2405c81928fd368` | 广场 agent 增加企微 IM 功能 16 | `wecom/channel.py` |
+
+### CoPaw 修改文件总览
+
+| 文件 | 作用 |
+|------|------|
+| `CoPaw/src/copaw/app/channels/wecom/channel.py` | 广场 HTTP 代理、入站多媒体、WS 上传发媒体、`send_message` 长会话路径、WS 保活/拉活、会话合并、`im-auth` 扩展字段与 `clear-im-auth` 目标头等 |
+| `CoPaw/src/copaw/app/channels/console/channel.py` | 广场场景下 **跳过** 向本机 wecom 的 Agent 回复转发（避免与网关重复） |
+| `CoPaw/src/copaw/app/channels/manager.py` | `channels.wecom` 为 **dict** 时与 **`WecomConfig` 默认值** 合并（默认过滤工具消息/思考过程等，与 Pydantic 模型一致） |
+| `CoPaw/src/copaw/app/channels/renderer.py` | 工具输出中的 **块级媒体**（image/audio/video/file）；`filter_tool_messages` 且非 `show_tool_details` 时，**内置且 `display_to_user=False` 的工具**（如 `view_image`）产出的媒体 **不推给渠道用户** |
+| `CoPaw/src/copaw/config/config.py` | `WecomConfig` 保持与「企微 IM 鉴权」一节一致（`dc_*`）；本系列提交在其上叠加行为，无冲突时以代码为准 |
+| `CoPaw/src/copaw/app/routers/config.py` | 更新单个 channel 配置时用 **`channels.model_copy(update={channel_name: ...})`**，避免嵌套 Pydantic 原地 `setattr` 导致 **`agent.json` 与 `model_dump` 不一致**（尤其 `wecom` 的 `filter_tool_messages` / `filter_thinking`） |
+| `CoPaw/.env` | 可选注释 **`WECOM_WS_KEEPALIVE_INTERVAL`**（秒）：企微长连接空闲保活，缓解 SDK 「Heartbeat timer stopped」后收不到推送的问题 |
+
+---
+
+### 1. 广场网关：`dc_target_agent_id` → 远端 `console/chat`
+
+**文件：** `CoPaw/src/copaw/app/channels/wecom/channel.py`
+
+- **`_consume_one_request`**：若 native `payload` 为 `dict` 且 **`meta["dc_target_agent_id"]`** 非空，则 **`await self._consume_via_remote_copaw_agent(payload, target_agent_id)`** 并 **return**；否则 **`await super()._consume_one_request(payload)`**（本机 Agent）。
+- **`_copaw_loopback_api_base()`**：读取环境变量 **`COPAW_LOOPBACK_API_BASE`**，默认 **`http://127.0.0.1:8088`**（与当前 CoPaw HTTP 监听一致，**无尾斜杠**）。
+- **`_consume_via_remote_copaw_agent`**：
+  - 将 payload 转为 **`AgentRequest`**，构造发往 **`{base}/api/agents/{target_agent_id}/console/chat`** 的 JSON（**`stream: true`**，**`reconnect: false`**）。
+  - **远端 meta** 在拷贝 **`send_meta` 后删除 `wecom_frame`、`wecom_processing_stream_id`**，避免用户 Agent 进程误用网关 WS 上的 frame。
+  - 若 payload 含 **`session_webhook`**，写入 **`send_meta["session_webhook"]`** 一并传递（与平台 webhook 设计配套）。
+  - **推理前**调用 **`_ensure_wecom_ws_alive()`**：长耗时期间 SDK 可能停心跳，先拉活 WS，降低用户侧收不到推送的概率。
+  - 使用 **`httpx.AsyncClient.stream`** 消费 SSE；对每条 **`object=="message"`** 且 **completed** 的事件调用 **`on_event_message_completed(request, to_handle, event, send_meta)`**（默认链路里会 **`send_message_content` → `send_content_parts`**，使用 **原始** `send_meta`，仍含 `wecom_chatid` 等，从 **网关** 回推到企微）。
+  - **`finally`**：先 **`_after_agent_round_for_payload_meta(send_meta)`**（clear-im-auth），再尝试 **`_ensure_wecom_ws_alive()`**，避免一轮长对话结束后 WS 僵死、下一条用户消息进不来。
+
+---
+
+### 2. `send_content_parts`：广场单聊走 `send_message` 分片
+
+**文件：** `CoPaw/src/copaw/app/channels/wecom/channel.py`
+
+- 当 **`meta` 含非空 `dc_target_agent_id`**（广场代理标记）且 **非群聊**（`not meta.get("is_group")`）、存在 **`chatid`** 与 **`self._client`** 时，启用 **`plaza_send_message`**：
+  - 长 HTTP 转发后，原消息的 **`reply_stream`/`frame` 上下文常已无效，单聊改为 **`_send_message_resilient(chatid, markdown 分片)`** 发送正文，避免回复卡在 SDK/WebSocket。
+  - 若有 **`wecom_processing_stream_id`**，优先用 **`reply_stream(..., finish=True)`** 吃掉「Thinking...」占位（首段文本成功时可 **`skip_first_send_message`**，后续块只走 `send_message`）。
+  - **媒体部分**在文本之后调用 **`_send_media_part(chatid, part, frame=None)`**（广场路径 **无 frame** 时走 `send_message` + **media_id**）。
+
+非广场路径仍优先 **`reply_stream` + `_send_text_via_frame` 的 `fallback_chatid`**，与既有「IM 双向同步 / WS 兜底」一致。
+
+---
+
+### 3. ConsoleChannel：避免广场双推
+
+**文件：** `CoPaw/src/copaw/app/channels/console/channel.py`（`stream_one`）
+
+- **用户消息**：只要 **`wecom_chatid` 或 `wecom_frame`** 存在，仍 **`send_content_parts`** 到本机 wecom（Web UI 与 IM 双显逻辑不变）。
+- **Agent 回复完成**时：
+  - **`has_wecom_route`**：`wecom_chatid` 或 `wecom_frame` 存在 → 与以前相同，向本机 wecom **转发**（直连企微会话的 Agent）。
+  - **`plaza_wecom_hint`**：`wecom_sender_id` 存在，或 **`session_id` 以 `wecom:` 开头**，但 **没有** frame/chatid → 判定为 **广场远端用户 Agent**：**不** 调本机 `wecom_channel.send_content_parts`，由注释说明回复由 **网关 wecom** 的 **`on_event_message_completed`** 发送。
+
+---
+
+### 4. 入站消息：多媒体与 meta
+
+**文件：** `CoPaw/src/copaw/app/channels/wecom/channel.py`
+
+- 支持企微 **`image` / `voice` / `video` / `file` / `mixed`**：按需 **`_download_media`**（可带 **aes_key** 解密）落到 **`WECOM_MEDIA_DIR` 或默认 `DEFAULT_MEDIA_DIR`**，组装为 **`ImageContent` / `VideoContent` / …** 与文本一并进入 Agent。
+- **群聊**：当前策略为 **不支持**：直接回复固定 **`_WECOM_GROUP_NOT_SUPPORTED`** 文案（仍带 **`fallback_chatid`** 兜底）。
+- 进入 Agent 前的 **`meta`** 至少包含：**`wecom_sender_id`**、**`wecom_chatid`**、**`wecom_chat_type`**、**`wecom_frame`**、**`is_group`**；**`wecom_processing_stream_id`** 在有文本时用于「Thinking...」流式占位。
+
+---
+
+### 5. 出站媒体：WebSocket 分片上传
+
+**文件：** `CoPaw/src/copaw/app/channels/wecom/channel.py`
+
+- 使用企微 AI Bot 协议的 **`aibot_upload_media_init` / `chunk` / `finish`** 命令（常量 **`_UPLOAD_CMD_*`**），每块默认 **512KB** raw，ACK 超时 **`_UPLOAD_ACK_TIMEOUT`**（30s）。
+- **`start()`** 中注册 **WS 拦截**，在 **`MessageHandler` 之前** 把 **`req_id` 以 `_UPLOAD_CMD_*` 前缀** 的 ack 交给 **`_upload_ack_futures`**，与发送侧 **`_wait_upload_ack`** 配对。
+- **`_upload_media`**：图片会先 **`compress_image_for_wecom`**（企微约 **2MB** 限制），再分片上传，得到 **`media_id`** 后由 **`send_message`** / **`reply_stream`** 发送对应 **`msgtype`**（**`_MEDIA_MSGTYPE`** 映射）。
+
+---
+
+### 6. `merge_native_items`（企微）
+
+**文件：** `CoPaw/src/copaw/app/channels/wecom/channel.py`
+
+- 合并同会话多条 native payload：**拼接 `content_parts`**，**`sender_id` / `user_id` / `session_id`** 取末条优先，**`meta`** 取 **最后一条** 的浅拷贝，供 debounce/合并进线时使用。
+
+---
+
+### 7. `ChannelManager`：企微 dict 配置默认字段
+
+**文件：** `CoPaw/src/copaw/app/channels/manager.py`
+
+- 当 **`key == "wecom"`** 且 channel 配置为 **`dict`** 时，以 **`WecomConfig().model_dump()`** 为 **defaults**，再 **`update(ch_cfg)`**，保证 **`filter_tool_messages` / `filter_thinking`** 等与模型默认一致，避免 YAML 只写少量键时行为与内置 Pydantic 对象不一致。
+
+---
+
+### 8. `MessageRenderer`：`internal_tools` 与工具输出媒体
+
+**文件：** `CoPaw/src/copaw/app/channels/renderer.py`
+
+- **`_blocks_to_parts`**：解析 Anthropic 风格 **tool output** 里的 **`image` / `audio` / `video` / `file`** 块（`source.url` 或 `base64`），转为 **`ImageContent` / …**。
+- **`_parts_for_tool_output`**：当 **`filter_tool_messages` 为真且非 `show_tool_details`** 时，若工具名在 **`style.internal_tools`**（来自 **`BaseChannel` 构造函数** 读取全局配置里 **`display_to_user=False` 的内置工具**，例如 **`view_image`**），则 **不把** 上述媒体块推给用户，仅保留标签行 + 省略块，避免 **LLM 中间看图** 与 **用户侧消息** 混淆。
+
+---
+
+### 9. 配置 API 热更新与 `agent.json` 一致性
+
+**文件：** `CoPaw/src/copaw/app/routers/config.py`
+
+- 更新单个 channel 时，对 **`profile.channels`** 使用 **`model_copy(update={channel_name: channel_config})`** 再 **`save_agent_config`**，避免仅对嵌套模型 **原地赋值** 导致持久化/导出字段 **陈旧**（注释中点名 **`wecom` 的 `filter_tool_messages` / `filter_thinking`**）。
+
+---
+
+### CoPaw 升级检查清单（广场企微 IM）
+
+- [ ] **`WecomChannel._consume_one_request`** 是否识别 **`dc_target_agent_id`** 并走 **`_consume_via_remote_copaw_agent`**
+- [ ] 远端请求是否 **剔除 `wecom_frame` / `wecom_processing_stream_id`**，且 **`COPAW_LOOPBACK_API_BASE`** 指向可达的本机 CoPaw
+- [ ] **`send_content_parts`** 在 **`dc_target_agent_id` + 单聊** 时是否走 **`send_message` 分片** 与 **无 frame 的 `_send_media_part`**
+- [ ] **`ConsoleChannel`** 是否在 **无 `wecom_frame`/`wecom_chatid` 但有广场 hint** 时 **跳过** wecom 转发
+- [ ] **入站多媒体**、**WS 上传**、**群聊拒绝**、**`merge_native_items`** 是否与当前分支一致
+- [ ] **`ChannelManager`** 对 **wecom dict** 是否合并 **`WecomConfig` 默认**
+- [ ] **`put /config/channels/{name}`** 是否使用 **`model_copy`** 更新嵌套 channels
+- [ ] **`clear-im-auth`** 是否在广场场景携带 **`X-Target-Agent-Id`**（见上文 3.4）
+
+---
+
+### 相关文件（CoPaw 侧，广场 IM 增量）
+
+```
+CoPaw/
+├── .env                                    # 可选 WECOM_WS_KEEPALIVE_INTERVAL；以及 WECOM_DC_*（鉴权）
+├── src/copaw/app/channels/wecom/channel.py
+├── src/copaw/app/channels/console/channel.py
+├── src/copaw/app/channels/manager.py
+├── src/copaw/app/channels/renderer.py
+├── src/copaw/app/routers/config.py
+└── src/copaw/config/config.py              # WecomConfig（与鉴权节共用）
+```
 
 ---
 
