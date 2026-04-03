@@ -1446,21 +1446,44 @@ class WecomChannel(BaseChannel):
         processing_sid = m.pop("wecom_processing_stream_id", "")
 
         if plaza_send_message:
-            if frame and processing_sid and self._client:
-                try:
-                    await self._client.reply_stream(
-                        frame,
-                        stream_id=processing_sid,
-                        content=" ",
-                        finish=True,
-                    )
-                except Exception:
-                    logger.debug(
-                        "wecom plaza: dismiss processing via frame failed",
-                        exc_info=True,
-                    )
             text_chunks = list(split_text(body)) if body else []
-            for chunk in text_chunks:
+            # Replace the "Thinking..." stream with real text on the same
+            # stream_id (same as non-plaza path). A lone space here becomes an
+            # extra empty-looking bubble before send_message chunks.
+            skip_first_send_message = False
+            if frame and processing_sid and self._client:
+                if text_chunks:
+                    try:
+                        await self._client.reply_stream(
+                            frame,
+                            stream_id=processing_sid,
+                            content=text_chunks[0],
+                            finish=True,
+                        )
+                        skip_first_send_message = True
+                    except Exception:
+                        logger.debug(
+                            "wecom plaza: first chunk via reply_stream failed, "
+                            "using send_message for all chunks",
+                            exc_info=True,
+                        )
+                else:
+                    try:
+                        await self._client.reply_stream(
+                            frame,
+                            stream_id=processing_sid,
+                            content="\u200b",
+                            finish=True,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "wecom plaza: dismiss processing via frame failed",
+                            exc_info=True,
+                        )
+            chunks_to_send = (
+                text_chunks[1:] if skip_first_send_message else text_chunks
+            )
+            for chunk in chunks_to_send:
                 try:
                     await self._send_message_resilient(
                         chatid,
@@ -1476,8 +1499,10 @@ class WecomChannel(BaseChannel):
                     )
                     raise
             logger.debug(
-                "wecom plaza: send_message path chunks=%s chatid=%s",
-                len(text_chunks),
+                "wecom plaza: send_message path chunks=%s (stream_first=%s) "
+                "chatid=%s",
+                len(chunks_to_send),
+                skip_first_send_message,
                 chatid[:24],
             )
             for part in media_parts:
