@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, Integer, JSON
+from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, Integer, JSON, Boolean
 from datetime import datetime
 from app.database import Base
 
@@ -26,6 +26,8 @@ class PlazaTemplate(Base):
     wecom_bot_id = Column(String(128), nullable=True)
     wecom_secret_encrypted = Column(Text, nullable=True)
     wecom_gateway_copaw_agent_id = Column(String(128), nullable=True)
+    wecom_filter_tool_messages = Column(Boolean, nullable=False, default=True)
+    wecom_filter_thinking = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 

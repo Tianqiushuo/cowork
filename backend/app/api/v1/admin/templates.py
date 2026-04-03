@@ -114,6 +114,8 @@ async def get_template_wecom(
         bot_id=tpl.wecom_bot_id,
         secret_configured=bool(tpl.wecom_secret_encrypted),
         gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+        filter_tool_messages=bool(getattr(tpl, "wecom_filter_tool_messages", True)),
+        filter_thinking=bool(getattr(tpl, "wecom_filter_thinking", True)),
     )
 
 
@@ -152,6 +154,8 @@ async def put_template_wecom(
 
     tpl.wecom_bot_id = bot_id
     tpl.wecom_secret_encrypted = encrypt_wecom_secret(secret_plain)
+    tpl.wecom_filter_tool_messages = body.filter_tool_messages
+    tpl.wecom_filter_thinking = body.filter_thinking
 
     copaw = request.app.state.copaw_client
     await ensure_gateway_and_sync_wecom(
@@ -169,4 +173,6 @@ async def put_template_wecom(
         bot_id=tpl.wecom_bot_id,
         secret_configured=bool(tpl.wecom_secret_encrypted),
         gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+        filter_tool_messages=bool(tpl.wecom_filter_tool_messages),
+        filter_thinking=bool(tpl.wecom_filter_thinking),
     )

@@ -78,11 +78,15 @@ class PlazaTemplateWecomResponse(BaseModel):
     bot_id: str | None = None
     secret_configured: bool = False
     gateway_copaw_agent_id: str | None = None
+    filter_tool_messages: bool = True
+    filter_thinking: bool = True
 
 
 class PlazaTemplateWecomUpdateRequest(BaseModel):
     bot_id: str
     secret: str | None = None
+    filter_tool_messages: bool = True
+    filter_thinking: bool = True
 
 
 class PublishVersionRequest(BaseModel):

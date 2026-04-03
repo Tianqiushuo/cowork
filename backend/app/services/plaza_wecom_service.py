@@ -71,6 +71,12 @@ async def ensure_gateway_and_sync_wecom(
         "secret": secret_plain,
         "dm_policy": "open",
         "group_policy": "open",
+        "filter_tool_messages": bool(
+            getattr(template, "wecom_filter_tool_messages", True),
+        ),
+        "filter_thinking": bool(
+            getattr(template, "wecom_filter_thinking", True),
+        ),
         "dc_internal_wecom_base": internal_base,
         "dc_resolve_user_url": "",
         "dc_service_secret": (settings.COPAW_SERVICE_SECRET or "").strip(),

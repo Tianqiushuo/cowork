@@ -12,6 +12,7 @@ import {
   Drawer,
   Form,
   Input,
+  Switch,
 } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
@@ -36,7 +37,12 @@ export default function TemplatesList() {
   const [wecomTplId, setWecomTplId] = useState<number | null>(null);
   const [wecomTplName, setWecomTplName] = useState('');
   const [wecomLoading, setWecomLoading] = useState(false);
-  const [wecomForm] = Form.useForm<{ bot_id: string; secret?: string }>();
+  const [wecomForm] = Form.useForm<{
+    bot_id: string;
+    secret?: string;
+    filter_tool_messages: boolean;
+    filter_thinking: boolean;
+  }>();
 
   const load = async (p = page) => {
     setLoading(true);
@@ -85,6 +91,8 @@ export default function TemplatesList() {
       wecomForm.setFieldsValue({
         bot_id: cfg.bot_id ?? '',
         secret: '',
+        filter_tool_messages: cfg.filter_tool_messages ?? true,
+        filter_thinking: cfg.filter_thinking ?? true,
       });
     } catch {
       message.error('加载企微配置失败');
@@ -102,6 +110,8 @@ export default function TemplatesList() {
       await adminTemplatesApi.putWecom(wecomTplId, {
         bot_id: v.bot_id.trim(),
         secret: v.secret?.trim() || undefined,
+        filter_tool_messages: v.filter_tool_messages,
+        filter_thinking: v.filter_thinking,
       });
       message.success('已保存');
       setWecomOpen(false);
@@ -244,6 +254,22 @@ export default function TemplatesList() {
             extra="留空表示不修改已保存的 Secret（首次必须填写）"
           >
             <Input.Password placeholder="智能机器人 secret" autoComplete="new-password" />
+          </Form.Item>
+          <Form.Item
+            name="filter_tool_messages"
+            label="过滤工具过程"
+            valuePropName="checked"
+            extra="开启后，企微中不展示工具调用与输出（推荐开启）"
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="filter_thinking"
+            label="过滤思考过程"
+            valuePropName="checked"
+            extra="开启后，企微中不展示模型推理/思考内容（推荐开启）"
+          >
+            <Switch />
           </Form.Item>
         </Form>
       </Drawer>

@@ -5,6 +5,10 @@ export interface PlazaTemplateWecom {
   bot_id: string | null;
   secret_configured: boolean;
   gateway_copaw_agent_id: string | null;
+  /** 为 true 时不向企微推送工具调用与输出 */
+  filter_tool_messages: boolean;
+  /** 为 true 时不向企微推送思考/推理内容 */
+  filter_thinking: boolean;
 }
 
 export const adminTemplatesApi = {
@@ -19,6 +23,13 @@ export const adminTemplatesApi = {
   delete: (id: number) => del<void>(`/admin/templates/${id}`),
   offline: (id: number) => post<void>(`/admin/templates/${id}/offline`),
   getWecom: (id: number) => get<PlazaTemplateWecom>(`/admin/templates/${id}/wecom`),
-  putWecom: (id: number, data: { bot_id: string; secret?: string }) =>
-    put<PlazaTemplateWecom>(`/admin/templates/${id}/wecom`, data),
+  putWecom: (
+    id: number,
+    data: {
+      bot_id: string;
+      secret?: string;
+      filter_tool_messages: boolean;
+      filter_thinking: boolean;
+    },
+  ) => put<PlazaTemplateWecom>(`/admin/templates/${id}/wecom`, data),
 };
