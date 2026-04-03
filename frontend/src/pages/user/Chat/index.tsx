@@ -121,28 +121,37 @@ export default function ChatPage() {
     return () => sessionApi.setChatRef(null);
   }, [sessionApi]);
 
-  // 监听会话切换，检测是否为 IM 会话
+  const refreshIMSessionFlag = useCallback(async () => {
+    const sid = window.currentSessionId;
+    if (!sid) {
+      setIsIMSession(false);
+      return;
+    }
+    const resolved = sessionApi.getRealIdForSession(sid);
+    const matchId = resolved ?? sid;
+    try {
+      const sessions = await workspacesApi.listSessions(workspaceId);
+      const session = sessions.find(
+        (s) => String(s.id) === sid || String(s.id) === matchId,
+      );
+      setIsIMSession(session?.is_channel_fixed || false);
+    } catch {
+      setIsIMSession(false);
+    }
+  }, [workspaceId, sessionApi]);
+
   useEffect(() => {
-    const checkIMSession = async () => {
-      const currentSessionId = window.currentSessionId;
-      if (!currentSessionId) {
-        setIsIMSession(false);
-        return;
-      }
-
-      try {
-        const sessions = await workspacesApi.listSessions(workspaceId);
-        const session = sessions.find(s => String(s.id) === currentSessionId);
-        setIsIMSession(session?.is_channel_fixed || false);
-      } catch {
-        setIsIMSession(false);
-      }
+    sessionApi.onCurrentSessionChanged = () => {
+      void refreshIMSessionFlag();
     };
+    return () => {
+      sessionApi.onCurrentSessionChanged = null;
+    };
+  }, [sessionApi, refreshIMSessionFlag]);
 
-    checkIMSession();
-    const interval = setInterval(checkIMSession, 1000);
-    return () => clearInterval(interval);
-  }, [workspaceId]);
+  useEffect(() => {
+    void refreshIMSessionFlag();
+  }, [refreshIMSessionFlag]);
 
   // 连接 onSessionIdResolved 回调：当 tempId 解析为 realId 时，同步到 sessionIdMap
   useEffect(() => {

@@ -413,9 +413,21 @@ class ConsoleChannel(BaseChannel):
                     parts = self._message_to_content_parts(event)
                     self._print_parts(parts, ev_type)
 
-                    # Forward to wecom if this is a wecom session
+                    # Forward to wecom only when本 agent 上启用了企微且 meta 带 frame/chatid。
+                    # 广场网关：远端 user agent 的 meta 会去掉 wecom_frame，且通常未启用
+                    # wecom，由网关侧 on_event_message_completed 回推，此处跳过属正常。
                     logger.info(f"Console message completed, send_meta={send_meta}")
-                    if send_meta.get("wecom_chatid") or send_meta.get("wecom_frame"):
+                    has_wecom_route = bool(
+                        send_meta.get("wecom_chatid") or send_meta.get("wecom_frame"),
+                    )
+                    plaza_wecom_hint = bool(
+                        send_meta.get("wecom_sender_id")
+                        or (
+                            str(getattr(request, "session_id", "") or "")
+                            .startswith("wecom:")
+                        )
+                    )
+                    if has_wecom_route:
                         logger.info(f"Forwarding message to wecom: meta={send_meta}")
                         if self._workspace and hasattr(self._workspace, "channel_manager"):
                             wecom_channel = await self._workspace.channel_manager.get_channel("wecom")
@@ -426,8 +438,13 @@ class ConsoleChannel(BaseChannel):
                                     logger.info("Successfully forwarded to wecom")
                                 except Exception as e:
                                     logger.warning(f"Failed to forward to wecom: {e}", exc_info=True)
+                    elif plaza_wecom_hint:
+                        logger.info(
+                            "Console: skip wecom forward (plaza/user agent: "
+                            "reply is sent by gateway wecom channel, not here)",
+                        )
                     else:
-                        logger.info(f"Not a wecom session, skipping forward")
+                        logger.info("Not a wecom session, skipping forward")
 
                 elif obj == "response":
                     last_response = event

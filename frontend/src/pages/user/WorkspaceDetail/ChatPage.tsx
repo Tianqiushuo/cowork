@@ -111,25 +111,37 @@ export default function WorkspaceChatPage() {
     return () => { sessionApi.onSessionIdResolved = null; };
   }, [sessionApi]);
 
+  const refreshIMSessionFlag = useCallback(async () => {
+    const sid = window.currentSessionId;
+    if (!sid) {
+      setIsIMSession(false);
+      return;
+    }
+    const resolved = sessionApi.getRealIdForSession(sid);
+    const matchId = resolved ?? sid;
+    try {
+      const sessions = await workspacesApi.listSessions(workspaceId);
+      const session = sessions.find(
+        (s) => String(s.id) === sid || String(s.id) === matchId,
+      );
+      setIsIMSession(session?.is_channel_fixed || false);
+    } catch {
+      setIsIMSession(false);
+    }
+  }, [workspaceId, sessionApi]);
+
   useEffect(() => {
-    const checkIMSession = async () => {
-      const currentSessionId = window.currentSessionId;
-      if (!currentSessionId) {
-        setIsIMSession(false);
-        return;
-      }
-      try {
-        const sessions = await workspacesApi.listSessions(workspaceId);
-        const session = sessions.find((s) => String(s.id) === currentSessionId);
-        setIsIMSession(session?.is_channel_fixed || false);
-      } catch {
-        setIsIMSession(false);
-      }
+    sessionApi.onCurrentSessionChanged = () => {
+      void refreshIMSessionFlag();
     };
-    checkIMSession();
-    const interval = setInterval(checkIMSession, 1000);
-    return () => clearInterval(interval);
-  }, [workspaceId]);
+    return () => {
+      sessionApi.onCurrentSessionChanged = null;
+    };
+  }, [sessionApi, refreshIMSessionFlag]);
+
+  useEffect(() => {
+    void refreshIMSessionFlag();
+  }, [refreshIMSessionFlag]);
 
   const wrappedSessionApi = useMemo(() => ({
     getSessionList: sessionApi.getSessionList.bind(sessionApi),

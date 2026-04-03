@@ -566,6 +566,14 @@ class WecomChannel(BaseChannel):
         to_handle = self.get_to_handle_from_request(request)
         await self._before_consume_process(request)
 
+        # 远程推理耗时期间 SDK 可能停心跳/断链；先发制人拉活 WS，降低「Heartbeat
+        # timer stopped」后收不到下一条推送的概率（发送侧仍有 _send_message_resilient）。
+        if not await self._ensure_wecom_ws_alive():
+            logger.warning(
+                "wecom plaza: WebSocket not ready before remote chat "
+                "(user may get no reply if push channel stays dead)",
+            )
+
         base = self._copaw_loopback_api_base()
         url = f"{base}/api/agents/{target_agent_id}/console/chat"
 

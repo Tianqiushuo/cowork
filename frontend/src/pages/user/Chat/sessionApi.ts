@@ -152,11 +152,26 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
 
   onSessionIdResolved: ((tempId: string, realId: string) => void) | null = null;
   onSessionRemoved: ((removedId: string) => void) | null = null;
+  /** 当前会话 id（window.currentSessionId）变化时触发，供聊天页单次刷新 IM 状态等 */
+  onCurrentSessionChanged: (() => void) | null = null;
 
   private chatRef: { current: IAgentScopeRuntimeWebUIRef | null } | null = null;
+  /** 避免同一会话多次 updateWindowVariables 时重复触发 listSessions */
+  private lastNotifiedWindowSessionId: string | undefined = undefined;
 
   constructor(workspaceId: number) {
     this.workspaceId = workspaceId;
+  }
+
+  private emitCurrentSessionChanged(force: boolean): void {
+    const cur = window.currentSessionId;
+    if (!force && cur === this.lastNotifiedWindowSessionId) return;
+    this.lastNotifiedWindowSessionId = cur;
+    try {
+      this.onCurrentSessionChanged?.();
+    } catch (e) {
+      console.error('[PlatformSessionApi] onCurrentSessionChanged error:', e);
+    }
   }
 
   setChatRef(ref: { current: IAgentScopeRuntimeWebUIRef | null } | null): void {
@@ -182,12 +197,14 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
     window.currentSessionId = session.sessionId || '';
     window.currentUserId = session.userId || DEFAULT_USER_ID;
     window.currentChannel = session.channel || DEFAULT_CHANNEL;
+    this.emitCurrentSessionChanged(false);
   }
 
   private createEmptySession(sessionId: string): ExtendedSession {
     window.currentSessionId = sessionId;
     window.currentUserId = DEFAULT_USER_ID;
     window.currentChannel = DEFAULT_CHANNEL;
+    this.emitCurrentSessionChanged(false);
     return {
       id: sessionId, name: DEFAULT_SESSION_NAME, sessionId,
       userId: DEFAULT_USER_ID, channel: DEFAULT_CHANNEL, messages: [], meta: {},
@@ -268,6 +285,9 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
     }
     // 清除缓存，强制下次 getSessionList 重新获取
     this.sessionListRequest = null;
+    if (window.currentSessionId === tempId) {
+      this.emitCurrentSessionChanged(true);
+    }
   }
 
   // ── IAgentScopeRuntimeWebUISessionAPI ─────────────────────────────
@@ -495,6 +515,8 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
       window.currentSessionId = undefined;
       window.currentUserId = undefined;
       window.currentChannel = undefined;
+      this.lastNotifiedWindowSessionId = undefined;
+      this.emitCurrentSessionChanged(true);
     }
 
     // 触发回调
