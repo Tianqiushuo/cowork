@@ -1,5 +1,68 @@
+diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
+index 58406d8..78e7f2e 100644
+--- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
++++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
+@@ -5,6 +5,7 @@ import { useGetState } from 'ahooks';
+ import { useChatAnywhereInput } from "../../Context/ChatAnywhereInputContext";
+ import useAttachments from "./useAttachments";
+ import { IAgentScopeRuntimeWebUIInputData } from "@agentscope-ai/chat";
++import useChatAnywhereEventEmitter from "../../Context/useChatAnywhereEventEmitter";
+ 
+ export interface InputProps {
+   onCancel: () => void;
+@@ -38,6 +39,16 @@ export default function Input(props: InputProps) {
+     uploadFileListHeader
+   } = useAttachments(attachments, { disabled: !!inputContext.disabled });
+ 
++  useChatAnywhereEventEmitter(
++    {
++      type: 'handleSetSenderContent',
++      callback: (e: Event) => {
++        const detail = (e as CustomEvent<{ query?: string }>).detail;
++        setContent(typeof detail?.query === 'string' ? detail.query : '');
++      },
++    },
++    [setContent],
++  );
+ 
+   const handleSubmit = useCallback(async () => {
+     const next = await beforeSubmit();
+diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
+index 7ea801b..782b887 100644
+--- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
++++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
+@@ -1,5 +1,6 @@
+ import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext";
+ import WelcomePrompts from '../../../../WelcomePrompts';
++import { emit } from "../../Context/useChatAnywhereEventEmitter";
+ 
+ export default function Welcome(props: { onSubmit: (data: { query: string; fileList?: any[] }) => void }) {
+   const welcomeOptions = useChatAnywhereOptions(v => v.welcome);
+@@ -7,6 +8,7 @@ export default function Welcome(props: { onSubmit: (data: { query: string; fileL
+   if (!welcomeOptions) return null;
+ 
+   const { render, ...otherWelcomeOptions } = welcomeOptions;
++  const promptClickFillsInput = !!(welcomeOptions as { promptClickFillsInput?: boolean }).promptClickFillsInput;
+ 
+   if (render) return welcomeOptions.render({
+     greeting: welcomeOptions.greeting,
+@@ -24,7 +26,13 @@ export default function Welcome(props: { onSubmit: (data: { query: string; fileL
+       avatar={avatar}
+       description={description}
+       prompts={prompts}
+-      onClick={query => props.onSubmit({ query })}
++      onClick={query => {
++        if (promptClickFillsInput) {
++          emit({ type: 'handleSetSenderContent', data: { query } });
++        } else {
++          props.onSubmit({ query });
++        }
++      }}
+     />
+   );
+ }
 diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx
-index 08e6090..44247d2 100644
+index 08e6090..1050fed 100644
 --- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx
 +++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx
 @@ -2,14 +2,14 @@ import { useChatAnywhereOptions } from "../Context/ChatAnywhereOptionsContext";
@@ -34,8 +97,76 @@ index 08e6090..44247d2 100644
        }
        {
          rightHeader && <div className={`${prefixCls}-default-header-right`}>{rightHeader}</div>
+diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
+index ecb4813..ee2dcb2 100644
+--- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
++++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
+@@ -14,6 +14,7 @@ import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext
+ import { useGetState } from 'ahooks';
+ import { useChatAnywhereInput } from "../../Context/ChatAnywhereInputContext";
+ import useAttachments from "./useAttachments";
++import useChatAnywhereEventEmitter from "../../Context/useChatAnywhereEventEmitter";
+ import { Fragment as _Fragment } from "react/jsx-runtime";
+ import { jsxs as _jsxs } from "react/jsx-runtime";
+ import { jsx as _jsx } from "react/jsx-runtime";
+@@ -54,6 +55,13 @@ export default function Input(props) {
+     handlePasteFile = _useAttachments.handlePasteFile,
+     uploadIconButton = _useAttachments.uploadIconButton,
+     uploadFileListHeader = _useAttachments.uploadFileListHeader;
++  useChatAnywhereEventEmitter({
++    type: 'handleSetSenderContent',
++    callback: function callback(e) {
++      var q = e.detail && e.detail.query;
++      setContent(typeof q === 'string' ? q : '');
++    }
++  }, [setContent]);
+   var handleSubmit = useCallback( /*#__PURE__*/_asyncToGenerator( /*#__PURE__*/_regeneratorRuntime().mark(function _callee() {
+     var next, fileList;
+     return _regeneratorRuntime().wrap(function _callee$(_context) {
+diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
+index 331298b..2e950f7 100644
+--- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
++++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
+@@ -3,6 +3,7 @@ function _objectWithoutProperties(source, excluded) { if (source == null) return
+ function _objectWithoutPropertiesLoose(source, excluded) { if (source == null) return {}; var target = {}; var sourceKeys = Object.keys(source); var key, i; for (i = 0; i < sourceKeys.length; i++) { key = sourceKeys[i]; if (excluded.indexOf(key) >= 0) continue; target[key] = source[key]; } return target; }
+ import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext";
+ import WelcomePrompts from "../../../../WelcomePrompts";
++import { emit } from "../../Context/useChatAnywhereEventEmitter";
+ import { jsx as _jsx } from "react/jsx-runtime";
+ export default function Welcome(props) {
+   var welcomeOptions = useChatAnywhereOptions(function (v) {
+@@ -11,6 +12,7 @@ export default function Welcome(props) {
+   if (!welcomeOptions) return null;
+   var render = welcomeOptions.render,
+     otherWelcomeOptions = _objectWithoutProperties(welcomeOptions, _excluded);
++  var promptClickFillsInput = !!welcomeOptions.promptClickFillsInput;
+   if (render) return welcomeOptions.render({
+     greeting: welcomeOptions.greeting,
+     avatar: welcomeOptions.avatar,
+@@ -28,9 +30,18 @@ export default function Welcome(props) {
+     description: description,
+     prompts: prompts,
+     onClick: function onClick(query) {
+-      return props.onSubmit({
+-        query: query
+-      });
++      if (promptClickFillsInput) {
++        emit({
++          type: 'handleSetSenderContent',
++          data: {
++            query: query
++          }
++        });
++      } else {
++        props.onSubmit({
++          query: query
++        });
++      }
+     }
+   });
+ }
 diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js
-index ff48e0a..4b64a87 100644
+index ff48e0a..43172f1 100644
 --- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js
 +++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js
 @@ -2,7 +2,7 @@ import { useChatAnywhereOptions } from "../Context/ChatAnywhereOptionsContext";
