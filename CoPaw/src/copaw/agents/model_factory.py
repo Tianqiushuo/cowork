@@ -173,7 +173,15 @@ def _format_anthropic_messages(  # pylint: disable=too-many-branches
                         if item.get("type") == "image"
                         else item
                         for item in output
+                        if not (
+                            item.get("type") == "text"
+                            and item.get("text") == ""
+                        )
                     ]
+                    if not content_value:
+                        content_value = [
+                            {"type": "text", "text": "(no output)"},
+                        ]
                 else:
                     content_value = [
                         {"type": "text", "text": str(output)},

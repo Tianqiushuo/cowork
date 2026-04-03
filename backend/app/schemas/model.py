@@ -10,6 +10,7 @@ class ModelProviderResponse(BaseModel):
     api_endpoint: str | None
     api_key_encrypted: str | None = None
     chat_model: str = "OpenAIChatModel"
+    generate_kwargs: dict | None = None
     status: str
     created_at: datetime
 
@@ -23,6 +24,7 @@ class ModelProviderCreateRequest(BaseModel):
     api_endpoint: str | None = None
     api_key: str | None = None
     chat_model: str = "OpenAIChatModel"
+    generate_kwargs: dict | None = None
 
 
 class ModelProviderUpdateRequest(BaseModel):
@@ -30,6 +32,7 @@ class ModelProviderUpdateRequest(BaseModel):
     api_endpoint: str | None = None
     api_key: str | None = None
     chat_model: str | None = None
+    generate_kwargs: dict | None = None
 
 
 class ModelEntryResponse(BaseModel):

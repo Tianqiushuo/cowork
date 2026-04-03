@@ -6,6 +6,7 @@ export interface ModelProvider {
   api_endpoint: string | null;
   api_key_encrypted: string | null;
   chat_model: string;
+  generate_kwargs?: Record<string, unknown> | null;
   status: string;
   created_at: string;
 }

@@ -57,12 +57,16 @@ async def sync_provider_to_copaw(db: AsyncSession, copaw: CoPawApiClient,
 
         if existing is not None and not existing.get("is_custom", False):
             # CoPaw 内置 provider：只配置 API Key（模型列表由 CoPaw 内置定义，不可修改）
+            config_payload = {
+                "base_url": provider.api_endpoint or "",
+            }
             if provider.api_key_encrypted:
                 api_key = decrypt_aes(provider.api_key_encrypted)
-                await copaw.set_provider_config(provider.provider_key, {
-                    "api_key": api_key,
-                    "base_url": provider.api_endpoint or "",
-                })
+                config_payload["api_key"] = api_key
+            if provider.generate_kwargs:
+                config_payload["generate_kwargs"] = provider.generate_kwargs
+            if config_payload:
+                await copaw.set_provider_config(provider.provider_key, config_payload)
             logger.info(f"Synced builtin provider: {provider.provider_key}")
         else:
             # 自定义 provider：若已存在则先删除再重建（确保模型列表最新）
@@ -74,20 +78,27 @@ async def sync_provider_to_copaw(db: AsyncSession, copaw: CoPawApiClient,
                 except Exception:
                     pass
 
-            await copaw._request("POST", "/api/models/custom-providers", json={
+            custom_provider_payload: dict = {
                 "id": provider.provider_key,
                 "name": provider.display_name,
                 "default_base_url": provider.api_endpoint or "",
                 "chat_model": provider.chat_model or "OpenAIChatModel",
                 "models": models,
-            })
+            }
+            if provider.generate_kwargs:
+                custom_provider_payload["generate_kwargs"] = provider.generate_kwargs
+            await copaw._request("POST", "/api/models/custom-providers", json=custom_provider_payload)
 
+            config_payload = {
+                "base_url": provider.api_endpoint or "",
+            }
             if provider.api_key_encrypted:
                 api_key = decrypt_aes(provider.api_key_encrypted)
-                await copaw.set_provider_config(provider.provider_key, {
-                    "api_key": api_key,
-                    "base_url": provider.api_endpoint or "",
-                })
+                config_payload["api_key"] = api_key
+            if provider.generate_kwargs:
+                config_payload["generate_kwargs"] = provider.generate_kwargs
+            if config_payload:
+                await copaw.set_provider_config(provider.provider_key, config_payload)
 
             logger.info(f"Synced custom provider: {provider.provider_key} with {len(models)} models")
 

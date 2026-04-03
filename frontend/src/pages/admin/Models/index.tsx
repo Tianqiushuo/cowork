@@ -148,6 +148,17 @@ function ModelManageDrawer({ provider, entries, open, onClose, onSaved }: {
   );
 }
 
+// JSON 验证辅助函数
+function parseGenerateConfig(value?: string): Record<string, unknown> | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  const parsed = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('高级配置必须是 JSON 对象');
+  }
+  return parsed as Record<string, unknown>;
+}
+
 // 供应商配置 Drawer
 function ProviderConfigDrawer({ provider, open, onClose, onSaved }: {
   provider: ModelProvider | null;
@@ -158,6 +169,9 @@ function ProviderConfigDrawer({ provider, open, onClose, onSaved }: {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [generateKwargsText, setGenerateKwargsText] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
 
   useEffect(() => {
     if (provider && open) {
@@ -166,14 +180,39 @@ function ProviderConfigDrawer({ provider, open, onClose, onSaved }: {
         api_endpoint: provider.api_endpoint,
         chat_model: provider.chat_model || 'OpenAIChatModel',
       });
+      // 格式化 generate_kwargs 为 JSON 字符串
+      if (provider.generate_kwargs && Object.keys(provider.generate_kwargs).length > 0) {
+        setGenerateKwargsText(JSON.stringify(provider.generate_kwargs, null, 2));
+        setAdvancedOpen(true);
+      } else {
+        setGenerateKwargsText('');
+        setAdvancedOpen(false);
+      }
+      setJsonError(null);
     }
   }, [provider, open, form]);
 
   const handleSave = async (values: Record<string, unknown>) => {
     if (!provider) return;
+
+    // 验证 JSON
+    let generateKwargs: Record<string, unknown> | undefined;
+    if (generateKwargsText.trim()) {
+      try {
+        generateKwargs = parseGenerateConfig(generateKwargsText);
+        setJsonError(null);
+      } catch (e) {
+        setJsonError(e instanceof Error ? e.message : 'JSON 格式错误');
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      await adminModelsApi.updateProvider(provider.id, values);
+      await adminModelsApi.updateProvider(provider.id, {
+        ...values,
+        generate_kwargs: generateKwargs,
+      });
       message.success('保存成功');
       onSaved();
       onClose();
@@ -192,8 +231,13 @@ function ProviderConfigDrawer({ provider, open, onClose, onSaved }: {
     setTesting(false);
   };
 
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setGenerateKwargsText(e.target.value);
+    setJsonError(null);
+  };
+
   return (
-    <Drawer title={`设置 — ${provider?.display_name}`} open={open} onClose={onClose} width={480}
+    <Drawer title={`设置 — ${provider?.display_name}`} open={open} onClose={onClose} width={520}
       extra={<Button onClick={handleTest} loading={testing}>测试连接</Button>}
     >
       <Form form={form} layout="vertical" onFinish={handleSave}>
@@ -213,6 +257,44 @@ function ProviderConfigDrawer({ provider, open, onClose, onSaved }: {
         <Form.Item label="API Key" name="api_key" extra="留空则不修改现有密钥">
           <Input.Password placeholder="sk-..." />
         </Form.Item>
+
+        {/* 高级配置折叠面板 */}
+        <div style={{ marginTop: 16, marginBottom: 16, borderTop: '1px solid #f0f0f0', paddingTop: 16 }}>
+          <Button
+            type="link"
+            onClick={() => setAdvancedOpen(!advancedOpen)}
+            style={{ padding: 0, height: 'auto', marginBottom: advancedOpen ? 12 : 0 }}
+          >
+            {advancedOpen ? '▼' : '▶'} 高级配置
+          </Button>
+
+          {advancedOpen && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ marginBottom: 8 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                  生成参数 JSON，将传递给模型调用（如 thinking、temperature、max_tokens 等）
+                </Typography.Text>
+              </div>
+              <Input.TextArea
+                value={generateKwargsText}
+                onChange={handleTextChange}
+                rows={8}
+                placeholder={`示例（启用 Anthropic 模型的 thinking 模式）：\n{\n  "thinking": {\n    "type": "enabled",\n    "budget_tokens": 1024\n  },\n  "temperature": 1.0\n}`}
+                style={{
+                  fontFamily: 'Monaco, "Courier New", monospace',
+                  fontSize: 13,
+                  borderColor: jsonError ? '#ff4d4f' : undefined,
+                }}
+              />
+              {jsonError && (
+                <div style={{ color: '#ff4d4f', fontSize: 13, marginTop: 4 }}>
+                  {jsonError}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <Button type="primary" htmlType="submit" loading={saving} block>保存</Button>
       </Form>
     </Drawer>
@@ -250,7 +332,28 @@ export default function ModelsPage() {
 
   const handleCreateProvider = async (values: Record<string, unknown>) => {
     try {
-      await adminModelsApi.createProvider(values);
+      // 解析 generate_kwargs 字符串为 JSON 对象
+      const payload: Record<string, unknown> = { ...values };
+      if (values.generate_kwargs && typeof values.generate_kwargs === 'string') {
+        const trimmed = (values.generate_kwargs as string).trim();
+        if (trimmed) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (typeof parsed === 'object' && !Array.isArray(parsed)) {
+              payload.generate_kwargs = parsed;
+            } else {
+              message.error('高级配置必须是 JSON 对象');
+              return;
+            }
+          } catch {
+            message.error('高级配置 JSON 格式错误');
+            return;
+          }
+        } else {
+          delete payload.generate_kwargs;
+        }
+      }
+      await adminModelsApi.createProvider(payload);
       message.success('供应商已创建');
       setAddProviderOpen(false);
       addForm.resetFields();
@@ -297,7 +400,7 @@ export default function ModelsPage() {
       )}
 
       {/* 添加供应商 Modal */}
-      <Modal title="添加 LLM 供应商" open={addProviderOpen} onCancel={() => setAddProviderOpen(false)} onOk={() => addForm.submit()} okText="创建">
+      <Modal title="添加 LLM 供应商" open={addProviderOpen} onCancel={() => setAddProviderOpen(false)} onOk={() => addForm.submit()} okText="创建" width={560}>
         <Form form={addForm} layout="vertical" onFinish={handleCreateProvider} style={{ marginTop: 16 }}>
           <Form.Item label="供应商标识" name="provider_key" rules={[{ required: true }]} extra="唯一标识，如 openai / dashscope / deepseek">
             <Input placeholder="openai" />
@@ -317,6 +420,23 @@ export default function ModelsPage() {
           </Form.Item>
           <Form.Item label="API Key" name="api_key">
             <Input.Password placeholder="sk-..." />
+          </Form.Item>
+          <Form.Item
+            label="高级配置"
+            name="generate_kwargs"
+            extra="可选，生成参数 JSON，如启用 thinking 模式等"
+          >
+            <Input.TextArea
+              rows={5}
+              placeholder={`示例（启用 Anthropic 模型的 thinking 模式）：
+{
+  "thinking": {
+    "type": "enabled",
+    "budget_tokens": 1024
+  }
+}`}
+              style={{ fontFamily: 'Monaco, "Courier New", monospace', fontSize: 13 }}
+            />
           </Form.Item>
         </Form>
       </Modal>

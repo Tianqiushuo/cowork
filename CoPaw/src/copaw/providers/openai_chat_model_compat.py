@@ -74,6 +74,31 @@ def _sanitize_tool_call(tool_call: Any) -> Any | None:
     return _clone_with_overrides(tool_call, function=safe_function)
 
 
+def _ensure_delta_reasoning(delta: Any) -> Any:
+    """Expose delta.reasoning_content so agentscope parser can read it.
+
+    Some providers (e.g. Moonshot/Kimi) return reasoning tokens in a
+    non-standard field or tucked inside pydantic model_extra.  This helper
+    clones the delta object with an explicit ``reasoning_content``
+    attribute when needed, so the upstream parser's plain ``getattr``
+    will find it.
+    """
+    rc = getattr(delta, "reasoning_content", None)
+    if isinstance(rc, str):
+        return delta
+    rc = getattr(delta, "reasoning", None)
+    if isinstance(rc, str):
+        return _clone_with_overrides(delta, reasoning_content=rc)
+    model_extra = getattr(delta, "model_extra", None)
+    if isinstance(model_extra, dict):
+        rc = model_extra.get("reasoning_content")
+        if not isinstance(rc, str):
+            rc = model_extra.get("reasoning")
+        if isinstance(rc, str):
+            return _clone_with_overrides(delta, reasoning_content=rc)
+    return delta
+
+
 def _sanitize_chunk(chunk: Any) -> Any:
     """Drop/normalize malformed tool-calls in a streaming chunk."""
     choices = getattr(chunk, "choices", None)
@@ -85,6 +110,12 @@ def _sanitize_chunk(chunk: Any) -> Any:
 
     for choice in choices:
         delta = getattr(choice, "delta", None)
+        if delta is not None:
+            delta = _ensure_delta_reasoning(delta)
+            if delta is not getattr(choice, "delta", None):
+                changed = True
+                choice = _clone_with_overrides(choice, delta=delta)
+
         if delta is None:
             sanitized_choices.append(choice)
             continue

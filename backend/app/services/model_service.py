@@ -33,6 +33,7 @@ class ModelService:
             api_endpoint=data.api_endpoint,
             api_key_encrypted=encrypt_aes(data.api_key) if data.api_key else None,
             chat_model=data.chat_model,
+            generate_kwargs=data.generate_kwargs,
             status='active', created_at=datetime.utcnow()
         )
         self.db.add(provider)
@@ -61,6 +62,8 @@ class ModelService:
             provider.api_key_encrypted = encrypt_aes(data.api_key)
         if data.chat_model is not None:
             provider.chat_model = data.chat_model
+        if data.generate_kwargs is not None:
+            provider.generate_kwargs = data.generate_kwargs
         await self.db.commit()
         await self.db.refresh(provider)
 

@@ -144,13 +144,26 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
     }
   };
 
-  const handleDownload = (file: any) => {
+  const handleDownload = async (file: any) => {
     const fileName = file.filename.replace(/^docs\//, '');
     const url = `/api/v1/user/workspaces/${workspaceId}/files/${encodeURIComponent(fileName)}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName.split('/').pop() || fileName;
-    a.click();
+    try {
+      const token = localStorage.getItem('dc-auth-storage');
+      const accessToken = token ? JSON.parse(token)?.state?.accessToken : '';
+      const response = await fetch(url, {
+        headers: accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}
+      });
+      if (!response.ok) throw new Error('下载失败');
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName.split('/').pop() || fileName;
+      a.click();
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      message.error('下载失败');
+    }
   };
 
   const formatFileSize = (bytes: number) => {

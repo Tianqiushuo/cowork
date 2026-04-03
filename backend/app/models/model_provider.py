@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Integer, Boolean, DateTime, Enum
+from sqlalchemy import Column, BigInteger, String, Integer, Boolean, DateTime, Enum, JSON
 from datetime import datetime
 from app.database import Base
 
@@ -13,6 +13,7 @@ class ModelProvider(Base):
     api_endpoint = Column(String(500))
     api_key_encrypted = Column(String(500))
     chat_model = Column(String(50), nullable=False, default='OpenAIChatModel')
+    generate_kwargs = Column(JSON, nullable=True)
     status = Column(Enum('active', 'disabled'), nullable=False, default='active')
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 

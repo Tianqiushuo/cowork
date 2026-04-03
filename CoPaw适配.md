@@ -1730,3 +1730,8 @@ if downloaded_files:
   - `console.py`：上传接口改为保存到 `docs` 目录，返回容器路径
   - `file_handling.py`：`_resolve_local_path` 处理容器路径
   - `message_processing.py`：插入的消息使用容器路径，不暴露宿主机路径
+
+- **2026-04-03**：暂时禁用 shell 命令的 Tool Guard 规则
+  - `CoPaw/src/copaw/security/tool_guard/rules/dangerous_shell_commands.yaml`：整体注释掉规则内容
+  - 原因：Docker 沙箱已隔离执行环境，正则拦截 `rm`/`mv` 等误伤严重、审批体验差；真正的网络攻击/容器逃逸应通过基础设施层解决
+  - `FilePathToolGuardian`（文件护栏）仍然保留
