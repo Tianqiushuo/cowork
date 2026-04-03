@@ -23,6 +23,29 @@ from agentscope_runtime.engine.schemas.agent_schemas import (
 
 logger = logging.getLogger(__name__)
 
+
+def _tool_payload_get(data: Any, key: str, default: Any = None) -> Any:
+    """Tool call/output payload may be dict or namespace (e.g. SimpleNamespace)."""
+    if data is None:
+        return default
+    if isinstance(data, dict):
+        return data.get(key, default)
+    return getattr(data, key, default)
+
+
+def _tool_arguments_as_preview_str(data: Any) -> str:
+    """Arguments for display; always a string."""
+    raw = _tool_payload_get(data, "arguments")
+    if raw is None or raw == "":
+        return "{}"
+    if isinstance(raw, str):
+        return raw
+    try:
+        return json.dumps(raw, ensure_ascii=False)
+    except TypeError:
+        return str(raw)
+
+
 # Same union as base.OutgoingContentPart (renderer must not import base).
 _OutgoingPart = Union[
     TextContent,
@@ -106,13 +129,14 @@ class MessageRenderer:
             for c in content_list:
                 if getattr(c, "type", None) != ContentType.DATA:
                     continue
-                data = getattr(c, "data", None) or {}
-                name = data.get("name") or "tool"
+                data = getattr(c, "data", None)
+                if data is None:
+                    continue
+                name = _tool_payload_get(data, "name") or "tool"
                 if s.show_tool_details:
-                    args = data.get("arguments") or "{}"
-                    args_preview = (
-                        args[:200] + "..." if len(args) > 200 else args
-                    )
+                    args_preview = _tool_arguments_as_preview_str(data)
+                    if len(args_preview) > 200:
+                        args_preview = args_preview[:200] + "..."
                 else:
                     args_preview = "..."
                 text = _fmt_tool_call(name, args_preview, s)
@@ -168,14 +192,17 @@ class MessageRenderer:
             for c in content_list:
                 if getattr(c, "type", None) != ContentType.DATA:
                     continue
-                data = getattr(c, "data", None) or {}
-                name = data.get("name") or "tool"
-                output = data.get("output", "")
+                data = getattr(c, "data", None)
+                if data is None:
+                    continue
+                name = _tool_payload_get(data, "name") or "tool"
+                output = _tool_payload_get(data, "output", "")
 
-                try:
-                    output = json.loads(output)
-                except json.JSONDecodeError:
-                    pass
+                if isinstance(output, str):
+                    try:
+                        output = json.loads(output)
+                    except json.JSONDecodeError:
+                        pass
 
                 if isinstance(output, list):
                     block_parts = _blocks_to_parts(output)
@@ -271,15 +298,18 @@ class MessageRenderer:
                 for c in content:
                     if getattr(c, "type", None) != ContentType.DATA:
                         continue
-                    data = getattr(c, "data", None) or {}
-                    name = data.get("name") or "tool"
+                    data = getattr(c, "data", None)
+                    if data is None:
+                        continue
+                    name = _tool_payload_get(data, "name") or "tool"
                     if name in s.internal_tools:
                         continue
-                    output = data.get("output", "")
-                    try:
-                        output = json.loads(output)
-                    except json.JSONDecodeError:
-                        pass
+                    output = _tool_payload_get(data, "output", "")
+                    if isinstance(output, str):
+                        try:
+                            output = json.loads(output)
+                        except json.JSONDecodeError:
+                            pass
                     if isinstance(output, list):
                         block_parts = _blocks_to_parts(output)
                         media_parts.extend(
@@ -322,29 +352,27 @@ class MessageRenderer:
                 )
             elif ctype == ContentType.DATA and getattr(c, "data", None):
                 data = c.data
-                if isinstance(data, dict):
-                    name = data.get("name")
-                    output = data.get("output")
-                    args = data.get("arguments")
-                    if name is not None and (
-                        output is not None or args is not None
-                    ):
-                        if not s.show_tool_details:
-                            preview = "..."
-                        elif output is not None:
-                            preview = str(output)[:500] + (
-                                "..." if len(str(output)) > 500 else ""
-                            )
-                        else:
-                            preview = str(args)[:200] + (
-                                "..." if len(str(args)) > 200 else ""
-                            )
-                        result.append(
-                            TextContent(
-                                text=_fmt_tool_output_label(name, s)
-                                + _fmt_code_block(preview, s),
-                            ),
+                name = _tool_payload_get(data, "name")
+                output = _tool_payload_get(data, "output")
+                args = _tool_payload_get(data, "arguments")
+                if name is not None and (
+                    output is not None or args is not None
+                ):
+                    if not s.show_tool_details:
+                        preview = "..."
+                    elif output is not None:
+                        preview = str(output)[:500] + (
+                            "..." if len(str(output)) > 500 else ""
                         )
+                    else:
+                        ap = _tool_arguments_as_preview_str(data)
+                        preview = ap[:200] + ("..." if len(ap) > 200 else "")
+                    result.append(
+                        TextContent(
+                            text=_fmt_tool_output_label(name, s)
+                            + _fmt_code_block(preview, s),
+                        ),
+                    )
         if not result and msg_type:
             result = [TextContent(text=f"[Message type: {msg_type}]")]
         return result
