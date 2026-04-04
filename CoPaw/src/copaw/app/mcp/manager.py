@@ -230,15 +230,10 @@ class MCPClientManager:
         }
 
         if client_config.transport == "stdio":
-            client = StdIOStatefulClient(
-                name=client_config.name,
-                command=client_config.command,
-                args=client_config.args,
-                env=client_config.env,
-                cwd=client_config.cwd or None,
+            raise ValueError(
+                "stdio transport is not supported for security reasons. "
+                "Use 'streamable_http' or 'sse' instead."
             )
-            setattr(client, "_copaw_rebuild_info", rebuild_info)
-            return client
 
         headers = client_config.headers
         if headers:

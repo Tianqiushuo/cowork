@@ -59,6 +59,8 @@ class UserService:
         user.role = role
         await self.db.commit()
         await self.db.refresh(user)
+        from app.deps import invalidate_auth_cache
+        await invalidate_auth_cache(user.id)
         hrm_svc = HrmSysUserService(self.db)
         hrm = await hrm_svc.get_by_code(user.user_code or "")
         resp = UserResponse.model_validate(user)
@@ -72,3 +74,5 @@ class UserService:
             raise NotFoundException("用户不存在")
         user.status = 'disabled'
         await self.db.commit()
+        from app.deps import invalidate_auth_cache
+        await invalidate_auth_cache(user.id)

@@ -12,16 +12,27 @@ class CoPawApiClient:
     def __init__(self, base_url: str, service_secret: str = ""):
         self.base_url = base_url.rstrip("/")
         self.service_secret = service_secret
+        _api_limits = httpx.Limits(
+            max_connections=100,
+            max_keepalive_connections=50,
+            keepalive_expiry=30,
+        )
+        _stream_limits = httpx.Limits(
+            max_connections=200,
+            max_keepalive_connections=100,
+        )
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(30.0, connect=10.0),
             headers=self._build_default_headers(),
+            limits=_api_limits,
         )
         # SSE 流式专用客户端：无读取超时，避免长对话超时
         self._stream_client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(None, connect=10.0),
             headers=self._build_default_headers(),
+            limits=_stream_limits,
         )
 
     def _build_default_headers(self) -> dict:

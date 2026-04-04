@@ -202,31 +202,48 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         if not sandbox:
             raise RuntimeError("Sandbox is required but not available. All tools must run in sandbox.")
 
-        # 注册所有沙盒工具
+        # 获取工具配置，确定哪些工具被禁用
+        disabled_tools = set()
+        if self._agent_config.tools and self._agent_config.tools.builtin_tools:
+            for name, config in self._agent_config.tools.builtin_tools.items():
+                if not config.enabled:
+                    disabled_tools.add(name)
+                    logger.debug(f"Tool disabled by config: {name}")
+
+        # 注册所有沙盒工具（过滤禁用的）
         from .tools.sandbox_tools import create_sandbox_tools, create_host_only_tools
         sandbox_tools = create_sandbox_tools(sandbox)
 
         for name, tool_func in sandbox_tools.items():
+            if name in disabled_tools:
+                logger.debug(f"Skipping disabled tool: {name}")
+                continue
             toolkit.register_tool_function(tool_func, namesake_strategy=namesake_strategy)
             logger.debug(f"Registered sandbox tool: {name}")
 
-        # 注册宿主机专用工具（memory_search, get_token_usage）
+        # 注册宿主机专用工具（memory_search, get_token_usage，过滤禁用的）
         host_tools = create_host_only_tools(self.memory_manager if hasattr(self, 'memory_manager') else None)
         for name, tool_func in host_tools.items():
+            if name in disabled_tools:
+                logger.debug(f"Skipping disabled tool: {name}")
+                continue
             toolkit.register_tool_function(tool_func, namesake_strategy=namesake_strategy)
             logger.debug(f"Registered host tool: {name}")
 
-        # execute_shell_command 使用 run_shell_command
-        from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
+        # execute_shell_command 使用 run_shell_command（过滤禁用的）
+        if "execute_shell_command" not in disabled_tools:
+            from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
 
-        def execute_shell_command(command: str) -> dict:
-            return sandbox.call_tool("run_shell_command", {"command": command})
+            def execute_shell_command(command: str) -> dict:
+                return sandbox.call_tool("run_shell_command", {"command": command})
 
-        toolkit.register_tool_function(
-            sandbox_tool_adapter(execute_shell_command),
-            namesake_strategy=namesake_strategy
-        )
-        logger.debug("Registered execute_shell_command")
+            toolkit.register_tool_function(
+                sandbox_tool_adapter(execute_shell_command),
+                namesake_strategy=namesake_strategy
+            )
+            logger.debug("Registered execute_shell_command")
+        else:
+            logger.debug("Skipping disabled tool: execute_shell_command")
 
         return toolkit
 

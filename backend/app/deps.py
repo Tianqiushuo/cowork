@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
+import json
 from typing import AsyncGenerator
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,15 @@ def get_settings() -> Settings:
     return _settings
 
 
+AUTH_CACHE_TTL = 300  # 5 minutes
+
+
+async def invalidate_auth_cache(user_id: int):
+    """清除指定用户的鉴权缓存（角色变更/禁用时调用）"""
+    redis_client = await _get_redis()
+    await redis_client.delete(f"auth:principal:{user_id}")
+
+
 async def get_current_user(
     authorization: str = Header(None),
     db: AsyncSession = Depends(get_db),
@@ -55,7 +65,14 @@ async def get_current_user(
 
     user_id = payload.get("user_id")
 
-    # Verify user still active; role/org 以数据库为准（与 /auth/me 一致），避免 JWT 滞后
+    # 先查 Redis 缓存
+    redis_client = await _get_redis()
+    cache_key = f"auth:principal:{user_id}"
+    cached = await redis_client.get(cache_key)
+    if cached:
+        return Principal(**json.loads(cached))
+
+    # 缓存未命中：查 DB
     result = await db.execute(select(User).where(User.id == user_id, User.status == 'active'))
     user = result.scalar_one_or_none()
     if not user:
@@ -70,7 +87,7 @@ async def get_current_user(
     else:
         dept_id, dept_name = None, None
 
-    return Principal(
+    principal = Principal(
         user_id=user.id,
         org_id=user.org_id,
         role=user.role,
@@ -79,6 +96,10 @@ async def get_current_user(
         dept_name=dept_name,
         source='web',
     )
+
+    # 写入缓存
+    await redis_client.setex(cache_key, AUTH_CACHE_TTL, json.dumps(asdict(principal)))
+    return principal
 
 
 async def require_admin(principal: Principal = Depends(get_current_user)) -> Principal:

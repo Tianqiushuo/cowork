@@ -3,7 +3,7 @@ from sqlalchemy import select
 from datetime import datetime
 from app.models import Mcp
 from app.schemas.mcp import McpResponse, McpCreateRequest
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import NotFoundException, BadRequestException
 
 
 class McpService:
@@ -29,10 +29,15 @@ class McpService:
         return await self._create(org_id, user_id, 'user', data)
 
     async def _create(self, org_id: int, owner_id: int | None, owner_type: str, data: McpCreateRequest) -> McpResponse:
+        transport = data.transport or 'streamable_http'
+        if transport == 'stdio':
+            raise BadRequestException(
+                "不支持 stdio 传输类型，请使用 streamable_http 或 sse"
+            )
         mcp = Mcp(
             org_id=org_id, owner_type=owner_type, owner_id=owner_id,
             name=data.name, description=data.description,
-            transport=data.transport or 'stdio',
+            transport=transport,
             config=data.config, status='active',
             created_at=datetime.utcnow()
         )
@@ -51,6 +56,10 @@ class McpService:
         if data.description is not None:
             mcp.description = data.description
         if data.transport:
+            if data.transport == 'stdio':
+                raise BadRequestException(
+                    "不支持 stdio 传输类型，请使用 streamable_http 或 sse"
+                )
             mcp.transport = data.transport
         if data.config is not None:
             mcp.config = data.config

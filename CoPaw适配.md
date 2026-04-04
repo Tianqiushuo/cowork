@@ -1735,3 +1735,176 @@ if downloaded_files:
   - `CoPaw/src/copaw/security/tool_guard/rules/dangerous_shell_commands.yaml`：整体注释掉规则内容
   - 原因：Docker 沙箱已隔离执行环境，正则拦截 `rm`/`mv` 等误伤严重、审批体验差；真正的网络攻击/容器逃逸应通过基础设施层解决
   - `FilePathToolGuardian`（文件护栏）仍然保留
+
+---
+
+## 2026-04-03 默认禁用 send_file_to_user 和 browser_use 工具
+
+### 问题描述
+
+数字同事平台目前没有提供界面让用户配置启用或禁用 Agent 的 builtin tools。而 CoPaw 默认启用的 12 个工具中，`send_file_to_user`（发送文件给用户）和 `browser_use`（浏览器自动化）在某些场景下可能导致问题：
+
+1. **`send_file_to_user`**：用户无法配置，但工具可能被 Agent 调用
+2. **`browser_use`**：浏览器自动化需要特定配置，在未配置环境下调用会失败
+
+### 解决方案
+
+在 `_default_builtin_tools()` 函数中，将这两个工具的 `enabled` 默认值从 `True` 改为 `False`。
+
+---
+
+### 修改详情
+
+**修改文件：** `CoPaw/src/copaw/config/config.py`
+
+**位置：** `_default_builtin_tools()` 函数，约第 910-930 行
+
+**修改前：**
+```python
+"browser_use": BuiltinToolConfig(
+    name="browser_use",
+    enabled=True,
+    description="Browser automation and web interaction",
+),
+# ...
+"send_file_to_user": BuiltinToolConfig(
+    name="send_file_to_user",
+    enabled=True,
+    description="Send files to user",
+),
+```
+
+**修改后：**
+```python
+"browser_use": BuiltinToolConfig(
+    name="browser_use",
+    enabled=False,  # 修改为 False
+    description="Browser automation and web interaction",
+),
+# ...
+"send_file_to_user": BuiltinToolConfig(
+    name="send_file_to_user",
+    enabled=False,  # 修改为 False
+    description="Send files to user",
+),
+```
+
+---
+
+### 影响说明
+
+1. **新创建的 Agent**：默认不会启用这两个工具，LLM 在 function calling 时看不到它们
+2. **已存在的 Agent**：如果 agent.json 中已经保存了 tools 配置，则不受影响
+3. **如果需要启用**：可以在后端创建 Agent 时，通过 `agent_profile.tools` 配置显式启用
+
+---
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用此修改！**
+
+- [ ] 检查 `src/copaw/config/config.py` 的 `_default_builtin_tools()` 函数
+- [ ] 确认 `browser_use` 的 `enabled` 为 `False`
+- [ ] 确认 `send_file_to_user` 的 `enabled` 为 `False`
+- [ ] 测试新创建的 Agent 不会调用这两个工具
+
+---
+
+### 相关文件
+
+```
+CoPaw/
+└── src/copaw/config/config.py              # _default_builtin_tools() 函数
+```
+
+---
+
+### 历史记录
+
+- **2026-04-03**：默认禁用 `send_file_to_user` 和 `browser_use` 工具
+  - 修改文件：`CoPaw/src/copaw/config/config.py`
+  - 位置：`_default_builtin_tools()` 函数
+  - 修改内容：将 `send_file_to_user` 和 `browser_use` 的 `enabled` 从 `True` 改为 `False`
+  - 原因：数字同事平台没有配置界面让用户启用/禁用工具，为避免用户误用，默认禁用这两个工具
+  - 影响：新创建的 Agent 默认不会启用这两个工具，LLM 看不到也无法调用
+
+---
+
+## 2026-04-04 禁用 MCP stdio 传输类型（安全加固）
+
+### 问题描述
+
+MCP 的 `stdio` 传输类型会在**宿主机 CoPaw 进程**中直接 `spawn` 子进程（通过 `StdIOStatefulClient`），不经过 Docker 沙箱隔离。攻击者可通过以下路径在宿主机执行任意命令：
+
+1. **用户自配**：在工作区 MCP 管理页面配置 `transport: "stdio", command: "bash", args: ["-c", "恶意命令"]`
+2. **模板供应链**：恶意用户创建 stdio MCP 并绑定到模板发布到广场，其他用户使用该模板时自动触发
+
+在本项目架构下，MCP server 作为外部服务部署，应通过 HTTP 协议连接（`streamable_http` 或 `sse`），无需 stdio。
+
+### 解决方案
+
+在 CoPaw 引擎层和后端业务层双重拦截，禁止创建 stdio 类型的 MCP。
+
+---
+
+### 修改 1：CoPaw 引擎层拦截（兜底防御）
+
+**修改文件：** `CoPaw/src/copaw/app/mcp/manager.py`
+
+**位置：** `_build_client()` 静态方法，约第 232 行
+
+**修改前：**
+```python
+if client_config.transport == "stdio":
+    client = StdIOStatefulClient(
+        name=client_config.name,
+        command=client_config.command,
+        args=client_config.args,
+        env=client_config.env,
+        cwd=client_config.cwd or None,
+    )
+    setattr(client, "_copaw_rebuild_info", rebuild_info)
+    return client
+```
+
+**修改后：**
+```python
+if client_config.transport == "stdio":
+    raise ValueError(
+        "stdio transport is not supported for security reasons. "
+        "Use 'streamable_http' or 'sse' instead."
+    )
+```
+
+**作用：** 即使绕过后端直接调用 CoPaw API 创建 stdio MCP，也会被引擎层拒绝。
+
+---
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用此修改！**
+
+- [ ] 检查 `src/copaw/app/mcp/manager.py` 的 `_build_client()` 方法
+- [ ] 确认 `transport == "stdio"` 分支是 `raise ValueError` 而不是创建 `StdIOStatefulClient`
+- [ ] 测试创建 stdio 类型 MCP 时返回错误
+
+---
+
+### 相关文件
+
+```
+CoPaw/
+└── src/copaw/app/mcp/manager.py    # _build_client() 方法
+
+backend/
+└── app/services/mcp_service.py     # _create() 和 update_mcp() 方法（业务层校验，非 CoPaw 适配）
+```
+
+---
+
+### 历史记录
+
+- **2026-04-04**：禁用 MCP stdio 传输类型
+  - CoPaw 修改：`mcp/manager.py` 的 `_build_client()` 拒绝 stdio 传输
+  - 后端修改：`mcp_service.py` 的 `_create()` 和 `update_mcp()` 拒绝 stdio，默认传输改为 `streamable_http`
+  - 原因：stdio 在宿主机 spawn 进程，绕过 Docker 沙箱，存在宿主机命令执行风险

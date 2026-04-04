@@ -1,2 +1,0 @@
-[console_scripts]
-copaw = copaw.cli.main:cli

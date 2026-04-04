@@ -39,6 +39,9 @@ if [ "$1" = "-d" ]; then
     # 后台模式
     echo "启动后端服务（后台模式，端口: $PORT）..."
     nohup python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" \
+        --workers 6 \
+        --limit-concurrency 300 \
+        --timeout-keep-alive 30 \
         >> "$PROJECT_DIR/backend/logs/app.log" 2>&1 &
     echo $! > "$PID_FILE"
     sleep 2
@@ -54,5 +57,8 @@ else
     # 前台模式（日志直接打屏幕，Ctrl+C 停止）
     echo "启动后端服务（前台模式，端口: $PORT，Ctrl+C 停止）..."
     echo "---"
-    python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
+    python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" \
+        --workers 6 \
+        --limit-concurrency 300 \
+        --timeout-keep-alive 30
 fi

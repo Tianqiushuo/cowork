@@ -598,19 +598,8 @@ class ProviderManager:
                 pass
 
     def _init_builtins(self):
+        # Only add local providers, all cloud providers should be custom
         self._add_builtin(PROVIDER_COPAW)
-        self._add_builtin(PROVIDER_MODELSCOPE)
-        self._add_builtin(PROVIDER_DASHSCOPE)
-        self._add_builtin(PROVIDER_ALIYUN_CODINGPLAN)
-        self._add_builtin(PROVIDER_OPENAI)
-        self._add_builtin(PROVIDER_AZURE_OPENAI)
-        self._add_builtin(PROVIDER_KIMI_CN)
-        self._add_builtin(PROVIDER_KIMI_INTL)
-        self._add_builtin(PROVIDER_DEEPSEEK)
-        self._add_builtin(PROVIDER_ANTHROPIC)
-        self._add_builtin(PROVIDER_GEMINI)
-        self._add_builtin(PROVIDER_MINIMAX_CN)
-        self._add_builtin(PROVIDER_MINIMAX)
         self._add_builtin(PROVIDER_OLLAMA)
         self._add_builtin(PROVIDER_LMSTUDIO)
 
@@ -630,10 +619,12 @@ class ProviderManager:
     def get_provider(self, provider_id: str) -> Provider | None:
         # Return a provider instance by its ID. This will be used to create
         # chat model instances for the agent.
-        if provider_id in self.builtin_providers:
-            return self.builtin_providers[provider_id]
+        # Custom providers take precedence over builtin providers to allow
+        # users to override builtin provider configurations.
         if provider_id in self.custom_providers:
             return self.custom_providers[provider_id]
+        if provider_id in self.builtin_providers:
+            return self.builtin_providers[provider_id]
         return None
 
     async def get_provider_info(self, provider_id: str) -> ProviderInfo | None:

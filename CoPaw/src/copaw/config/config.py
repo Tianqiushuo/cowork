@@ -909,7 +909,7 @@ def _default_builtin_tools() -> Dict[str, BuiltinToolConfig]:
         ),
         "browser_use": BuiltinToolConfig(
             name="browser_use",
-            enabled=True,
+            enabled=False,
             description="Browser automation and web interaction",
         ),
         "desktop_screenshot": BuiltinToolConfig(
@@ -926,7 +926,7 @@ def _default_builtin_tools() -> Dict[str, BuiltinToolConfig]:
         ),
         "send_file_to_user": BuiltinToolConfig(
             name="send_file_to_user",
-            enabled=True,
+            enabled=False,
             description="Send files to user",
         ),
         "get_current_time": BuiltinToolConfig(
