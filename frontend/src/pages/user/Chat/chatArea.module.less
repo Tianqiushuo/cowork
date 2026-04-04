@@ -19,25 +19,40 @@
     }
   }
 
-  &::-webkit-scrollbar {
-    width: 8px;
-  }
+  /* PC：隐藏外层滚动条，仍可用滚轮 / 触控板滚动 */
+  @media (min-width: 768px) {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
 
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.2);
-    border-radius: 4px;
-
-    &:hover {
-      background: rgba(0, 0, 0, 0.3);
+    &::-webkit-scrollbar {
+      width: 0 !important;
+      height: 0 !important;
+      display: none;
     }
   }
 
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+  /* 移动端：保留细滚动条，便于发现可滚动区域 */
+  @media (max-width: 767px) {
+    &::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.2);
+      border-radius: 4px;
+
+      &:hover {
+        background: rgba(0, 0, 0, 0.3);
+      }
+    }
+
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+  }
 
   /* IM 只读：仅禁用主对话区（消息+输入）；prefix 与 platformChatUiDefaults.theme.prefix 一致 */
   &[data-im-readonly='true'] :global(.copaw-chat-anywhere-chat) {
@@ -81,6 +96,33 @@
       flex-wrap: wrap;
       justify-content: flex-end;
       row-gap: 4px;
+    }
+  }
+}
+
+/* PC：库内消息列表 / 会话列表滚动条隐藏（WebUI prefix 为 copaw，类名含 chat-anywhere-*） */
+@media (min-width: 768px) {
+  :global {
+    [class*='chat-anywhere-bubble-list-scroll'] {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    [class*='chat-anywhere-bubble-list-scroll']::-webkit-scrollbar {
+      width: 0 !important;
+      height: 0 !important;
+      display: none;
+    }
+
+    [class*='chat-anywhere-sessions-list'] {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    [class*='chat-anywhere-sessions-list']::-webkit-scrollbar {
+      width: 0 !important;
+      height: 0 !important;
+      display: none;
     }
   }
 }
