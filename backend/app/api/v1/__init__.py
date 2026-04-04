@@ -11,7 +11,17 @@ from app.api.v1.common import (
     hrm_sys_user_controller,
     hrm_sys_dept_controller as user_hrm_sys_dept_controller,
 )
-from app.api.v1.admin import templates, hrm_sys_dept_controller, models, dashboard, skills as admin_skills, mcps as admin_mcps, reviews as admin_reviews, sandbox
+from app.api.v1.admin import (
+    templates,
+    hrm_sys_dept_controller,
+    models,
+    dashboard,
+    skills as admin_skills,
+    mcps as admin_mcps,
+    reviews as admin_reviews,
+    sandbox,
+    permissions as admin_permissions,
+)
 from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
 
 api_router = APIRouter(prefix="/api/v1")
@@ -36,6 +46,7 @@ admin_router.include_router(admin_skills.router)
 admin_router.include_router(admin_mcps.router)
 admin_router.include_router(admin_reviews.router)
 admin_router.include_router(sandbox.router)
+admin_router.include_router(admin_permissions.router)
 api_router.include_router(admin_router)
 
 # User routes

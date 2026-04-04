@@ -1,9 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Card, Row, Col, Button, Modal, Form, Input, Switch, InputNumber, Tag, message, Empty, Spin, Popconfirm, Drawer, Descriptions, Badge, Space, Divider, List, Typography, Select } from 'antd';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Card, Row, Col, Button, Modal, Form, Input, Switch, InputNumber, Tag, message, Empty, Spin, Popconfirm, Drawer, Descriptions, Badge, Space, Divider, Typography, Select, Radio } from 'antd';
+import { adminPermissionsApi } from '@/api/modules/admin/permissions';
 import { PlusOutlined, DeleteOutlined, EditOutlined, AppstoreOutlined, CheckCircleOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { adminModelsApi } from '@/api/modules/admin/models';
-import type { ModelProvider, ModelEntry } from '@/api/types';
+import { adminUsersApi } from '@/api/modules/admin/users';
+import type { ModelProvider, ModelEntry, User } from '@/api/types';
+import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
+import { loadDeptOrgTreeOnce } from '@/api/modules/user/hrmSysDept';
+import type { HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
 
 // Provider 状态计算
 function getProviderStatus(p: ModelProvider, entries: ModelEntry[]) {
@@ -70,6 +75,212 @@ function ProviderCard({ provider, entries, onEdit, onDelete, onManageModels }: {
   );
 }
 
+function userPickerLabel(u: User) {
+  const code = (u.user_code || '').trim();
+  const name = (u.name || '').trim();
+  if (code && name) return `${code} · ${name}`;
+  return code || name || `用户 #${u.id}`;
+}
+
+/** 平台用户多选：选项展示工号 user_code，值为 user.id（与权限校验一致） */
+function PlatformUserMultiSelect({
+  value,
+  onChange,
+  placeholder = '搜索工号或姓名',
+}: {
+  value: number[];
+  onChange: (ids: number[]) => void;
+  placeholder?: string;
+}) {
+  const [options, setOptions] = useState<{ value: number; label: string }[]>([]);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const mergeFromUsers = useCallback((users: User[]) => {
+    setOptions((prev) => {
+      const m = new Map(prev.map((o) => [o.value, o.label]));
+      for (const u of users) {
+        m.set(u.id, userPickerLabel(u));
+      }
+      return Array.from(m.entries()).map(([v, label]) => ({ value: v, label }));
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+  }, []);
+
+  const valueKey = value.join(',');
+  useEffect(() => {
+    if (!value.length) return;
+    let cancelled = false;
+    adminUsersApi
+      .list(1, 500)
+      .then((res) => {
+        if (cancelled) return;
+        mergeFromUsers(res.items);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [valueKey, mergeFromUsers]);
+
+  useEffect(() => {
+    setOptions((prev) => {
+      const m = new Map(prev.map((o) => [o.value, o.label]));
+      let changed = false;
+      for (const id of value) {
+        if (!m.has(id)) {
+          m.set(id, `用户 #${id}`);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      return Array.from(m.entries()).map(([v, label]) => ({ value: v, label }));
+    });
+  }, [valueKey]);
+
+  const onSearch = (q: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      adminUsersApi
+        .list(1, 100, undefined, q.trim() || undefined)
+        .then((res) => mergeFromUsers(res.items))
+        .catch(() => {});
+    }, 280);
+  };
+
+  return (
+    <Select
+      mode="multiple"
+      allowClear
+      showSearch
+      filterOption={false}
+      placeholder={placeholder}
+      value={value}
+      onChange={(v) => onChange((v as number[]) || [])}
+      options={options}
+      onSearch={onSearch}
+      style={{ width: '100%' }}
+      optionFilterProp="label"
+    />
+  );
+}
+
+async function replaceModelEntryPermissions(
+  entryId: number,
+  scope: 'all' | 'scoped',
+  deptIds: string[],
+  userIds: number[],
+) {
+  const rows = await adminPermissionsApi.query('model_entry', entryId);
+  const mine = rows.filter((p) => p.asset_id === entryId);
+  await Promise.all(mine.map((p) => adminPermissionsApi.revoke(p.id)));
+  if (scope !== 'scoped') return;
+  if (deptIds.length === 0 && userIds.length === 0) {
+    throw new Error('empty_scope');
+  }
+  for (const d of deptIds) {
+    await adminPermissionsApi.grant({
+      asset_type: 'model_entry',
+      asset_id: entryId,
+      grantee_type: 'department',
+      grantee_id: d,
+    });
+  }
+  for (const u of userIds) {
+    await adminPermissionsApi.grant({
+      asset_type: 'model_entry',
+      asset_id: entryId,
+      grantee_type: 'user',
+      grantee_id: String(u),
+    });
+  }
+}
+
+function parsePermissionsToScope(rows: { asset_id: number; grantee_type: string; grantee_id: string }[], entryId: number) {
+  const mine = rows.filter((p) => p.asset_id === entryId);
+  if (mine.length === 0) {
+    return { scope: 'all' as const, deptIds: [] as string[], userIds: [] as number[] };
+  }
+  const deptIds = mine
+    .filter((p) => p.grantee_type === 'department')
+    .map((p) => String(p.grantee_id || '').trim())
+    .filter(Boolean);
+  const userIds = mine
+    .filter((p) => p.grantee_type === 'user')
+    .map((p) => Number(p.grantee_id))
+    .filter((n) => !Number.isNaN(n));
+  const hasAll = mine.some((p) => p.grantee_type === 'all');
+  if (hasAll && deptIds.length === 0 && userIds.length === 0) {
+    return { scope: 'all' as const, deptIds: [] as string[], userIds: [] as number[] };
+  }
+  if (deptIds.length === 0 && userIds.length === 0) {
+    return { scope: 'all' as const, deptIds: [] as string[], userIds: [] as number[] };
+  }
+  return { scope: 'scoped' as const, deptIds, userIds };
+}
+
+/** 可见范围控件（列表项与添加表单共用，避免重复大块 UI） */
+function ModelScopeFields({
+  scope,
+  onScopeChange,
+  deptIds,
+  onDeptIdsChange,
+  userIds,
+  onUserIdsChange,
+  deptOrgTree,
+  deptLoading,
+  deptLabel,
+}: {
+  scope: 'all' | 'scoped';
+  onScopeChange: (v: 'all' | 'scoped') => void;
+  deptIds: string[];
+  onDeptIdsChange: (v: string[]) => void;
+  userIds: number[];
+  onUserIdsChange: (v: number[]) => void;
+  deptOrgTree: HrmSysDeptOrgNode[] | undefined;
+  deptLoading: boolean;
+  deptLabel: string;
+}) {
+  return (
+    <div>
+      <Radio.Group
+        value={scope}
+        onChange={(e) => onScopeChange(e.target.value)}
+        optionType="button"
+        buttonStyle="solid"
+        size="small"
+      >
+        <Radio.Button value="all">全部可见</Radio.Button>
+        <Radio.Button value="scoped">指定范围</Radio.Button>
+      </Radio.Group>
+      {scope === 'scoped' && (
+        <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+              {deptLabel}
+            </Typography.Text>
+            <DepartmentTreeSelect
+              orgTree={deptOrgTree}
+              loading={deptLoading}
+              value={deptIds}
+              onChange={(v) => onDeptIdsChange(v || [])}
+              placeholder="选择部门（可多选）"
+            />
+          </div>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+              用户（工号）
+            </Typography.Text>
+            <PlatformUserMultiSelect value={userIds} onChange={onUserIdsChange} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 模型管理 Drawer
 function ModelManageDrawer({ provider, entries, open, onClose, onSaved }: {
   provider: ModelProvider | null;
@@ -78,16 +289,128 @@ function ModelManageDrawer({ provider, entries, open, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [addForm] = Form.useForm();
   const [adding, setAdding] = useState(false);
+  const [deptOrgTree, setDeptOrgTree] = useState<HrmSysDeptOrgNode[] | undefined>(undefined);
+  const [deptLoading, setDeptLoading] = useState(false);
+  const [newScope, setNewScope] = useState<'all' | 'scoped'>('all');
+  const [newDeptIds, setNewDeptIds] = useState<string[]>([]);
+  const [newUserIds, setNewUserIds] = useState<number[]>([]);
+
+  /** 当前选中的已添加模型，用于底部统一编辑可见范围 */
+  const [selectedEntryId, setSelectedEntryId] = useState<number | null>(null);
+  const [permScope, setPermScope] = useState<'all' | 'scoped'>('all');
+  const [permDeptIds, setPermDeptIds] = useState<string[]>([]);
+  const [permUserIds, setPermUserIds] = useState<number[]>([]);
+  const [permLoading, setPermLoading] = useState(false);
+  const [permSaving, setPermSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setDeptLoading(true);
+    loadDeptOrgTreeOnce()
+      .then((tree) => setDeptOrgTree(tree))
+      .catch(() => setDeptOrgTree([]))
+      .finally(() => setDeptLoading(false));
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      setNewScope('all');
+      setNewDeptIds([]);
+      setNewUserIds([]);
+      setSelectedEntryId(null);
+      setPermScope('all');
+      setPermDeptIds([]);
+      setPermUserIds([]);
+    }
+  }, [open]);
+
+  const entryIdsKey = entries.map((e) => e.id).join(',');
+  useEffect(() => {
+    if (!open) return;
+    const ids = entries.map((e) => e.id);
+    if (ids.length === 0) {
+      setSelectedEntryId(null);
+      return;
+    }
+    const idSet = new Set(ids);
+    setSelectedEntryId((prev) => {
+      if (prev != null && idSet.has(prev)) return prev;
+      return ids[0];
+    });
+  }, [open, entryIdsKey]);
+
+  const loadEntryPermissions = useCallback(async (entryId: number) => {
+    setPermLoading(true);
+    try {
+      const rows = await adminPermissionsApi.query('model_entry', entryId);
+      const parsed = parsePermissionsToScope(rows, entryId);
+      setPermScope(parsed.scope);
+      setPermDeptIds(parsed.deptIds);
+      setPermUserIds(parsed.userIds);
+    } catch {
+      setPermScope('all');
+      setPermDeptIds([]);
+      setPermUserIds([]);
+    }
+    setPermLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open || selectedEntryId == null) return;
+    void loadEntryPermissions(selectedEntryId);
+  }, [open, selectedEntryId, loadEntryPermissions]);
+
+  const handleSaveEntryVisibility = async () => {
+    if (selectedEntryId == null) return;
+    if (permScope === 'scoped' && permDeptIds.length === 0 && permUserIds.length === 0) {
+      message.warning('请至少选择一个部门或用户');
+      return;
+    }
+    setPermSaving(true);
+    try {
+      await replaceModelEntryPermissions(
+        selectedEntryId,
+        permScope,
+        permDeptIds,
+        permUserIds,
+      );
+      message.success('可见范围已保存');
+      await loadEntryPermissions(selectedEntryId);
+      onSaved();
+    } catch (e) {
+      if (e instanceof Error && e.message === 'empty_scope') {
+        message.warning('请至少选择一个部门或用户');
+      } else {
+        message.error('保存失败');
+      }
+    }
+    setPermSaving(false);
+  };
 
   const handleAdd = async (values: Record<string, unknown>) => {
     if (!provider) return;
+    if (newScope === 'scoped' && newDeptIds.length === 0 && newUserIds.length === 0) {
+      message.warning('指定范围时请至少选择一个部门或用户，或改选「全部可见」');
+      return;
+    }
     setAdding(true);
     try {
-      await adminModelsApi.createEntry(provider.id, values);
+      const created = await adminModelsApi.createEntry(provider.id, values);
+      if (newScope === 'scoped') {
+        try {
+          await replaceModelEntryPermissions(created.id, 'scoped', newDeptIds, newUserIds);
+        } catch {
+          message.warning('模型已添加，但可见范围保存失败，请在列表中重新保存');
+        }
+      }
       message.success('模型已添加');
       addForm.resetFields();
+      setNewScope('all');
+      setNewDeptIds([]);
+      setNewUserIds([]);
       onSaved();
     } catch { message.error('添加失败'); }
     setAdding(false);
@@ -101,34 +424,128 @@ function ModelManageDrawer({ provider, entries, open, onClose, onSaved }: {
     } catch { message.error('删除失败'); }
   };
 
+  const deptLabel = t('workspace.select_departments');
+
   return (
-    <Drawer title={`管理模型 — ${provider?.display_name}`} open={open} onClose={onClose} width={480}>
-      <Typography.Title level={5}>已添加的模型</Typography.Title>
+    <Drawer
+      title={`管理模型 — ${provider?.display_name}`}
+      open={open}
+      onClose={onClose}
+      width={600}
+      styles={{ body: { paddingTop: 12 } }}
+    >
+      <Typography.Title level={5} style={{ marginTop: 0, marginBottom: 12 }}>
+        已添加的模型
+      </Typography.Title>
       {entries.length === 0 ? (
-        <Empty description="暂无模型，请在下方添加" style={{ marginBottom: 24 }} />
+        <Empty description="暂无模型，请在下方添加" style={{ marginBottom: 20 }} />
       ) : (
-        <List
-          dataSource={entries}
-          renderItem={(entry) => (
-            <List.Item
-              actions={[
-                <Popconfirm key="del" title="确定删除？" onConfirm={() => handleDelete(entry.id)}>
-                  <Button type="link" danger size="small" icon={<DeleteOutlined />} />
-                </Popconfirm>
-              ]}
-            >
-              <List.Item.Meta
-                title={<Space>{entry.display_name}<Tag style={{ fontSize: 11 }}>{entry.model_key}</Tag>{entry.is_default && <Tag color="green">默认</Tag>}</Space>}
-                description={entry.context_length ? `上下文: ${entry.context_length.toLocaleString()} tokens` : undefined}
-              />
-            </List.Item>
-          )}
-          style={{ marginBottom: 24 }}
-        />
+        <div style={{ marginBottom: 16 }}>
+          {entries.map((entry) => {
+            const selected = selectedEntryId === entry.id;
+            return (
+              <div
+                key={entry.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedEntryId(entry.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedEntryId(entry.id);
+                  }
+                }}
+                style={{
+                  border: `1px solid ${
+                    selected
+                      ? 'var(--ant-color-primary, #1677ff)'
+                      : 'var(--ant-color-border-secondary, #f0f0f0)'
+                  }`,
+                  borderRadius: 10,
+                  padding: '12px 14px',
+                  marginBottom: 10,
+                  cursor: 'pointer',
+                  background: selected
+                    ? 'var(--ant-color-primary-bg, #e6f4ff)'
+                    : undefined,
+                  outline: 'none',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <Space wrap size={[6, 4]} align="center">
+                      <Typography.Text strong ellipsis={{ tooltip: entry.display_name }}>
+                        {entry.display_name}
+                      </Typography.Text>
+                      <Tag style={{ fontSize: 11, margin: 0 }}>{entry.model_key}</Tag>
+                      {entry.is_default ? <Tag color="green" style={{ fontSize: 11, margin: 0 }}>默认</Tag> : null}
+                    </Space>
+                    {entry.context_length ? (
+                      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+                        上下文 {entry.context_length.toLocaleString()} tokens
+                      </Typography.Text>
+                    ) : null}
+                  </div>
+                  <Popconfirm title="确定删除？" onConfirm={() => void handleDelete(entry.id)}>
+                    <Button
+                      type="text"
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      aria-label="删除"
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </Popconfirm>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
 
-      <Divider />
-      <Typography.Title level={5}>添加模型</Typography.Title>
+      {entries.length > 0 ? (
+        <div
+          style={{
+            marginBottom: 20,
+            padding: '14px 16px',
+            background: 'var(--ant-color-fill-quaternary, #fafafa)',
+            borderRadius: 10,
+            border: '1px solid var(--ant-color-border-secondary, #f0f0f0)',
+          }}
+        >
+          <Typography.Text strong style={{ display: 'block', marginBottom: 10 }}>
+            可见范围
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 12 }}>
+            先在上方的模型列表中选中一项，再设置部门与用户（并集）；修改后点击下方按钮保存。
+          </Typography.Text>
+          <Spin spinning={permLoading}>
+            <ModelScopeFields
+              scope={permScope}
+              onScopeChange={setPermScope}
+              deptIds={permDeptIds}
+              onDeptIdsChange={setPermDeptIds}
+              userIds={permUserIds}
+              onUserIdsChange={setPermUserIds}
+              deptOrgTree={deptOrgTree}
+              deptLoading={deptLoading}
+              deptLabel={deptLabel}
+            />
+            <Button
+              type="primary"
+              loading={permSaving}
+              onClick={() => void handleSaveEntryVisibility()}
+              style={{ marginTop: 14 }}
+              block
+            >
+              保存可见范围
+            </Button>
+          </Spin>
+        </div>
+      ) : null}
+
+      <Divider style={{ margin: '8px 0 16px' }} />
+      <Typography.Title level={5} style={{ marginBottom: 12 }}>添加模型</Typography.Title>
       <Form form={addForm} layout="vertical" onFinish={handleAdd}>
         <Form.Item label="模型标识" name="model_key" rules={[{ required: true }]} extra="如 gpt-4o, qwen-max">
           <Input placeholder="gpt-4o" />
@@ -142,7 +559,35 @@ function ModelManageDrawer({ provider, entries, open, onClose, onSaved }: {
         <Form.Item label="设为默认" name="is_default" valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Button type="primary" htmlType="submit" loading={adding} block>添加模型</Button>
+
+        <Form.Item
+          label="可见范围"
+          extra="默认全部可见；选「指定范围」后可多选部门与用户（并集）"
+        >
+          <div
+            style={{
+              padding: '12px 14px',
+              background: 'var(--ant-color-fill-quaternary, #fafafa)',
+              borderRadius: 8,
+            }}
+          >
+            <ModelScopeFields
+              scope={newScope}
+              onScopeChange={setNewScope}
+              deptIds={newDeptIds}
+              onDeptIdsChange={setNewDeptIds}
+              userIds={newUserIds}
+              onUserIdsChange={setNewUserIds}
+              deptOrgTree={deptOrgTree}
+              deptLoading={deptLoading}
+              deptLabel={deptLabel}
+            />
+          </div>
+        </Form.Item>
+
+        <Button type="primary" htmlType="submit" loading={adding} block>
+          添加模型
+        </Button>
       </Form>
     </Drawer>
   );

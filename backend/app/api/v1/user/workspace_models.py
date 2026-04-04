@@ -6,7 +6,7 @@ from app.deps import get_current_user, Principal
 from app.models import BusinessWorkspace, ModelEntry, ModelProvider
 from app.schemas.model import ModelEntryResponse, ActiveModelRequest
 from app.services.model_service import ModelService
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import NotFoundException, ForbiddenException
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/models", tags=["user-workspace-models"])
 
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/models", tags=["user-works
 @router.get("", response_model=list[ModelEntryResponse])
 async def list_available_models(workspace_id: int, principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """该 Workspace 可用的模型列表"""
-    return await ModelService(db).list_all_active_entries(principal.org_id)
+    return await ModelService(db).list_all_active_entries(principal.org_id, principal)
 
 
 @router.put("/active")
@@ -34,6 +34,10 @@ async def switch_active_model(workspace_id: int, data: ActiveModelRequest, reque
         raise NotFoundException("模型不存在")
     provider_result = await db.execute(select(ModelProvider).where(ModelProvider.id == entry.provider_id))
     provider = provider_result.scalar_one_or_none()
+    if not provider or provider.org_id != principal.org_id:
+        raise NotFoundException("模型不存在")
+    if not await ModelService(db).can_activate_entry(principal.org_id, principal, entry.id):
+        raise ForbiddenException(message="无权使用该模型", code=40304)
     # 更新平台
     ws.default_model_id = data.model_entry_id
     await db.commit()

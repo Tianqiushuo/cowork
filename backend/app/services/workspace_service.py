@@ -2,12 +2,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime
 from app.models import (
-    BusinessWorkspace, PlazaTemplate, TemplateVersion, ModelEntry, ModelProvider,
-    InstanceSkillBinding, InstanceMcpBinding, Skill, Mcp,
+    BusinessWorkspace,
+    PlazaTemplate,
+    TemplateVersion,
+    ModelEntry,
+    ModelProvider,
+    InstanceSkillBinding,
+    InstanceMcpBinding,
+    Skill,
+    Mcp,
+    User,
 )
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
 from app.services.sync_service import CoPawSyncService
+from app.services.model_service import ModelService
+from app.services.hrm_sys_user_service import HrmSysUserService
+from app.deps import Principal
 from app.core.exceptions import NotFoundException, ConflictException, BadRequestException
 import os
 
@@ -257,20 +268,38 @@ class WorkspaceService:
         )
 
     async def _set_default_model(self, workspace, org_id: int):
-        """为 workspace 设置默认模型"""
+        """为 workspace 设置默认模型（仅选对该用户可见的模型）。"""
         try:
-            entry_result = await self.db.execute(
-                select(ModelEntry, ModelProvider)
-                .join(ModelProvider, ModelEntry.provider_id == ModelProvider.id)
-                .where(ModelProvider.org_id == org_id, ModelProvider.status == 'active',
-                       ModelEntry.status == 'active')
-                .order_by(ModelEntry.is_default.desc())
-                .limit(1)
+            user_result = await self.db.execute(
+                select(User).where(User.id == workspace.user_id)
             )
-            row = entry_result.first()
-            if row:
-                entry, provider = row
-                await self.copaw.set_active_model(workspace.copaw_agent_id, provider.provider_key, entry.model_key)
+            user = user_result.scalar_one_or_none()
+            if not user:
+                return
+            hrm_svc = HrmSysUserService(self.db)
+            hrm_row = await hrm_svc.get_by_code(user.user_code or "")
+            dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm_row)
+            dept_id = None
+            dept_name = None
+            if hrm_row:
+                dept_id = (hrm_row.dept_id or "").strip() or None
+                dept_name = (hrm_row.dept_name or "").strip() or None
+            principal = Principal(
+                user_id=user.id,
+                org_id=org_id,
+                role=user.role,
+                dept_hierarchy=dept_hierarchy,
+                dept_id=dept_id,
+                dept_name=dept_name,
+            )
+            picked = await ModelService(self.db).pick_default_visible_entry(
+                org_id, principal
+            )
+            if picked:
+                entry, provider = picked
+                await self.copaw.set_active_model(
+                    workspace.copaw_agent_id, provider.provider_key, entry.model_key
+                )
                 workspace.default_model_id = entry.id
         except Exception:
             pass
