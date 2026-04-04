@@ -22,7 +22,10 @@ export function PlatformChatMobileLeftHeader(props: {
           aria-label="返回"
           style={{ flexShrink: 0 }}
         />
-        <Typography.Text ellipsis={{ tooltip: props.title }} style={{ flex: 1, minWidth: 0, margin: 0 }}>
+        <Typography.Text
+          ellipsis={{ tooltip: false }}
+          style={{ flex: 1, minWidth: 0, margin: 0 }}
+        >
           {props.title}
         </Typography.Text>
       </div>

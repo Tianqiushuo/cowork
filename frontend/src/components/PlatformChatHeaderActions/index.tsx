@@ -197,6 +197,7 @@ function PlatformModelIconDropdown({
   workspaceId: number;
   defaultModelId?: number | null;
 }) {
+  const isMobile = useIsMobile();
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const userChangedRef = useRef(false);
@@ -239,6 +240,14 @@ function PlatformModelIconDropdown({
   const activeLabel =
     models.find((m) => m.id === activeId)?.display_name ?? '切换模型';
 
+  const modelTriggerButton = (
+    <Button
+      type="text"
+      icon={<DeploymentUnitOutlined style={{ fontSize: 18 }} />}
+      aria-label={activeLabel}
+    />
+  );
+
   return (
     <Dropdown
       menu={{
@@ -253,13 +262,13 @@ function PlatformModelIconDropdown({
       trigger={['click']}
       placement="bottomRight"
     >
-      <Tooltip title={activeLabel} mouseEnterDelay={0.5}>
-        <Button
-          type="text"
-          icon={<DeploymentUnitOutlined style={{ fontSize: 18 }} />}
-          aria-label="切换模型"
-        />
-      </Tooltip>
+      {isMobile ? (
+        modelTriggerButton
+      ) : (
+        <Tooltip title={activeLabel} mouseEnterDelay={0.5}>
+          {modelTriggerButton}
+        </Tooltip>
+      )}
     </Dropdown>
   );
 }
@@ -282,32 +291,65 @@ export function PlatformChatHeaderActions(props: {
 
   return (
     <Flex gap={4} align="center">
-      <Tooltip title="新建会话" mouseEnterDelay={0.5}>
+      {isMobile ? (
         <Button
           type="text"
           icon={<SparkNewChatFill style={{ fontSize: 18 }} />}
           onClick={() => void createSession()}
           aria-label="新建会话"
         />
-      </Tooltip>
-      <Tooltip title="聊天记录" mouseEnterDelay={0.5}>
+      ) : (
+        <Button
+          type="text"
+          size="small"
+          icon={<SparkNewChatFill style={{ fontSize: 18 }} />}
+          onClick={() => void createSession()}
+          aria-label="新建会话"
+          style={{ whiteSpace: 'nowrap' }}
+        >
+          新建会话
+        </Button>
+      )}
+      {isMobile ? (
         <Button
           type="text"
           icon={<SparkHistoryLine style={{ fontSize: 18 }} />}
           onClick={() => setDrawerOpen(true)}
           aria-label="聊天记录"
         />
-      </Tooltip>
-      {props.onFilesClick ? (
-        <Tooltip title="文件" mouseEnterDelay={0.5}>
-          <Button
-            type="text"
-            icon={<SparkLocalFileLine style={{ fontSize: 18 }} />}
-            onClick={props.onFilesClick}
-            aria-label="文件"
-          />
-        </Tooltip>
-      ) : null}
+      ) : (
+        <Button
+          type="text"
+          size="small"
+          icon={<SparkHistoryLine style={{ fontSize: 18 }} />}
+          onClick={() => setDrawerOpen(true)}
+          aria-label="聊天记录"
+          style={{ whiteSpace: 'nowrap' }}
+        >
+          聊天记录
+        </Button>
+      )}
+      {props.onFilesClick
+        ? isMobile ? (
+            <Button
+              type="text"
+              icon={<SparkLocalFileLine style={{ fontSize: 18 }} />}
+              onClick={props.onFilesClick}
+              aria-label="会话文件"
+            />
+          ) : (
+            <Button
+              type="text"
+              size="small"
+              icon={<SparkLocalFileLine style={{ fontSize: 18 }} />}
+              onClick={props.onFilesClick}
+              aria-label="会话文件"
+              style={{ whiteSpace: 'nowrap' }}
+            >
+              会话文件
+            </Button>
+          )
+        : null}
       {isMobile && props.workspaceId != null ? (
         <PlatformModelIconDropdown
           workspaceId={props.workspaceId}
@@ -315,14 +357,12 @@ export function PlatformChatHeaderActions(props: {
         />
       ) : null}
       {isMobile && props.onWorkspaceMenuToggle ? (
-        <Tooltip title={t('workspace.open_menu')} mouseEnterDelay={0.5}>
-          <Button
-            type="text"
-            icon={<SettingOutlined style={{ fontSize: 18 }} />}
-            onClick={props.onWorkspaceMenuToggle}
-            aria-label={t('workspace.open_menu')}
-          />
-        </Tooltip>
+        <Button
+          type="text"
+          icon={<SettingOutlined style={{ fontSize: 18 }} />}
+          onClick={props.onWorkspaceMenuToggle}
+          aria-label={t('workspace.open_menu')}
+        />
       ) : null}
       <PlatformChatSessionDrawer
         open={drawerOpen}

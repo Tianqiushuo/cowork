@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Outlet } from 'react-router-dom';
-import { Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip } from 'antd';
+import { Layout, Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip, Menu } from 'antd';
+import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
   ArrowLeftOutlined, AppstoreOutlined, ApiOutlined, ClockCircleOutlined,
-  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined,
+  RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined, MessageOutlined,
 } from '@ant-design/icons';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import { workspaceModelsApi } from '@/api/modules/user/workspaceModels';
@@ -17,6 +18,9 @@ import { FileManagerDrawer } from '@/components/FileManagerDrawer';
 import type { Workspace, ModelEntry, SkillBinding, McpBinding, SkillMarketItem, ScheduledTask } from '@/api/types';
 import layoutStyles from '@/layouts/ChatLayout/index.module.less';
 import { ROUTES } from '@/router/constants';
+import { mergeChatLeftHeaderTitle } from '@/pages/user/Chat/platformChatUiDefaults';
+
+const { Sider, Content: AntContent } = Layout;
 
 export interface ChatContext {
   workspaceId: number;
@@ -29,10 +33,13 @@ export interface ChatContext {
 export function ModelSelector({
   wid,
   defaultModelId,
+  showInlineLabel,
 }: {
   wid: number;
   /** 工作区详情中的当前模型，与后端 default_model_id 一致 */
   defaultModelId?: number | null;
+  /** 桌面顶栏：在 Select 左侧展示「选择模型」文案 */
+  showInlineLabel?: boolean;
 }) {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -70,15 +77,26 @@ export function ModelSelector({
 
   if (models.length === 0) return null;
 
-  return (
+  const selectEl = (
     <Select
       size="small"
-      style={{ width: 160 }}
+      style={{ width: 160, minWidth: 120 }}
       placeholder="选择模型"
       value={activeId ?? undefined}
       onChange={handleChange}
       options={models.map((m) => ({ value: m.id, label: m.display_name }))}
     />
+  );
+
+  if (!showInlineLabel) return selectEl;
+
+  return (
+    <Space size={6} align="center" wrap={false} style={{ flexShrink: 0 }}>
+      <Typography.Text style={{ fontSize: 13, whiteSpace: 'nowrap' }}>
+        选择模型
+      </Typography.Text>
+      {selectEl}
+    </Space>
   );
 }
 
@@ -304,6 +322,7 @@ function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
 export default function ChatLayout() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const wid = Number(workspaceId);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
@@ -317,6 +336,80 @@ export default function ChatLayout() {
 
   const openFileDrawer = useCallback(() => setFileDrawerOpen(true), []);
 
+  const handlePlazaSidebarMenuClick = useCallback(
+    ({ key }: { key: string }) => {
+      if (key === 'chat') {
+        navigate(`/user/chat/${wid}`);
+      }
+    },
+    [navigate, wid],
+  );
+
+  const plazaSidebarMenuItems = useMemo(
+    () => [
+      {
+        type: 'group' as const,
+        label: '',
+        key: 'chat-group',
+        children: [
+          {
+            key: 'chat',
+            icon: <MessageOutlined />,
+            label: t('workspace.sidebar_chat'),
+          },
+        ],
+      },
+    ],
+    [t],
+  );
+
+  /** 与聊天顶栏一致：工作区 name，广场 template_direct 用 template_name（模板 / Agent 名称） */
+  const plazaSidebarAgentTitle = useMemo(
+    () => mergeChatLeftHeaderTitle(t, workspace),
+    [t, workspace],
+  );
+
+  const plazaDesktopSidebar = useMemo(
+    () => (
+      <>
+        <div
+          style={{
+            height: 56,
+            display: 'flex',
+            alignItems: 'center',
+            padding: '0 12px',
+            gap: 8,
+            borderBottom: '1px solid #f0f0f0',
+            flexShrink: 0,
+          }}
+        >
+          <Button
+            type="text"
+            size="small"
+            icon={<ArrowLeftOutlined />}
+            onClick={() => navigate(ROUTES.USER_PLAZA)}
+          />
+          <Typography.Text strong ellipsis style={{ flex: 1 }}>
+            {plazaSidebarAgentTitle}
+          </Typography.Text>
+        </div>
+        <Menu
+          mode="inline"
+          selectedKeys={['chat']}
+          onClick={handlePlazaSidebarMenuClick}
+          items={plazaSidebarMenuItems}
+          style={{ border: 'none', flex: 1, overflow: 'auto' }}
+        />
+      </>
+    ),
+    [
+      plazaSidebarAgentTitle,
+      navigate,
+      handlePlazaSidebarMenuClick,
+      plazaSidebarMenuItems,
+    ],
+  );
+
   // 传给 AgentScopeRuntimeWebUI 的 rightHeader 内容（文件入口在 Chat 页与新建/历史同组图标）
   // 必须 memoize，否则每次 ChatLayout 重渲染都产生新对象，
   // 导致 options 变化，AgentScopeRuntimeWebUI 重新初始化，消息丢失
@@ -326,26 +419,74 @@ export default function ChatLayout() {
         <ModelSelector
           wid={wid}
           defaultModelId={workspace?.default_model_id ?? null}
+          showInlineLabel
         />
       )}
       {isPersonal && <SettingsPanel wid={wid} compact={isMobile} />}
-      {!isMobile && (
-        <Button size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate(ROUTES.USER_PLAZA)}>
-          返回
-        </Button>
-      )}
     </Space>
-  ), [wid, workspace?.default_model_id, isPersonal, navigate, isMobile]);
+  ), [wid, workspace?.default_model_id, isPersonal, isMobile]);
+
+  const outletContext = useMemo(
+    (): ChatContext => ({
+      workspaceId: wid,
+      workspace,
+      headerExtra,
+      openFileDrawer,
+    }),
+    [wid, workspace, headerExtra, openFileDrawer],
+  );
 
   return (
     <div className={layoutStyles.root}>
-      <div className={layoutStyles.outlet}>
-        <Outlet
-          context={
-            { workspaceId: wid, workspace, headerExtra, openFileDrawer } satisfies ChatContext
-          }
-        />
-      </div>
+      {!isMobile ? (
+        <Layout
+          className="dc-workspace-layout"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'hidden',
+            background: 'transparent',
+          }}
+        >
+          <Sider
+            width={240}
+            collapsible
+            collapsed={false}
+            collapsedWidth={80}
+            trigger={null}
+            breakpoint="md"
+            style={{
+              background: '#fff',
+              borderRight: '1px solid #f0f0f0',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {plazaDesktopSidebar}
+          </Sider>
+          <AntContent
+            style={{
+              flex: 1,
+              minHeight: 0,
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              background: '#f5f5f5',
+              position: 'relative',
+            }}
+          >
+            <div className={layoutStyles.outlet}>
+              <Outlet context={outletContext} />
+            </div>
+          </AntContent>
+        </Layout>
+      ) : (
+        <div className={layoutStyles.outlet}>
+          <Outlet context={outletContext} />
+        </div>
+      )}
       <FileManagerDrawer
         open={fileDrawerOpen}
         onClose={() => setFileDrawerOpen(false)}

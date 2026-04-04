@@ -34,6 +34,7 @@ import { ROUTES } from '@/router/constants';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PlatformChatHeaderActions } from '@/components/PlatformChatHeaderActions';
 import { PlatformChatMobileLeftHeader } from '@/components/PlatformChatMobileLeftHeader';
+import { PlatformChatSessionsBrandedHeader } from '@/components/PlatformChatSessionsBrandedHeader';
 import {
   getPlatformChatUiDefaults,
   makeReplaceMediaURL,
@@ -379,6 +380,11 @@ export default function ChatPage() {
     [leftHeaderTitle, navigate],
   );
 
+  const desktopSessionsHeader = useMemo(
+    () => <PlatformChatSessionsBrandedHeader title={leftHeaderTitle} />,
+    [leftHeaderTitle],
+  );
+
   // ── options（对齐 CoPaw console：welcome / theme / sender 基线 + 平台 API）────────
   const options = useMemo((): IAgentScopeRuntimeWebUIOptions => {
     return {
@@ -388,11 +394,7 @@ export default function ChatPage() {
         ...uiDefaults.theme,
         leftHeader: chatNarrowLayout
           ? mobileLeftHeader
-          : {
-              ...uiDefaults.theme.leftHeader,
-              logo: '',
-              title: leftHeaderTitle,
-            },
+          : desktopSessionsHeader,
         rightHeader: (
           <Space
             size={isMobile ? 4 : 8}
@@ -488,6 +490,7 @@ export default function ChatPage() {
     welcome,
     leftHeaderTitle,
     mobileLeftHeader,
+    desktopSessionsHeader,
     wrappedSessionApi,
     customFetch,
     headerExtra,

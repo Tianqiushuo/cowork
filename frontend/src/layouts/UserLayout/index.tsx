@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import { Layout, Menu, Button, Dropdown, Drawer, Grid } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/stores/authStore';
 import { getIdtLoginTo } from '@/api/request';
 import { UserOutlined, LogoutOutlined, SettingOutlined, MenuOutlined } from '@ant-design/icons';
+import { ROUTES } from '@/router/constants';
+import { USER_PLATFORM_LOGO_URL } from '@/constants/userBranding';
 
 const { Header, Content } = Layout;
 
@@ -70,12 +72,12 @@ export default function UserLayout() {
             onClick={() => setDrawerOpen(true)}
           />
         )}
-        <div
+        <Link
+          to={ROUTES.USER_PLAZA}
           style={{
             fontSize: 'clamp(1rem, 3.5vw, 1.125rem)',
             fontWeight: 600,
             marginRight: isMobileNav ? 8 : 48,
-            cursor: 'pointer',
             flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
@@ -84,8 +86,10 @@ export default function UserLayout() {
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
+            color: 'inherit',
+            textDecoration: 'none',
           }}
-          onClick={() => navigate('/user/plaza')}
+          aria-label="首页"
         >
           <div
             aria-hidden
@@ -93,7 +97,7 @@ export default function UserLayout() {
               width: isMobileNav ? 36 : 40,
               height: isMobileNav ? 36 : 40,
               flexShrink: 0,
-              backgroundImage: 'url(https://prm.epass.sundray.com/img/sun_logo.0e5960b7.png)',
+              backgroundImage: `url(${USER_PLATFORM_LOGO_URL})`,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
               backgroundPositionX: 0,
@@ -103,7 +107,7 @@ export default function UserLayout() {
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {t('app_name')}
           </span>
-        </div>
+        </Link>
         {!isMobileNav && (
           <Menu
             mode="horizontal"
@@ -124,7 +128,15 @@ export default function UserLayout() {
         </div>
       </Header>
       <Drawer
-        title={t('app_name')}
+        title={(
+          <Link
+            to={ROUTES.USER_PLAZA}
+            style={{ color: 'inherit' }}
+            onClick={() => setDrawerOpen(false)}
+          >
+            {t('app_name')}
+          </Link>
+        )}
         placement="left"
         onClose={() => setDrawerOpen(false)}
         open={drawerOpen}

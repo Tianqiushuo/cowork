@@ -83,7 +83,7 @@ export default function AppRoutes() {
             <Route path="/user/reviews" element={<UserReviewsPage />} />
           </Route>
 
-          {/* 广场聊天 — template_direct，无侧边栏 */}
+          {/* 广场聊天 — template_direct；桌面端左侧仅「聊天」菜单，移动端全屏 */}
           <Route element={<ChatLayout />}>
             <Route path="/user/chat/:workspaceId" element={<ChatPage />} />
           </Route>

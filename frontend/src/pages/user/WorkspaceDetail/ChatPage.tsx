@@ -26,6 +26,7 @@ import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 import { FileManagerDrawer } from '@/components/FileManagerDrawer';
 import { PlatformChatHeaderActions } from '@/components/PlatformChatHeaderActions';
 import { PlatformChatMobileLeftHeader } from '@/components/PlatformChatMobileLeftHeader';
+import { PlatformChatSessionsBrandedHeader } from '@/components/PlatformChatSessionsBrandedHeader';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import {
   getPlatformChatUiDefaults,
@@ -305,6 +306,11 @@ export default function WorkspaceChatPage() {
     [leftHeaderTitle, navigate],
   );
 
+  const desktopSessionsHeader = useMemo(
+    () => <PlatformChatSessionsBrandedHeader title={leftHeaderTitle} />,
+    [leftHeaderTitle],
+  );
+
   const headerExtra = useMemo(() => (
     <Space
       size={isMobile ? 4 : 8}
@@ -321,6 +327,7 @@ export default function WorkspaceChatPage() {
         <ModelSelector
           wid={workspaceId}
           defaultModelId={workspace?.default_model_id ?? null}
+          showInlineLabel
         />
       )}
       <PlatformChatHeaderActions
@@ -347,10 +354,7 @@ export default function WorkspaceChatPage() {
       ...uiDefaults.theme,
       leftHeader: isMobile
         ? mobileLeftHeader
-        : {
-            ...uiDefaults.theme.leftHeader,
-            title: leftHeaderTitle,
-          },
+        : desktopSessionsHeader,
       rightHeader: headerExtra,
     },
     session: { multiple: true, hideBuiltInSessionList: true, api: wrappedSessionApi },
@@ -408,7 +412,7 @@ export default function WorkspaceChatPage() {
       ],
       replace: true,
     },
-  } as unknown as IAgentScopeRuntimeWebUIOptions), [uiDefaults, welcome, leftHeaderTitle, mobileLeftHeader, isMobile, wrappedSessionApi, customFetch, headerExtra, workspaceId, replaceMediaURL, copyResponse, t]);
+  } as unknown as IAgentScopeRuntimeWebUIOptions), [uiDefaults, welcome, mobileLeftHeader, desktopSessionsHeader, isMobile, wrappedSessionApi, customFetch, headerExtra, workspaceId, replaceMediaURL, copyResponse, t]);
 
   return (
     <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column' }}>
