@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Outlet } from 'react-router-dom';
 import { Layout, Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip, Menu } from 'antd';
+import {
+  isWorkspaceNotFoundError,
+  notifyWorkspaceAccessDeniedAndGoHome,
+} from '@/utils/workspaceAccessDenied';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import {
@@ -325,12 +329,48 @@ export default function ChatLayout() {
   const { t } = useTranslation();
   const wid = Number(workspaceId);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(true);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
 
   useEffect(() => {
-    workspacesApi.getWorkspace(wid).then(setWorkspace).catch(() => {});
-  }, [wid]);
+    let cancelled = false;
+    let cancelRedirect: (() => void) | undefined;
+
+    setBootstrapping(true);
+    setWorkspace(null);
+
+    if (!Number.isFinite(wid) || wid <= 0) {
+      cancelRedirect = notifyWorkspaceAccessDeniedAndGoHome(navigate);
+      return () => {
+        cancelled = true;
+        cancelRedirect?.();
+      };
+    }
+
+    workspacesApi
+      .getWorkspace(wid)
+      .then((ws) => {
+        if (cancelled) return;
+        setWorkspace(ws);
+        setBootstrapping(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isWorkspaceNotFoundError(err)) {
+          cancelRedirect = notifyWorkspaceAccessDeniedAndGoHome(navigate);
+          return;
+        }
+        message.error('加载工作区失败');
+        navigate(ROUTES.USER_PLAZA, { replace: true });
+        setBootstrapping(false);
+      });
+
+    return () => {
+      cancelled = true;
+      cancelRedirect?.();
+    };
+  }, [wid, navigate]);
 
   const isPersonal = workspace?.type === 'personal_instance';
 
@@ -435,6 +475,21 @@ export default function ChatLayout() {
     }),
     [wid, workspace, headerExtra, openFileDrawer],
   );
+
+  if (bootstrapping) {
+    return (
+      <div
+        className="dc-full-viewport"
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+        }}
+      >
+        <Spin size="large" />
+      </div>
+    );
+  }
 
   return (
     <div className={layoutStyles.root}>

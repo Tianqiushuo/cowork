@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router-dom';
-import { Layout, Menu, Typography, Spin, Button, Drawer } from 'antd';
+import { Layout, Menu, Typography, Spin, Button, Drawer, message } from 'antd';
 import {
   MessageOutlined, FolderOutlined, AppstoreOutlined, ApiOutlined,
   SettingOutlined, RobotOutlined, DatabaseOutlined, TeamOutlined,
@@ -10,6 +10,10 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import type { Workspace } from '@/api/types';
+import {
+  isWorkspaceNotFoundError,
+  notifyWorkspaceAccessDeniedAndGoHome,
+} from '@/utils/workspaceAccessDenied';
 
 const { Sider, Content } = Layout;
 
@@ -48,10 +52,41 @@ export default function WorkspaceLayout() {
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
 
   useEffect(() => {
-    workspacesApi.getWorkspace(wid)
-      .then(setWorkspace)
-      .catch(() => navigate('/user/workspaces'))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    let cancelRedirect: (() => void) | undefined;
+
+    setLoading(true);
+
+    if (!Number.isFinite(wid) || wid <= 0) {
+      cancelRedirect = notifyWorkspaceAccessDeniedAndGoHome(navigate);
+      return () => {
+        cancelled = true;
+        cancelRedirect?.();
+      };
+    }
+    workspacesApi
+      .getWorkspace(wid)
+      .then((ws) => {
+        if (cancelled) return;
+        setWorkspace(ws);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isWorkspaceNotFoundError(err)) {
+          cancelRedirect = notifyWorkspaceAccessDeniedAndGoHome(navigate);
+        } else {
+          message.error('加载工作区失败');
+          navigate('/user/workspaces');
+        }
+      })
+      .finally(() => {
+        if (!cancelled && !cancelRedirect) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      cancelRedirect?.();
+    };
   }, [wid, navigate, location.pathname]);
 
   // Derive selected key from URL
