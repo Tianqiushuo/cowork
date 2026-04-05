@@ -39,8 +39,8 @@ class Settings(BaseSettings):
 
     # ── IDTrust OAuth2（浏览器走本系统的 GET /api/v1/auth/login_idt）────────
     # 客户端凭证，须在 IDTrust 控制台登记与下方 PUBLIC 一致的 redirect_uri
-    IDT_CLIENT_ID: str = "2173430380"
-    IDT_CLIENT_SECRET: str = "1a1ebb6b433b29323fddd6597e84597b"
+    IDT_CLIENT_ID: str = "2933690224"
+    IDT_CLIENT_SECRET: str = "221a1ab43cd684717d2020489690d820"
     IDT_AUTH_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/authorize"
     IDT_TOKEN_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/token"
     IDT_USER_INFO_URL: str = "https://idtrust.atrust.sangfor.com/oauth2/get_user_info"
