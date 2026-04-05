@@ -1908,3 +1908,105 @@ backend/
   - CoPaw 修改：`mcp/manager.py` 的 `_build_client()` 拒绝 stdio 传输
   - 后端修改：`mcp_service.py` 的 `_create()` 和 `update_mcp()` 拒绝 stdio，默认传输改为 `streamable_http`
   - 原因：stdio 在宿主机 spawn 进程，绕过 Docker 沙箱，存在宿主机命令执行风险
+
+---
+
+## 2026-04-05 新会话首条消息延迟优化 — rebuild_sys_prompt 条件化
+
+### 问题描述
+
+用户新建会话发送第一条消息时，CoPaw 的 `query_handler` 在创建完全新的 Agent 后，无条件调用 `agent.rebuild_sys_prompt()`，重复读取 AGENTS.md / SOUL.md / PROFILE.md 三个文件。对于新会话（session 文件不存在），Agent 构造函数已构建了最新的 system prompt，此次 rebuild 纯属冗余，浪费 50-200ms。
+
+### 原因分析
+
+`rebuild_sys_prompt()` 的设计目的是：`load_session_state()` 会通过 `InMemoryMemory.load_state_dict()` 完全替换 `agent.memory.content`，其中包含上次保存的旧 system prompt。rebuild 从磁盘重新读取最新配置来修正这个 stale prompt。
+
+但对于新会话，session 文件不存在，`load_session_state()` 直接跳过（`"Session file does not exist. Skip loading session state."`），memory 中的 system prompt 仍然是构造函数刚建好的最新版本，无需 rebuild。
+
+### 修改详情
+
+**修改文件：** `CoPaw/src/copaw/app/runner/runner.py`
+
+**位置：** `query_handler()` 方法中 `load_session_state` 调用处
+
+**修改前：**
+```python
+            try:
+                await self.session.load_session_state(
+                    session_id=session_id,
+                    user_id=user_id,
+                    agent=agent,
+                )
+            except KeyError as e:
+                logger.warning(
+                    "load_session_state skipped (state schema mismatch): %s; "
+                    "will save fresh state on completion to recover file",
+                    e,
+                )
+            session_state_loaded = True
+
+            # Rebuild system prompt so it always reflects the latest
+            # AGENTS.md / SOUL.md / PROFILE.md, not the stale one saved
+            # in the session state.
+            agent.rebuild_sys_prompt()
+```
+
+**修改后：**
+```python
+            # 检查 session 文件是否存在，判断是否会真正恢复旧状态
+            session_save_path = self.session._get_save_path(
+                session_id, user_id,
+            )
+            session_file_exists = os.path.exists(session_save_path)
+
+            try:
+                await self.session.load_session_state(
+                    session_id=session_id,
+                    user_id=user_id,
+                    agent=agent,
+                )
+            except KeyError as e:
+                logger.warning(
+                    "load_session_state skipped (state schema mismatch): %s; "
+                    "will save fresh state on completion to recover file",
+                    e,
+                )
+            session_state_loaded = True
+
+            # 仅当 session 文件存在（旧状态被恢复）时才 rebuild，
+            # 因为 load_state_dict 会用保存的旧 sys_prompt 覆盖 memory，
+            # 需要从最新的 AGENTS.md / SOUL.md / PROFILE.md 刷新。
+            # 新会话（无文件）的 agent 构造函数已构建了最新 prompt，无需重复。
+            if session_file_exists:
+                agent.rebuild_sys_prompt()
+```
+
+**关键逻辑：**
+- 在调用 `load_session_state` 前，通过 `self.session._get_save_path()` + `os.path.exists()` 检查 session 文件是否存在
+- 仅当文件存在（说明 `load_state_dict` 会恢复旧 memory 内容，包括 stale system prompt）时才调用 `rebuild_sys_prompt()`
+- 新会话首条消息跳过 rebuild，省掉 3 次磁盘文件读取
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用此修改！**
+
+- [ ] 检查 `src/copaw/app/runner/runner.py` 的 `query_handler()` 方法
+- [ ] 确认 `rebuild_sys_prompt()` 调用前有 session 文件存在性检查
+- [ ] 确认新会话（无 session 文件）不会调用 `rebuild_sys_prompt()`
+- [ ] 确认已有会话（有 session 文件）仍然调用 `rebuild_sys_prompt()`
+
+### 相关文件
+
+```
+CoPaw/
+└── src/copaw/app/runner/runner.py    # query_handler() 方法
+```
+
+### 历史记录
+
+- **2026-04-05**：新会话首条消息延迟优化
+  - 修改文件：`CoPaw/src/copaw/app/runner/runner.py`
+  - 位置：`query_handler()` 中 `load_session_state` 后的 `rebuild_sys_prompt()` 调用
+  - 修改内容：将无条件调用改为仅当 session 文件存在时才调用
+  - 原因：新会话无 session 文件，`load_session_state` 跳过，memory 中 system prompt 已是最新，rebuild 纯属冗余
+  - 效果：新会话首条消息省掉 AGENTS.md / SOUL.md / PROFILE.md 三次磁盘读取（约 50-200ms）

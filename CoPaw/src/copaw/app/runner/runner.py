@@ -493,6 +493,12 @@ class AgentRunner(Runner):
                     f"session_id={session_id}",
                 )
 
+            # 检查 session 文件是否存在，判断是否会真正恢复旧状态
+            session_save_path = self.session._get_save_path(
+                session_id, user_id,
+            )
+            session_file_exists = os.path.exists(session_save_path)
+
             try:
                 await self.session.load_session_state(
                     session_id=session_id,
@@ -507,10 +513,12 @@ class AgentRunner(Runner):
                 )
             session_state_loaded = True
 
-            # Rebuild system prompt so it always reflects the latest
-            # AGENTS.md / SOUL.md / PROFILE.md, not the stale one saved
-            # in the session state.
-            agent.rebuild_sys_prompt()
+            # 仅当 session 文件存在（旧状态被恢复）时才 rebuild，
+            # 因为 load_state_dict 会用保存的旧 sys_prompt 覆盖 memory，
+            # 需要从最新的 AGENTS.md / SOUL.md / PROFILE.md 刷新。
+            # 新会话（无文件）的 agent 构造函数已构建了最新 prompt，无需重复。
+            if session_file_exists:
+                agent.rebuild_sys_prompt()
 
             async for msg, last in stream_printing_messages(
                 agents=[agent],

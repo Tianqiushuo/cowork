@@ -1,66 +1,259 @@
-diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
-index 58406d8..78e7f2e 100644
---- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
-+++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Input/index.tsx
-@@ -5,6 +5,7 @@ import { useGetState } from 'ahooks';
- import { useChatAnywhereInput } from "../../Context/ChatAnywhereInputContext";
- import useAttachments from "./useAttachments";
- import { IAgentScopeRuntimeWebUIInputData } from "@agentscope-ai/chat";
-+import useChatAnywhereEventEmitter from "../../Context/useChatAnywhereEventEmitter";
- 
- export interface InputProps {
-   onCancel: () => void;
-@@ -38,6 +39,16 @@ export default function Input(props: InputProps) {
-     uploadFileListHeader
-   } = useAttachments(attachments, { disabled: !!inputContext.disabled });
- 
-+  useChatAnywhereEventEmitter(
-+    {
-+      type: 'handleSetSenderContent',
-+      callback: (e: Event) => {
-+        const detail = (e as CustomEvent<{ query?: string }>).detail;
-+        setContent(typeof detail?.query === 'string' ? detail.query : '');
-+      },
-+    },
-+    [setContent],
-+  );
- 
-   const handleSubmit = useCallback(async () => {
-     const next = await beforeSubmit();
-diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
-index 7ea801b..782b887 100644
---- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
-+++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.tsx
-@@ -1,5 +1,6 @@
+diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.tsx
+index f707b71..c43a1e0 100644
+--- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.tsx
++++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.tsx
+@@ -1,14 +1,151 @@
+ import { useMemo } from "react";
+-import { AgentScopeRuntimeMessageType, IAgentScopeRuntimeResponse } from "../types";
++import { AgentScopeRuntimeMessageType, AgentScopeRuntimeRunStatus, IAgentScopeRuntimeResponse, IAgentScopeRuntimeMessage, ITextContent } from "../types";
+ import AgentScopeRuntimeResponseBuilder from "./Builder";
+ import Message from "./Message";
+ import Tool from "./Tool";
+-import Reasoning from "./Reasoning";
+ import Error from "./Error";
+-import { Bubble } from "@agentscope-ai/chat";
++import { Bubble, OperateCard, Thinking } from "@agentscope-ai/chat";
+ import Actions from "./Actions";
+ import { Avatar, Flex } from 'antd';
  import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext";
- import WelcomePrompts from '../../../../WelcomePrompts';
-+import { emit } from "../../Context/useChatAnywhereEventEmitter";
- 
- export default function Welcome(props: { onSubmit: (data: { query: string; fileList?: any[] }) => void }) {
-   const welcomeOptions = useChatAnywhereOptions(v => v.welcome);
-@@ -7,6 +8,7 @@ export default function Welcome(props: { onSubmit: (data: { query: string; fileL
-   if (!welcomeOptions) return null;
- 
-   const { render, ...otherWelcomeOptions } = welcomeOptions;
-+  const promptClickFillsInput = !!(welcomeOptions as { promptClickFillsInput?: boolean }).promptClickFillsInput;
- 
-   if (render) return welcomeOptions.render({
-     greeting: welcomeOptions.greeting,
-@@ -24,7 +26,13 @@ export default function Welcome(props: { onSubmit: (data: { query: string; fileL
-       avatar={avatar}
-       description={description}
-       prompts={prompts}
--      onClick={query => props.onSubmit({ query })}
-+      onClick={query => {
-+        if (promptClickFillsInput) {
-+          emit({ type: 'handleSetSenderContent', data: { query } });
-+        } else {
-+          props.onSubmit({ query });
-+        }
++import { SparkLoadingLine, SparkCheckCircleFill, SparkMemoryLine } from '@agentscope-ai/icons';
++
++const TOOL_COUNT_TYPES = new Set([
++  AgentScopeRuntimeMessageType.PLUGIN_CALL,
++  AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_CALL,
++  AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT,
++]);
++
++const TOOL_DISPLAY_TYPES = new Set([
++  AgentScopeRuntimeMessageType.PLUGIN_CALL,
++  AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_CALL,
++  AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST,
++]);
++
++function hasProcessMessages(messages: IAgentScopeRuntimeMessage[]) {
++  return messages.some(m =>
++    m.type === AgentScopeRuntimeMessageType.REASONING || TOOL_DISPLAY_TYPES.has(m.type)
++  );
++}
++
++function findLastVisible(messages: IAgentScopeRuntimeMessage[]): IAgentScopeRuntimeMessage | null {
++  for (let i = messages.length - 1; i >= 0; i--) {
++    const m = messages[i];
++    if (m.type === AgentScopeRuntimeMessageType.REASONING || m.type === AgentScopeRuntimeMessageType.MESSAGE) {
++      return m;
++    }
++  }
++  return null;
++}
++
++function findLastIndex<T>(arr: T[], predicate: (item: T) => boolean): number {
++  for (let i = arr.length - 1; i >= 0; i--) {
++    if (predicate(arr[i])) return i;
++  }
++  return -1;
++}
++
++function TaskProgress({ count, loading }: { count: number; loading: boolean }) {
++  return (
++    <Flex align="center" gap={6} style={{ margin: '6px 0', fontSize: 13, color: 'var(--ant-color-text-secondary, #888)' }}>
++      {loading
++        ? <><SparkLoadingLine spin style={{ fontSize: 14 }} /><span>正在执行第 {count} 个任务</span></>
++        : <><SparkCheckCircleFill style={{ fontSize: 14, color: 'var(--ant-color-success, #52c41a)' }} /><span>已执行 {count} 个任务</span></>
++      }
++    </Flex>
++  );
++}
++
++function ThinkingProcessBlock({ messages }: { messages: IAgentScopeRuntimeMessage[] }) {
++  return (
++    <OperateCard
++      header={{
++        icon: <SparkMemoryLine />,
++        title: '思考过程',
 +      }}
-     />
-   );
++      body={{
++        defaultOpen: false,
++        children: (
++          <OperateCard.LineBody>
++            {messages.map(item => {
++              switch (item.type) {
++                case AgentScopeRuntimeMessageType.REASONING: {
++                  const content = item.content?.[0] as ITextContent;
++                  return <Thinking key={item.id} loading={false} defaultOpen={false}
++                    title="Thinking" content={content?.text || ''} />;
++                }
++                case AgentScopeRuntimeMessageType.PLUGIN_CALL:
++                case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
++                case AgentScopeRuntimeMessageType.MCP_CALL:
++                case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
++                  return <Tool key={item.id} data={item} />;
++                case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
++                  return <Tool key={item.id} data={item} isApproval />;
++                case AgentScopeRuntimeMessageType.MESSAGE:
++                  return <Message key={item.id} data={item} />;
++                default:
++                  return null;
++              }
++            })}
++          </OperateCard.LineBody>
++        ),
++      }}
++    />
++  );
++}
++
++function StreamingView({ messages, data }: { messages: IAgentScopeRuntimeMessage[]; data: IAgentScopeRuntimeResponse }) {
++  const latestVisible = findLastVisible(messages);
++  const toolCount = messages.filter(m => TOOL_COUNT_TYPES.has(m.type)).length;
++  const anyToolRunning = messages.some(m =>
++    TOOL_COUNT_TYPES.has(m.type) && m.status === AgentScopeRuntimeRunStatus.InProgress
++  );
++  const approvals = messages.filter(m => m.type === AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST);
++  const errors = messages.filter(m => m.type === AgentScopeRuntimeMessageType.ERROR);
++
++  return <>
++    {latestVisible && (
++      latestVisible.type === AgentScopeRuntimeMessageType.REASONING
++        ? (() => {
++            const content = latestVisible.content?.[0] as ITextContent;
++            // 在流式视图中始终保持展开，loading=true 保证 Thinking 组件不折叠
++            return <Thinking
++              loading={true}
++              defaultOpen={true}
++              title="Thinking"
++              content={content?.text || ''}
++            />;
++          })()
++        : <Message data={latestVisible} />
++    )}
++    {toolCount > 0 && <TaskProgress count={toolCount} loading={anyToolRunning} />}
++    {approvals.map(m => <Tool key={m.id} data={m} isApproval />)}
++    {errors.map(m => <Error key={m.id} data={m} />)}
++  </>;
++}
++
++function CompletedView({ messages, data, isLast }: {
++  messages: IAgentScopeRuntimeMessage[];
++  data: IAgentScopeRuntimeResponse;
++  isLast?: boolean;
++}) {
++  const lastMsgIndex = findLastIndex(messages, m => m.type === AgentScopeRuntimeMessageType.MESSAGE);
++  const finalMessage = lastMsgIndex >= 0 ? messages[lastMsgIndex] : null;
++  const processMessages = (lastMsgIndex >= 0 ? messages.slice(0, lastMsgIndex) : messages)
++    .filter(m => m.type !== AgentScopeRuntimeMessageType.ERROR);
++  const errors = messages.filter(m => m.type === AgentScopeRuntimeMessageType.ERROR);
++
++  return <>
++    {processMessages.length > 0 && <ThinkingProcessBlock messages={processMessages} />}
++    {finalMessage && <Message data={finalMessage} />}
++    {data.error && <Error data={data.error} />}
++    {errors.map(m => <Error key={m.id} data={m} />)}
++    <Actions data={data} isLast={isLast} />
++  </>;
++}
+ 
+ export default function AgentScopeRuntimeResponseCard(props: {
+   data: IAgentScopeRuntimeResponse;
+@@ -18,44 +155,50 @@ export default function AgentScopeRuntimeResponseCard(props: {
+   const nick = useChatAnywhereOptions(v => v.welcome.nick);
+   const messages = useMemo(() => {
+     return AgentScopeRuntimeResponseBuilder.mergeToolMessages(props.data.output);
+-  }, [props.data.output])
+-
++  }, [props.data.output]);
+ 
+   if (!messages?.length && AgentScopeRuntimeResponseBuilder.maybeGenerating(props.data)) return <Bubble.Spin />;
+ 
+-  return <>
+-    {avatar && <Flex align="center" gap={8} style={{ marginBottom: 8 }}>
++  const isStreaming = AgentScopeRuntimeResponseBuilder.maybeGenerating(props.data);
++  const hasProcess = hasProcessMessages(messages);
++
++  const avatarNode = avatar ? (
++    <Flex align="center" gap={8} style={{ marginBottom: 8 }}>
+       <Avatar src={avatar} />
+       {nick && <span>{nick as string}</span>}
+-    </Flex>}
+-    {
+-
+-      messages.map(item => {
+-        switch (item.type) {
+-          case AgentScopeRuntimeMessageType.MESSAGE:
+-            return <Message key={item.id} data={item} />
+-          case AgentScopeRuntimeMessageType.PLUGIN_CALL:
+-          case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
+-          case AgentScopeRuntimeMessageType.MCP_CALL:
+-          case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
+-            return <Tool key={item.id} data={item} />
+-          case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
+-            return <Tool key={item.id} data={item} isApproval={true} />
+-          case AgentScopeRuntimeMessageType.REASONING:
+-            return <Reasoning key={item.id} data={item} />
+-          case AgentScopeRuntimeMessageType.ERROR:
+-            return <Error key={item.id} data={item} />
+-          case AgentScopeRuntimeMessageType.HEARTBEAT:
+-            return null;
+-          default:
+-            console.warn(`[WIP] Unknown message type: ${item.type}`);
+-            return null;
+-        }
+-      })
+-    }
+-    {
+-      props.data.error && <Error data={props.data.error} />
+-    }
++    </Flex>
++  ) : null;
++
++  if (isStreaming && hasProcess) {
++    return <>{avatarNode}<StreamingView messages={messages} data={props.data} /></>;
++  }
++  if (!isStreaming && hasProcess) {
++    return <>{avatarNode}<CompletedView messages={messages} data={props.data} isLast={props.isLast} /></>;
++  }
++
++  // 简单回复（无 thinking / 工具调用），走原有逻辑
++  return <>
++    {avatarNode}
++    {messages.map(item => {
++      switch (item.type) {
++        case AgentScopeRuntimeMessageType.MESSAGE:
++          return <Message key={item.id} data={item} />;
++        case AgentScopeRuntimeMessageType.PLUGIN_CALL:
++        case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
++        case AgentScopeRuntimeMessageType.MCP_CALL:
++        case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
++          return <Tool key={item.id} data={item} />;
++        case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
++          return <Tool key={item.id} data={item} isApproval={true} />;
++        case AgentScopeRuntimeMessageType.ERROR:
++          return <Error key={item.id} data={item} />;
++        case AgentScopeRuntimeMessageType.HEARTBEAT:
++          return null;
++        default:
++          return null;
++      }
++    })}
++    {props.data.error && <Error data={props.data.error} />}
+     <Actions {...props} />
+-  </>
++  </>;
  }
+diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.tsx
+index bd84829..96539bf 100644
+--- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.tsx
++++ b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.tsx
+@@ -70,7 +70,6 @@ export default function useChatController() {
+     // 3. 创建用户请求消息
+     messageHandler.createRequestMessage(data);
+     setLoading(true);
+-    await sleep(100);
+ 
+     // 4. 创建助手响应消息
+     messageHandler.createResponseMessage();
 diff --git a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx b/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx
 index 08e6090..1050fed 100644
 --- a/node_modules/@agentscope-ai/chat/components/AgentScopeRuntimeWebUI/core/Header/index.tsx
@@ -97,74 +290,333 @@ index 08e6090..1050fed 100644
        }
        {
          rightHeader && <div className={`${prefixCls}-default-header-right`}>{rightHeader}</div>
-diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
-index ecb4813..ee2dcb2 100644
---- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
-+++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Input/index.js
-@@ -14,6 +14,7 @@ import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext
- import { useGetState } from 'ahooks';
- import { useChatAnywhereInput } from "../../Context/ChatAnywhereInputContext";
- import useAttachments from "./useAttachments";
-+import useChatAnywhereEventEmitter from "../../Context/useChatAnywhereEventEmitter";
- import { Fragment as _Fragment } from "react/jsx-runtime";
- import { jsxs as _jsxs } from "react/jsx-runtime";
- import { jsx as _jsx } from "react/jsx-runtime";
-@@ -54,6 +55,13 @@ export default function Input(props) {
-     handlePasteFile = _useAttachments.handlePasteFile,
-     uploadIconButton = _useAttachments.uploadIconButton,
-     uploadFileListHeader = _useAttachments.uploadFileListHeader;
-+  useChatAnywhereEventEmitter({
-+    type: 'handleSetSenderContent',
-+    callback: function callback(e) {
-+      var q = e.detail && e.detail.query;
-+      setContent(typeof q === 'string' ? q : '');
-+    }
-+  }, [setContent]);
-   var handleSubmit = useCallback( /*#__PURE__*/_asyncToGenerator( /*#__PURE__*/_regeneratorRuntime().mark(function _callee() {
-     var next, fileList;
-     return _regeneratorRuntime().wrap(function _callee$(_context) {
-diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
-index 331298b..2e950f7 100644
---- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
-+++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/Welcome/index.js
-@@ -3,6 +3,7 @@ function _objectWithoutProperties(source, excluded) { if (source == null) return
- function _objectWithoutPropertiesLoose(source, excluded) { if (source == null) return {}; var target = {}; var sourceKeys = Object.keys(source); var key, i; for (i = 0; i < sourceKeys.length; i++) { key = sourceKeys[i]; if (excluded.indexOf(key) >= 0) continue; target[key] = source[key]; } return target; }
+diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.js
+index 7c20cb6..3258e2b 100644
+--- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.js
++++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Card.js
+@@ -1,80 +1,231 @@
+-function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function (o) { return typeof o; } : function (o) { return o && "function" == typeof Symbol && o.constructor === Symbol && o !== Symbol.prototype ? "symbol" : typeof o; }, _typeof(o); }
+-function ownKeys(e, r) { var t = Object.keys(e); if (Object.getOwnPropertySymbols) { var o = Object.getOwnPropertySymbols(e); r && (o = o.filter(function (r) { return Object.getOwnPropertyDescriptor(e, r).enumerable; })), t.push.apply(t, o); } return t; }
+-function _objectSpread(e) { for (var r = 1; r < arguments.length; r++) { var t = null != arguments[r] ? arguments[r] : {}; r % 2 ? ownKeys(Object(t), !0).forEach(function (r) { _defineProperty(e, r, t[r]); }) : Object.getOwnPropertyDescriptors ? Object.defineProperties(e, Object.getOwnPropertyDescriptors(t)) : ownKeys(Object(t)).forEach(function (r) { Object.defineProperty(e, r, Object.getOwnPropertyDescriptor(t, r)); }); } return e; }
+-function _defineProperty(obj, key, value) { key = _toPropertyKey(key); if (key in obj) { Object.defineProperty(obj, key, { value: value, enumerable: true, configurable: true, writable: true }); } else { obj[key] = value; } return obj; }
+-function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol" == _typeof(i) ? i : String(i); }
+-function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
+ import { useMemo } from "react";
+-import { AgentScopeRuntimeMessageType } from "../types";
++import { AgentScopeRuntimeMessageType, AgentScopeRuntimeRunStatus } from "../types";
+ import AgentScopeRuntimeResponseBuilder from "./Builder";
+ import Message from "./Message";
+ import Tool from "./Tool";
+-import Reasoning from "./Reasoning";
+ import Error from "./Error";
+-import { Bubble } from "../../../..";
++import { Bubble, OperateCard, Thinking } from "../../../..";
+ import Actions from "./Actions";
+ import { Avatar, Flex } from 'antd';
  import { useChatAnywhereOptions } from "../../Context/ChatAnywhereOptionsContext";
- import WelcomePrompts from "../../../../WelcomePrompts";
-+import { emit } from "../../Context/useChatAnywhereEventEmitter";
++import { SparkLoadingLine, SparkCheckCircleFill, SparkMemoryLine } from '@agentscope-ai/icons';
  import { jsx as _jsx } from "react/jsx-runtime";
- export default function Welcome(props) {
-   var welcomeOptions = useChatAnywhereOptions(function (v) {
-@@ -11,6 +12,7 @@ export default function Welcome(props) {
-   if (!welcomeOptions) return null;
-   var render = welcomeOptions.render,
-     otherWelcomeOptions = _objectWithoutProperties(welcomeOptions, _excluded);
-+  var promptClickFillsInput = !!welcomeOptions.promptClickFillsInput;
-   if (render) return welcomeOptions.render({
-     greeting: welcomeOptions.greeting,
-     avatar: welcomeOptions.avatar,
-@@ -28,9 +30,18 @@ export default function Welcome(props) {
-     description: description,
-     prompts: prompts,
-     onClick: function onClick(query) {
--      return props.onSubmit({
--        query: query
--      });
-+      if (promptClickFillsInput) {
-+        emit({
-+          type: 'handleSetSenderContent',
-+          data: {
-+            query: query
+ import { jsxs as _jsxs } from "react/jsx-runtime";
+ import { Fragment as _Fragment } from "react/jsx-runtime";
+-export default function AgentScopeRuntimeResponseCard(props) {
+-  var avatar = useChatAnywhereOptions(function (v) {
+-    return v.welcome.avatar;
++
++var TOOL_COUNT_TYPES = new Set([
++  AgentScopeRuntimeMessageType.PLUGIN_CALL,
++  AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_CALL,
++  AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT
++]);
++
++var TOOL_DISPLAY_TYPES = new Set([
++  AgentScopeRuntimeMessageType.PLUGIN_CALL,
++  AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_CALL,
++  AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT,
++  AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST
++]);
++
++function hasProcessMessages(messages) {
++  return messages.some(function (m) {
++    return m.type === AgentScopeRuntimeMessageType.REASONING || TOOL_DISPLAY_TYPES.has(m.type);
++  });
++}
++
++function findLastVisible(messages) {
++  for (var i = messages.length - 1; i >= 0; i--) {
++    var m = messages[i];
++    if (m.type === AgentScopeRuntimeMessageType.REASONING || m.type === AgentScopeRuntimeMessageType.MESSAGE) {
++      return m;
++    }
++  }
++  return null;
++}
++
++function findLastIndex(arr, predicate) {
++  for (var i = arr.length - 1; i >= 0; i--) {
++    if (predicate(arr[i])) return i;
++  }
++  return -1;
++}
++
++function TaskProgress(_ref) {
++  var count = _ref.count,
++    loading = _ref.loading;
++  return /*#__PURE__*/_jsxs(Flex, {
++    align: "center",
++    gap: 6,
++    style: { margin: '6px 0', fontSize: 13, color: 'var(--ant-color-text-secondary, #888)' },
++    children: loading ? [
++      /*#__PURE__*/_jsx(SparkLoadingLine, { spin: true, style: { fontSize: 14 } }, "icon"),
++      /*#__PURE__*/_jsxs("span", { children: ["正在执行第 ", count, " 个任务"] }, "text")
++    ] : [
++      /*#__PURE__*/_jsx(SparkCheckCircleFill, { style: { fontSize: 14, color: 'var(--ant-color-success, #52c41a)' } }, "icon"),
++      /*#__PURE__*/_jsxs("span", { children: ["已执行 ", count, " 个任务"] }, "text")
++    ]
++  });
++}
++
++function ThinkingProcessBlock(_ref2) {
++  var messages = _ref2.messages;
++  return /*#__PURE__*/_jsx(OperateCard, {
++    header: {
++      icon: /*#__PURE__*/_jsx(SparkMemoryLine, {}),
++      title: '思考过程'
++    },
++    body: {
++      defaultOpen: false,
++      children: /*#__PURE__*/_jsx(OperateCard.LineBody, {
++        children: messages.map(function (item) {
++          var _item$content, _item$content2;
++          switch (item.type) {
++            case AgentScopeRuntimeMessageType.REASONING: {
++              var content = (_item$content = item.content) === null || _item$content === void 0 ? void 0 : _item$content[0];
++              return /*#__PURE__*/_jsx(Thinking, {
++                loading: false,
++                defaultOpen: false,
++                title: "Thinking",
++                content: (content === null || content === void 0 ? void 0 : content.text) || ''
++              }, item.id);
++            }
++            case AgentScopeRuntimeMessageType.PLUGIN_CALL:
++            case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
++            case AgentScopeRuntimeMessageType.MCP_CALL:
++            case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
++              return /*#__PURE__*/_jsx(Tool, { data: item }, item.id);
++            case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
++              return /*#__PURE__*/_jsx(Tool, { data: item, isApproval: true }, item.id);
++            case AgentScopeRuntimeMessageType.MESSAGE:
++              return /*#__PURE__*/_jsx(Message, { data: item }, item.id);
++            default:
++              return null;
 +          }
-+        });
-+      } else {
-+        props.onSubmit({
-+          query: query
-+        });
-+      }
-     }
++        })
++      })
++    }
+   });
+-  var nick = useChatAnywhereOptions(function (v) {
+-    return v.welcome.nick;
++}
++
++function StreamingView(_ref3) {
++  var messages = _ref3.messages;
++  var latestVisible = findLastVisible(messages);
++  var toolCount = messages.filter(function (m) { return TOOL_COUNT_TYPES.has(m.type); }).length;
++  var anyToolRunning = messages.some(function (m) {
++    return TOOL_COUNT_TYPES.has(m.type) && m.status === AgentScopeRuntimeRunStatus.InProgress;
+   });
++  var approvals = messages.filter(function (m) { return m.type === AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST; });
++  var errors = messages.filter(function (m) { return m.type === AgentScopeRuntimeMessageType.ERROR; });
++
++  var latestNode = null;
++  if (latestVisible) {
++    if (latestVisible.type === AgentScopeRuntimeMessageType.REASONING) {
++      var _latestVisible$conten;
++      var content = (_latestVisible$conten = latestVisible.content) === null || _latestVisible$conten === void 0 ? void 0 : _latestVisible$conten[0];
++      latestNode = /*#__PURE__*/_jsx(Thinking, {
++        loading: true,
++        defaultOpen: true,
++        title: "Thinking",
++        content: (content === null || content === void 0 ? void 0 : content.text) || ''
++      });
++    } else {
++      latestNode = /*#__PURE__*/_jsx(Message, { data: latestVisible });
++    }
++  }
++
++  return /*#__PURE__*/_jsxs(_Fragment, {
++    children: [
++      latestNode,
++      toolCount > 0 ? /*#__PURE__*/_jsx(TaskProgress, { count: toolCount, loading: anyToolRunning }) : null,
++      approvals.map(function (m) { return /*#__PURE__*/_jsx(Tool, { data: m, isApproval: true }, m.id); }),
++      errors.map(function (m) { return /*#__PURE__*/_jsx(Error, { data: m }, m.id); })
++    ]
++  });
++}
++
++function CompletedView(_ref4) {
++  var messages = _ref4.messages,
++    data = _ref4.data,
++    isLast = _ref4.isLast;
++  var lastMsgIndex = findLastIndex(messages, function (m) { return m.type === AgentScopeRuntimeMessageType.MESSAGE; });
++  var finalMessage = lastMsgIndex >= 0 ? messages[lastMsgIndex] : null;
++  var processMessages = (lastMsgIndex >= 0 ? messages.slice(0, lastMsgIndex) : messages)
++    .filter(function (m) { return m.type !== AgentScopeRuntimeMessageType.ERROR; });
++  var errors = messages.filter(function (m) { return m.type === AgentScopeRuntimeMessageType.ERROR; });
++
++  return /*#__PURE__*/_jsxs(_Fragment, {
++    children: [
++      processMessages.length > 0 ? /*#__PURE__*/_jsx(ThinkingProcessBlock, { messages: processMessages }) : null,
++      finalMessage ? /*#__PURE__*/_jsx(Message, { data: finalMessage }) : null,
++      data.error ? /*#__PURE__*/_jsx(Error, { data: data.error }) : null,
++      errors.map(function (m) { return /*#__PURE__*/_jsx(Error, { data: m }, m.id); }),
++      /*#__PURE__*/_jsx(Actions, { data: data, isLast: isLast })
++    ]
++  });
++}
++
++export default function AgentScopeRuntimeResponseCard(props) {
++  var avatar = useChatAnywhereOptions(function (v) { return v.welcome.avatar; });
++  var nick = useChatAnywhereOptions(function (v) { return v.welcome.nick; });
+   var messages = useMemo(function () {
+     return AgentScopeRuntimeResponseBuilder.mergeToolMessages(props.data.output);
+   }, [props.data.output]);
+-  if (!(messages !== null && messages !== void 0 && messages.length) && AgentScopeRuntimeResponseBuilder.maybeGenerating(props.data)) return /*#__PURE__*/_jsx(Bubble.Spin, {});
++
++  if (!(messages !== null && messages !== void 0 && messages.length) && AgentScopeRuntimeResponseBuilder.maybeGenerating(props.data)) {
++    return /*#__PURE__*/_jsx(Bubble.Spin, {});
++  }
++
++  var isStreaming = AgentScopeRuntimeResponseBuilder.maybeGenerating(props.data);
++  var hasProcess = hasProcessMessages(messages);
++
++  var avatarNode = avatar ? /*#__PURE__*/_jsxs(Flex, {
++    align: "center",
++    gap: 8,
++    style: { marginBottom: 8 },
++    children: [
++      /*#__PURE__*/_jsx(Avatar, { src: avatar }),
++      nick ? /*#__PURE__*/_jsx("span", { children: nick }) : null
++    ]
++  }) : null;
++
++  if (isStreaming && hasProcess) {
++    return /*#__PURE__*/_jsxs(_Fragment, {
++      children: [avatarNode, /*#__PURE__*/_jsx(StreamingView, { messages: messages, data: props.data })]
++    });
++  }
++
++  if (!isStreaming && hasProcess) {
++    return /*#__PURE__*/_jsxs(_Fragment, {
++      children: [avatarNode, /*#__PURE__*/_jsx(CompletedView, { messages: messages, data: props.data, isLast: props.isLast })]
++    });
++  }
++
++  // 简单回复（无 thinking / 工具调用），走原有逻辑
+   return /*#__PURE__*/_jsxs(_Fragment, {
+-    children: [avatar && /*#__PURE__*/_jsxs(Flex, {
+-      align: "center",
+-      gap: 8,
+-      style: {
+-        marginBottom: 8
+-      },
+-      children: [/*#__PURE__*/_jsx(Avatar, {
+-        src: avatar
+-      }), nick && /*#__PURE__*/_jsx("span", {
+-        children: nick
+-      })]
+-    }), messages.map(function (item) {
+-      switch (item.type) {
+-        case AgentScopeRuntimeMessageType.MESSAGE:
+-          return /*#__PURE__*/_jsx(Message, {
+-            data: item
+-          }, item.id);
+-        case AgentScopeRuntimeMessageType.PLUGIN_CALL:
+-        case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
+-        case AgentScopeRuntimeMessageType.MCP_CALL:
+-        case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
+-          return /*#__PURE__*/_jsx(Tool, {
+-            data: item
+-          }, item.id);
+-        case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
+-          return /*#__PURE__*/_jsx(Tool, {
+-            data: item,
+-            isApproval: true
+-          }, item.id);
+-        case AgentScopeRuntimeMessageType.REASONING:
+-          return /*#__PURE__*/_jsx(Reasoning, {
+-            data: item
+-          }, item.id);
+-        case AgentScopeRuntimeMessageType.ERROR:
+-          return /*#__PURE__*/_jsx(Error, {
+-            data: item
+-          }, item.id);
+-        case AgentScopeRuntimeMessageType.HEARTBEAT:
+-          return null;
+-        default:
+-          console.warn("[WIP] Unknown message type: ".concat(item.type));
+-          return null;
+-      }
+-    }), props.data.error && /*#__PURE__*/_jsx(Error, {
+-      data: props.data.error
+-    }), /*#__PURE__*/_jsx(Actions, _objectSpread({}, props))]
++    children: [
++      avatarNode,
++      messages.map(function (item) {
++        switch (item.type) {
++          case AgentScopeRuntimeMessageType.MESSAGE:
++            return /*#__PURE__*/_jsx(Message, { data: item }, item.id);
++          case AgentScopeRuntimeMessageType.PLUGIN_CALL:
++          case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
++          case AgentScopeRuntimeMessageType.MCP_CALL:
++          case AgentScopeRuntimeMessageType.MCP_CALL_OUTPUT:
++            return /*#__PURE__*/_jsx(Tool, { data: item }, item.id);
++          case AgentScopeRuntimeMessageType.MCP_APPROVAL_REQUEST:
++            return /*#__PURE__*/_jsx(Tool, { data: item, isApproval: true }, item.id);
++          case AgentScopeRuntimeMessageType.ERROR:
++            return /*#__PURE__*/_jsx(Error, { data: item }, item.id);
++          case AgentScopeRuntimeMessageType.HEARTBEAT:
++            return null;
++          default:
++            return null;
++        }
++      }),
++      props.data.error ? /*#__PURE__*/_jsx(Error, { data: props.data.error }) : null,
++      /*#__PURE__*/_jsx(Actions, { data: props.data, isLast: props.isLast })
++    ]
    });
  }
+diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.js
+index 6c54796..379ee1a 100644
+--- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.js
++++ b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Chat/hooks/useChatController.js
+@@ -84,9 +84,9 @@ export default function useChatController() {
+             // 3. 创建用户请求消息
+             messageHandler.createRequestMessage(data);
+             setLoading(true);
+-            _context.next = 10;
+-            return sleep(100);
+-          case 10:
++            _context.next = 9;
++            break;
++          case 9:
+             // 4. 创建助手响应消息
+             messageHandler.createResponseMessage();
+ 
+@@ -116,9 +116,9 @@ export default function useChatController() {
+             input = _ref2.input;
+             messageHandler.createApprovalMessage(input);
+             setLoading(true);
+-            _context2.next = 5;
+-            return sleep(100);
+-          case 5:
++            _context2.next = 4;
++            break;
++          case 4:
+             messageHandler.createResponseMessage();
+             historyMessages = messageHandler.getHistoryMessages();
+             _context2.next = 9;
 diff --git a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js b/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js
 index ff48e0a..43172f1 100644
 --- a/node_modules/@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Header/index.js

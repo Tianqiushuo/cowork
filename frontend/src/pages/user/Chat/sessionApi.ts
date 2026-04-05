@@ -149,6 +149,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
   private resolvingSessionIds = new Set<string>();
   private sessionListRequest: Promise<IAgentScopeRuntimeWebUISession[]> | null = null;
   private sessionRequests = new Map<string, Promise<IAgentScopeRuntimeWebUISession>>();
+  private pendingBackendSessions = new Map<string, Promise<number | null>>();
 
   onSessionIdResolved: ((tempId: string, realId: string) => void) | null = null;
   onSessionRemoved: ((removedId: string) => void) | null = null;
@@ -451,7 +452,34 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
     // 添加到会话列表，避免后续 updateSession 时重复创建
     this.sessionList.unshift(extended);
 
+    // 立即在后台预创建后端 session，避免首次发消息时阻塞
+    const tempId = session.id;
+    const promise = workspacesApi.createSession(this.workspaceId)
+      .then((newSession) => {
+        this.syncRealId(tempId, String(newSession.id));
+        this.onSessionIdResolved?.(tempId, String(newSession.id));
+        return newSession.id as number;
+      })
+      .catch(() => null)
+      .finally(() => this.pendingBackendSessions.delete(tempId));
+    this.pendingBackendSessions.set(tempId, promise);
+
     return [...this.sessionList];
+  }
+
+  // 供 customFetch 调用：等待预创建的后端 session ID
+  async awaitBackendSessionId(tempId: string): Promise<number | null> {
+    const pending = this.pendingBackendSessions.get(tempId);
+    if (pending) return pending;
+    // 兜底：预创建未命中时直接创建
+    try {
+      const newSession = await workspacesApi.createSession(this.workspaceId);
+      this.syncRealId(tempId, String(newSession.id));
+      this.onSessionIdResolved?.(tempId, String(newSession.id));
+      return newSession.id;
+    } catch {
+      return null;
+    }
   }
 
   async updateSession(session: Partial<IAgentScopeRuntimeWebUISession>): Promise<IAgentScopeRuntimeWebUISession[]> {

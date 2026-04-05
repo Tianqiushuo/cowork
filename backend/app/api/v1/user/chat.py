@@ -52,23 +52,6 @@ async def send_message(
     if not session:
         raise NotFoundException("会话不存在")
 
-    # 2.6. 如果会话还没标题，从用户消息中提取
-    if not session.title:
-        try:
-            first_input = body.input[0] if body.input else None
-            if first_input:
-                content = first_input.get("content", "")
-                if isinstance(content, list):
-                    text_parts = [p.get("text", "") for p in content if p.get("type") == "text"]
-                    text = " ".join(text_parts)
-                else:
-                    text = str(content)
-                if text:
-                    session.title = text[:50]
-                    await db.commit()
-        except Exception:
-            pass
-
     # 3. 构建 CoPaw AgentRequest
     copaw_request = {
         "input": body.input,
@@ -111,24 +94,47 @@ async def send_message(
         log_payload["meta"] = log_meta
     logger.info("Sending to CoPaw: %s", log_payload)
 
-    # 4. 调用 CoPaw 流式接口
-    copaw_response = await copaw_client.chat_stream(workspace.copaw_agent_id, copaw_request)
-
-    # 5. 透传 SSE 流
+    # 4. 构建流式生成器：先发心跳再连 CoPaw，让前端立即收到响应
     async def event_generator():
+        copaw_response = None
         try:
+            # 立即发送 SSE 心跳注释，让前端马上收到响应头
+            # SSE 规范中以 ":" 开头的行是注释，客户端会忽略内容
+            yield b": heartbeat\n\n"
+
+            # 此时前端已收到 HTTP 200 + 首字节，用户可看到"思考中"
+            copaw_response = await copaw_client.chat_stream(
+                workspace.copaw_agent_id, copaw_request,
+            )
             async for chunk in copaw_response.aiter_bytes():
                 yield chunk
         except Exception as e:
             logger.error(f"SSE stream error: {e}")
             yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
         finally:
-            await copaw_response.aclose()
+            if copaw_response is not None:
+                await copaw_response.aclose()
             if wrote_dc_auth_file:
                 remove_dc_platform_authorization_file(
                     workspace.org_id,
                     workspace.id,
                 )
+            # 流结束后异步更新标题（不阻塞首次响应）
+            if not session.title:
+                try:
+                    first_input = body.input[0] if body.input else None
+                    if first_input:
+                        content = first_input.get("content", "")
+                        if isinstance(content, list):
+                            text_parts = [p.get("text", "") for p in content if p.get("type") == "text"]
+                            text = " ".join(text_parts)
+                        else:
+                            text = str(content)
+                        if text:
+                            session.title = text[:50]
+                            await db.commit()
+                except Exception:
+                    pass
 
     return StreamingResponse(
         event_generator(),
