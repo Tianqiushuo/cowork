@@ -8,6 +8,7 @@ import {
   AgentScopeRuntimeContentType,
   AgentScopeRuntimeRunStatus,
   type IAgentScopeRuntimeMessage,
+  type IContent,
 } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/types.js';
 import Images from '@agentscope-ai/chat/lib/DefaultCards/Images';
 import Videos from '@agentscope-ai/chat/lib/DefaultCards/Videos';
@@ -15,6 +16,39 @@ import Files from '@agentscope-ai/chat/lib/DefaultCards/Files';
 import Audios from '@agentscope-ai/chat/lib/DefaultCards/Audios';
 import { useChatAnywhereOptions } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Context/ChatAnywhereOptionsContext.js';
 import { parseEmbedProtocol } from './embedProtocol';
+
+/**
+ * SSE 可能把同一段助手正文拆成多条 TEXT（例如先出 [[iframe]] 再出 URL），
+ * 单条解析永远匹配不到 URL；合并后再走 [[iframe]] 协议。
+ */
+function mergeConsecutiveTextBlocks(content: IContent[]): IContent[] {
+  if (!content?.length) return content;
+  const out: IContent[] = [];
+  for (const item of content) {
+    if (item.type !== AgentScopeRuntimeContentType.TEXT) {
+      out.push(item);
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (prev && prev.type === AgentScopeRuntimeContentType.TEXT) {
+      const a = prev as IContent & { text?: string };
+      const b = item as IContent & { text?: string };
+      const inProgress =
+        item.status === AgentScopeRuntimeRunStatus.InProgress ||
+        prev.status === AgentScopeRuntimeRunStatus.InProgress;
+      out[out.length - 1] = {
+        ...prev,
+        text: `${a.text ?? ''}${b.text ?? ''}`,
+        status: inProgress
+          ? AgentScopeRuntimeRunStatus.InProgress
+          : prev.status,
+      } as IContent;
+    } else {
+      out.push({ ...item });
+    }
+  }
+  return out;
+}
 
 const IFRAME_SANDBOX =
   'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox';
@@ -99,9 +133,11 @@ export default React.memo(function Message({
 
   if (!data.content?.length) return null;
 
+  const mergedContent = mergeConsecutiveTextBlocks(data.content);
+
   return (
     <>
-      {data.content.map((item, index) => {
+      {mergedContent.map((item, index) => {
         switch (item.type) {
           case AgentScopeRuntimeContentType.TEXT:
             return (
