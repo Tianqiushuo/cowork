@@ -1,13 +1,25 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const chatEmbedMessage = path.resolve(
+  __dirname,
+  'src/lib/chat-embed-protocol/Message.tsx',
+);
 
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname, 'src'),
-    },
+    alias: [
+      {
+        find: /[/\\]node_modules[/\\]@agentscope-ai[/\\]chat[/\\]lib[/\\]AgentScopeRuntimeWebUI[/\\]core[/\\]AgentScopeRuntime[/\\]Response[/\\]Message\.js$/,
+        replacement: chatEmbedMessage,
+      },
+      { find: '@', replacement: path.resolve(__dirname, 'src') },
+    ],
   },
   server: {
     port: 5173,

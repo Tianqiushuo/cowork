@@ -22,6 +22,7 @@
     "dayjs": "^1.11.0",
     "i18next": "^24.2.0",
     "lucide-react": "^0.468.0",
+    "patch-package": "^8.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-dropzone": "^15.0.0",
@@ -29,8 +30,7 @@
     "react-markdown": "^9.0.0",
     "react-router-dom": "^7.1.0",
     "remark-gfm": "^4.0.0",
-    "zustand": "^5.0.0",
-    "patch-package": "^8.0.1"
+    "zustand": "^5.0.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.0",
