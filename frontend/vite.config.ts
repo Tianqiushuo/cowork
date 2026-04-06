@@ -12,6 +12,13 @@ const chatEmbedMessage = path.resolve(
 
 export default defineConfig({
   plugins: [react()],
+  /**
+   * 勿预打包 @agentscope-ai/chat：否则 Message.js 会被打进 .vite/deps/chunk，
+   * 不会走下方 alias，[[iframe]] 嵌入协议永远不生效。
+   */
+  optimizeDeps: {
+    exclude: ['@agentscope-ai/chat'],
+  },
   resolve: {
     alias: [
       {
