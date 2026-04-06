@@ -5,6 +5,9 @@ import { useAuthStore } from '@/stores/authStore';
 import { authApi } from '@/api/modules/auth';
 import { getIdtLoginTo } from '@/api/request';
 
+/** StrictMode 开发态会双挂载，ref 会重置；用模块变量保证只 assign 一次 */
+let idtBrowserRedirectScheduled = false;
+
 export default function AuthGuard() {
   const { isAuthenticated, user, setUser, setTokens, clearAuth } = useAuthStore();
   const [loading, setLoading] = useState(!user && isAuthenticated);
@@ -80,8 +83,16 @@ export default function AuthGuard() {
   }, [isAuthenticated, user, setUser, ssoBooting, tokenFromQuery]);
 
   useEffect(() => {
-    // getIdtLoginTo() 是后端接口路径，不应使用 <Navigate> 走前端路由，否则会在 SPA 内循环跳转
+    if (isAuthenticated) {
+      idtBrowserRedirectScheduled = false;
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    // getIdtLoginTo() 指向后端 API，不能用 <Navigate>（会走 SPA 路由 → * 回 / → 无限重定向）
     if (!storageReady || isAuthenticated || tokenFromQuery) return;
+    if (idtBrowserRedirectScheduled) return;
+    idtBrowserRedirectScheduled = true;
     window.location.assign(getIdtLoginTo());
   }, [storageReady, isAuthenticated, tokenFromQuery]);
 
