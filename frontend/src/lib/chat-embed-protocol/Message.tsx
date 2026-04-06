@@ -1,6 +1,6 @@
 /**
  * 替换 @agentscope-ai/chat 包内 AgentScopeRuntime/Response/Message.js（由 vite 别名指向）。
- * 在标准 TEXT → Markdown 行为上增加 {@link parseEmbedProtocol} 的嵌入段渲染。
+ * TEXT 块先按协议解析 {@link parseEmbedProtocol}；流式下可能有多条连续 TEXT（标记被拆成 [[ifr + ame]]），须拼接后再解析。
  */
 import React from 'react';
 import { Markdown } from '@agentscope-ai/chat';
@@ -99,67 +99,118 @@ export default React.memo(function Message({
 
   if (!data.content?.length) return null;
 
-  return (
-    <>
-      {data.content.map((item, index) => {
-        switch (item.type) {
-          case AgentScopeRuntimeContentType.TEXT:
-            return (
-              <TextWithEmbeds
-                key={index}
-                text={item.text ?? ''}
-                cursor={item.status === AgentScopeRuntimeRunStatus.InProgress}
-              />
-            );
-          case AgentScopeRuntimeContentType.REFUSAL:
-            return (
-              <Markdown raw key={index} content={item.refusal ?? ''} />
-            );
-          case AgentScopeRuntimeContentType.IMAGE:
-            return (
-              <Images
-                key={index}
-                data={[{ url: formatMediaURL(item.image_url) }]}
-              />
-            );
-          case AgentScopeRuntimeContentType.VIDEO:
-            return (
-              <Videos
-                key={index}
-                data={[
-                  {
-                    src: formatMediaURL(item.video_url) ?? '',
-                    poster: formatMediaURL(item.video_poster) ?? '',
-                  },
-                ]}
-              />
-            );
-          case AgentScopeRuntimeContentType.FILE:
-            return (
-              <Files
-                key={index}
-                data={[
-                  {
-                    url: formatMediaURL(item.file_url),
-                    name: item.file_name || item.fileName || item.file_id,
-                    size: item.file_size,
-                  },
-                ]}
-              />
-            );
-          case AgentScopeRuntimeContentType.AUDIO:
-            return (
-              <Audios
-                key={index}
-                data={[
-                  { src: formatMediaURL(item.audio_url || item.data) ?? '' },
-                ]}
-              />
-            );
-          default:
-            return <div key={index}>{JSON.stringify(item)}</div>;
-        }
-      })}
-    </>
-  );
+  const nodes: React.ReactNode[] = [];
+  let i = 0;
+  const content = data.content;
+
+  while (i < content.length) {
+    const item = content[i] as unknown as {
+      type: string;
+      text?: string;
+      status?: string;
+      refusal?: string;
+      image_url?: string;
+      video_url?: string;
+      video_poster?: string;
+      file_url?: string;
+      file_name?: string;
+      fileName?: string;
+      file_id?: string;
+      file_size?: number;
+      audio_url?: string;
+      data?: string;
+    };
+
+    if (item.type === AgentScopeRuntimeContentType.TEXT) {
+      const start = i;
+      const parts: string[] = [];
+      let cursor = false;
+      while (i < content.length) {
+        const t = content[i] as unknown as {
+          type: string;
+          text?: string;
+          status?: string;
+        };
+        if (t.type !== AgentScopeRuntimeContentType.TEXT) break;
+        parts.push(t.text ?? '');
+        if (t.status === AgentScopeRuntimeRunStatus.InProgress) cursor = true;
+        i += 1;
+      }
+      nodes.push(
+        <TextWithEmbeds
+          key={`text-${start}`}
+          text={parts.join('')}
+          cursor={cursor}
+        />,
+      );
+      continue;
+    }
+
+    const index = i;
+    switch (item.type) {
+      case AgentScopeRuntimeContentType.REFUSAL:
+        nodes.push(
+          <Markdown
+            raw
+            key={index}
+            content={item.refusal ?? ''}
+          />,
+        );
+        break;
+      case AgentScopeRuntimeContentType.IMAGE:
+        nodes.push(
+          <Images
+            key={index}
+            data={[{ url: formatMediaURL(item.image_url) }]}
+          />,
+        );
+        break;
+      case AgentScopeRuntimeContentType.VIDEO:
+        nodes.push(
+          <Videos
+            key={index}
+            data={[
+              {
+                src: formatMediaURL(item.video_url) ?? '',
+                poster: formatMediaURL(item.video_poster) ?? '',
+              },
+            ]}
+          />,
+        );
+        break;
+      case AgentScopeRuntimeContentType.FILE:
+        nodes.push(
+          <Files
+            key={index}
+            data={[
+              {
+                url: formatMediaURL(item.file_url),
+                name: item.file_name || item.fileName || item.file_id,
+                size: item.file_size,
+              },
+            ]}
+          />,
+        );
+        break;
+      case AgentScopeRuntimeContentType.AUDIO:
+        nodes.push(
+          <Audios
+            key={index}
+            data={[
+              {
+                src: formatMediaURL(item.audio_url || item.data) ?? '',
+              },
+            ]}
+          />,
+        );
+        break;
+      default:
+        nodes.push(
+          <div key={index}>{JSON.stringify(item)}</div>,
+        );
+    }
+    i += 1;
+  }
+
+  return <>{nodes}</>;
 });

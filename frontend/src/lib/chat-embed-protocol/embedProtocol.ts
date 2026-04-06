@@ -8,6 +8,9 @@
  * 4. 同一条消息可多次出现；按出现顺序依次解析。
  * 5. 可选尾标 `[[/iframe]]` 在解析前会被移除（仅占位/噪音，不参与 URL 截取）。
  * 6. 安全：仅当 URL 为 https 且 hostname === filebase.sundray.com 时产出可嵌入段；否则该次匹配整段回退为普通 Markdown 文本（原样显示）。
+ *
+ * 流式注意：SSE 可能产生多条相邻的 TEXT content（或把 `[[iframe]]` 拆到两次 delta）。
+ * 调用方应先把同一助手消息内**连续** TEXT 的 `text` 拼接成一串再调用本解析函数（见 Message.tsx）。
  */
 
 export type EmbedSegment =
