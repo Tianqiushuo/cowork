@@ -18,8 +18,8 @@ import { useChatAnywhereOptions } from '@agentscope-ai/chat/lib/AgentScopeRuntim
 import { parseEmbedProtocol } from './embedProtocol';
 
 /**
- * SSE 可能把同一段助手正文拆成多条 TEXT（例如先出 [[iframe]] 再出 URL），
- * 单条解析永远匹配不到 URL；合并后再走 [[iframe]] 协议。
+ * SSE 可能把同一段助手正文拆成多条 TEXT（例如先出 [[iframe: 再出 URL 与 ]]），
+ * 单条解析永远匹配不到完整块；合并后再走 [[iframe:...]] 协议（JSON 或 URL+height 兼容）。
  */
 function mergeConsecutiveTextBlocks(content: IContent[]): IContent[] {
   if (!content?.length) return content;
@@ -102,7 +102,9 @@ const TextWithEmbeds = React.memo(function TextWithEmbeds({
               src={s.src}
               style={{
                 width: '100%',
-                minHeight: 560,
+                ...(s.heightPx !== undefined
+                  ? { height: s.heightPx, minHeight: s.heightPx }
+                  : { minHeight: 560 }),
                 border: 'none',
                 display: 'block',
               }}
