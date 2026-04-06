@@ -55,7 +55,7 @@ class WorkspaceService:
         if not template:
             raise NotFoundException("模板不存在或已下线")
 
-        # 2. 查找现有 Workspace
+        # 2. 查找现有 Workspace（用 first() 兼容极端情况下的重复记录）
         ws_result = await self.db.execute(
             select(BusinessWorkspace).where(
                 BusinessWorkspace.user_id == user_id,
@@ -64,7 +64,7 @@ class WorkspaceService:
                 BusinessWorkspace.status == 'active'
             )
         )
-        existing_ws = ws_result.scalar_one_or_none()
+        existing_ws = ws_result.scalars().first()
 
         if existing_ws:
             return UseTemplateResponse(
