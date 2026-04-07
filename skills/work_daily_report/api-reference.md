@@ -1,0 +1,117 @@
+# API 与参数说明
+
+**调用方式**：业务与助手侧**必须**通过 **`tools.py` 中暴露的方法**（`build_add_plan_url` / `fetch_workday_reports` / `save_workday_report_result`）完成拼参、请求与返回解析。**禁止**使用 `curl`、`wget`、手写 `fetch`/HTTP 直连下文 URL 代替上述方法（助手侧不得输出 `curl` 命令让用户或自己代调接口）。
+
+下文 HTTP 说明**仅**供排查、联调与读 `tools.py` 源码时对照。
+
+基址与路径以 **`tools.py`** 中 `BASE`、`PATH_ADD_PLAN`、`PATH_WORK_DAY_DETAIL`、`PATH_EDIT_LOG` 为准（默认 `BASE=https://filebase.sundray.com`）。
+
+## 方法与 HTTP 对应关系
+
+| 用户意图 | `tools.py` 方法 | HTTP |
+|----------|-----------------|------|
+| 新增计划预填页（对话内展示表单） | `build_add_plan_url` | 无写接口；仅拼 `GET` 式 query 的落地 URL |
+| 查询日报列表 | `fetch_workday_reports` | `GET {BASE}/sf/api/report/WorkDayDetail` |
+| 更新日报总结 | `save_workday_report_result` | `POST {BASE}/sf/api/report/editLogDayDetail` |
+
+---
+
+## 1. 新增计划页（add-plan URL）
+
+- **URL**：`{BASE}/agent/add-plan`
+- **Query**（有值才拼接）：
+
+| 参数 | 含义 |
+|------|------|
+| Worktype | 由 `tools.py` 写入：**1** 客户、**2** 渠道、**9** 其他。有客户名 → **1**；无客户仅有渠道 → **2**；客户与渠道均未识别且工作方式为 1–3 → **1**；工作方式为 **4–7**（营销活动等）→ **9** 且**不**带客户/渠道 query。列表接口另可能出现 **3**，含义同客户，**仅列表展示**时与 **1** 一样显示为「客户」（见 [SKILL.md](SKILL.md)）。 |
+| CusOrChaName | 主对象名称；仅识别到客户或渠道时写入 |
+| ChaName | 陪同渠道（选填）；仅客户场景且识别到渠道名时写入 |
+| LogType | **1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。**客户/渠道**（且带了名称）时**仅允许 1–3**；**4–7** 仅与 **Worktype=9** 同用（`tools.py` 会校验并报错）。 |
+| LogDate | **计划日期**（选填）：`YYYY-MM-DD`，例如 `2026-04-03`。由 `build_add_plan_url` 的 `log_date` 传入，`tools.py` 校验格式与合法公历日后写入 query。 |
+| employeeNo | **工号**（选填）：能解析当前工作区 access JWT 时由 `build_add_plan_url` / `list_reports_query_params`（WorkDayDetail GET）自动写入 query，值为 JWT 的 **`user_code`**（`str`）。**禁止**从用户对话提取、**禁止**助手/用户向工具传工号或手改 URL 拼此键。无有效 token 或 payload 无 `user_code` 时不带此键。 |
+| WorkItem | 计划正文 |
+| Result | 工作总结（选填） |
+
+**未识别客户与渠道时**：若工作方式为 1–3，则 `Worktype=1`，**不**传 `CusOrChaName`、`ChaName`，用户在页内补全。若工作方式为 4–7，则 `Worktype=9`，名称在表单补全。助手侧**禁止**为凑参而猜测客户/渠道名。
+
+**用户仅笼统要「创建日报」**：仍应调用 `build_add_plan_url`；未识别工作方式时工具默认拜访，计划等可空，由表单补全。
+
+---
+
+## 2. 查询日报列表
+
+- **URL**：`{BASE}/sf/api/report/WorkDayDetail`
+- **Method**：GET
+- **Query**：与 add-plan 使用同一套 `derive_worktype_cus_cha`：**始终**带 `Worktype`；有主对象名时带 `CusOrChaName`。二者皆空时 **`Worktype=1`** 且无 `CusOrChaName`（以 `tools.py` 中 `list_reports_query_params` 为准）。能解析当前工作区 access JWT 且含 **`user_code`** 时**自动**带 **`employeeNo`**（工号字符串）；无有效 token 或缺 `user_code` 时不带。
+
+**常用返回字段**（实现/排错用）：`ID`、`LogDate`、`Worktype`、`CusOrCha`（编码）、`CusOrChaName`（主对象名称）、`ChaID`、`ChaName`（陪同渠道名，可为 `null` / 空）、`LogType`、`WorkItem`、`Result`、`LogItenType`、`PlanType`（若有）。与 add-plan 一致：`Worktype` **1/3**→客户主名称在 `CusOrChaName`；**2**→渠道主名称在 `CusOrChaName`；客户拜访场景下**陪同渠道**可能在 `ChaName`（无则勿杜撰）。
+
+**`LogDate`**：常见为含时分秒的字符串（如 `2026-04-03 00:00:00`）。对用户展示时一般**截到日期**（`YYYY-MM-DD`），见 [SKILL.md](SKILL.md) 跟进列表说明。
+
+**响应体信封**（列表与更新常见）：顶层可有 **`Code`**、**`Message`**、**`Data`**。助手解析时：HTTP **2xx** 且 body 可解析后，若存在 **`Code`**，宜以 **`Code == 0`** 为业务成功再解读 `Data`/`Message`；非 0 对用户只转述「失败及原因」（勿展示 `Code` 字面）。`tools.py` 当前不因 `Code≠0` 改 HTTP 行为，故 **SKILL 要求助手侧做业务成功判断**；若联调确认接口从不返回 `Code`，可仅以 2xx 为准。
+
+**`LogItenType`（总结状态）**：**`1`** = 已完成（已总结）；**`0`**、空字符串、缺省、null 均视为**未完成**（未总结）。解析时：仅当值为 **`"1"`** 时判为已总结，其余按未总结。
+
+**`LogType`（列表里常有，对用户勿露字段名）**：**1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。
+
+**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、总结状态等），**禁止**把 `LogDate`、`LogType`、`LogItenType`、`log_item_type`、`Code`、`Result`、`report_id` 等接口或工具字段名、以及 **`Code: 0`** 这类返回码字面量写给用户；总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
+
+---
+
+## 3. 更新日报信息
+
+- **URL**：`{BASE}/sf/api/report/editLogDayDetail`
+- **Method**：POST
+- **Content-Type**：`application/json`
+
+| 字段 | 说明 |
+|------|------|
+| ID | 日报 ID |
+| Result | 工作总结 |
+| LogItenType | **`1`** 已总结/已完成；**`0`**、空、缺省、null 均按未总结/未完成（一般传字符串 `"0"` / `"1"`） |
+| employeeNo | **工号**（选填）：能解析 JWT 且含 `user_code` 时由 `save_workday_report_raw` 自动写入（字符串）。**禁止**从用户对话提取或手改请求体。无有效 token 或缺 `user_code` 时不带。 |
+
+**响应**：成功时常为顶层 **`Code`: 0** 与 **`Message`**；与列表接口相同，助手宜按 **`Code == 0`** 判业务成功后再对用户下结论（勿向用户复述 `Code`）。
+
+---
+
+## 4. 数字同事对话中的表单展示（协议行）
+
+助手最终消息须**原样**包含 `build_add_plan_url` 返回的 **`embed_block`**（换行如实）。其文本结构为：一行平台固定解析标记、下一行仅为完整 add-plan URL（见 `tools.py` 中 `platform_embed_block`）。
+
+**对用户说明**：勿在话术里出现「iframe」字样；可称「下方表单」「预填页」。
+
+仅该域名的 https 链接会在客户端中展示为可填写的计划表单。
+
+---
+
+## 5. 鉴权环境变量与授权文件
+
+与 **`token_api_test`** 一致：平台 JWT 来自 **Web 对话** 或 **企微 im-auth** 下发到工作区根的 **`.dc_platform_authorization`**（单行，一般为 `Bearer <jwt>`）。`tools.py` 读取顺序如下：
+
+| 优先级 | 来源 | 说明 |
+|--------|------|------|
+| 1 | `WORK_DAILY_REPORT_AUTHORIZATION` | 环境变量直接给整条 Authorization，适合本机脚本联调。 |
+| 2 | `WORK_DAILY_REPORT_AUTH_FILE` | 指向授权文件的**路径**（绝对或相对**进程 CWD**），文件内容同上单行；显式设置后**仅读该路径**，不再向上查找。 |
+| 3 | `.dc_platform_authorization` | 自 **`os.getcwd()`** 起向**父目录逐级**查找第一个存在的同名文件；便于在仓库子目录跑 CLI 而文件落在仓库/工作区上级目录。 |
+
+`fetch_workday_reports` / `save_workday_report_result` 常还需 `WORK_DAILY_REPORT_COOKIE`。
+
+未配置有效 token 时，`build_add_plan_url` 仍可用，但 URL/请求中可能**不带** `employeeNo`；查询/更新可能返回 401。
+
+---
+
+## 6. 本机调试（无 CLI）
+
+本模块不再提供 `python tools.py` 子命令。联调时在技能目录下用 Python **import** 同源函数即可（配好 `WORK_DAILY_REPORT_*` 与 Cookie），**禁止**手写 `curl` 直连接口。
+
+```python
+# 示例：在 skills/work_daily_report 目录、已配置环境变量后
+import tools
+
+print(tools.create_plan_url(customer_name="招商证券", log_type="拜访", work_item="上门沟通"))
+print(tools.fetch_workday_reports_raw(customer_name="招商证券"))
+print(tools.save_workday_report_raw("<UUID>", "今日已确认下周提方案", "0"))
+```
+
+嵌入块示例：`print(tools.platform_embed_block(tools.create_plan_url(...), height_px=700))`。
