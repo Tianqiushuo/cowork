@@ -3,7 +3,7 @@
 新增计划预填 URL、日报列表查询、日报总结更新。基址与路径以本文件常量为准。
 
 Skill 约定：助手侧查列表/更新须调用本模块暴露的方法，禁止改用 curl 等绕过本实现。
-employeeNo 仅由本模块从 JWT 的 user_code 写入，禁止从用户对话提取或拼入请求。
+EmployeeNo 仅由本模块从 JWT 的 user_code 写入，禁止从用户对话提取或拼入请求。
 向用户说明时不要使用「iframe」字样；使用 build_add_plan_url 返回的 embed_block 原样发出即可。
 """
 
@@ -118,7 +118,7 @@ def _decode_workspace_token_user_info() -> Any | None:
 
 
 def _employee_no_str_from_workspace_token() -> Optional[str]:
-    """当前会话 JWT 的 user_code 转字符串，供 query/body 的 employeeNo；不可解析或空串则 None。"""
+    """当前会话 JWT 的 user_code 转字符串，供 query/body 的 EmployeeNo；不可解析或空串则 None。"""
     code = _decode_workspace_token_user_info()
     if code is None:
         return None
@@ -231,11 +231,11 @@ def build_add_plan_params(
 
 
 def _attach_employee_no_to_add_plan_params(params: dict[str, str]) -> dict[str, str]:
-    """从当前工作区 access JWT 取 user_code（工号），写入 query 键 employeeNo（字符串）；无则原样返回。"""
+    """从当前工作区 access JWT 取 user_code（工号），写入 query 键 EmployeeNo（字符串）；无则原样返回。"""
     out = dict(params)
     eno = _employee_no_str_from_workspace_token()
     if eno is not None:
-        out["employeeNo"] = eno
+        out["EmployeeNo"] = eno
     return out
 
 
@@ -265,7 +265,7 @@ def platform_embed_block(
 ) -> str:
     """拼平台解析所需的嵌入协议；内容含 [[...]] 仅为协议，勿向用户口头称为 iframe。
 
-    块内为紧凑 JSON：{"src":"https://...","height":700}；height 省略或 None 则不写入键。
+    块内为紧凑 JSON：{"src":"https://...","height":596}；height 省略或 None 则不写入键。
     前端亦兼容旧式「URL height: Npx」。
     """
     lines = []
@@ -292,24 +292,24 @@ def _request_headers() -> dict[str, str]:
 
 
 def list_reports_query_params(
-    customer_name: Optional[str] = None, channel_name: Optional[str] = None
+    cus_or_cha_name: Optional[str] = None,
 ) -> dict[str, str]:
-    worktype, cus_or_cha, _ = derive_worktype_cus_cha(customer_name, channel_name)
-    p: dict[str, str] = {"Worktype": worktype}
-    if cus_or_cha:
-        p["CusOrChaName"] = cus_or_cha
+    """WorkDayDetail GET：固定 Worktype=1；有主对象名时写入 query 键 CusOrChaName。"""
+    p: dict[str, str] = {"Worktype": "1"}
+    name = _norm(cus_or_cha_name)
+    if name:
+        p["CusOrChaName"] = name
     eno = _employee_no_str_from_workspace_token()
     if eno is not None:
-        p["employeeNo"] = eno
+        p["EmployeeNo"] = eno
     return p
 
 
 def fetch_workday_reports_raw(
-    customer_name: Optional[str] = None,
-    channel_name: Optional[str] = None,
+    cus_or_cha_name: Optional[str] = None,
     timeout: int = 30,
 ) -> dict[str, Any]:
-    params = list_reports_query_params(customer_name, channel_name)
+    params = list_reports_query_params(cus_or_cha_name)
     q = urllib.parse.urlencode(params, encoding="utf-8")
     url = f"{BASE}{PATH_WORK_DAY_DETAIL}"
     if q:
@@ -338,7 +338,7 @@ def save_workday_report_raw(
     }
     eno = _employee_no_str_from_workspace_token()
     if eno is not None:
-        body["employeeNo"] = eno
+        body["EmployeeNo"] = eno
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     headers = {**_request_headers(), "Content-Type": "application/json"}
     url = f"{BASE}{PATH_EDIT_LOG}"
@@ -360,7 +360,7 @@ def save_workday_report_raw(
         "未说工作方式时默认 log_type=拜访。log_type：客户/渠道仅 拜访|公关|电话(1–3)；"
         "营销活动|文档|内部|其他事项(4–7)仅与「其他」类对象同用，有客户/渠道名时勿传 4–7。"
         "可选 log_date：计划日期，格式 YYYY-MM-DD（如 2026-04-03），写入 query 的 LogDate。"
-        "employeeNo 仅由当前会话 JWT 的 user_code（工号）自动写入 query；勿向本工具传入工号，勿从用户对话提取或手改 URL。"
+        "EmployeeNo 仅由当前会话 JWT 的 user_code（工号）自动写入 query；勿向本工具传入工号，勿从用户对话提取或手改 URL。"
         "返回 embed_block 须原样拼进助手消息；不要因缺字段就先追问不调用。详见 api-reference.md / SKILL 枚举。"
     )
 )
@@ -371,7 +371,7 @@ def build_add_plan_url(
     work_item: str = "",
     result: str = "",
     log_date: str = "",
-    iframe_height_px: int | None = 700,
+    iframe_height_px: int | None = 596,
 ) -> dict[str, Any]:
     params = build_add_plan_params(
         customer_name=customer_name or None,
@@ -398,9 +398,10 @@ def build_add_plan_url(
 
 @skill.tool(
     description=(
-        "工作日报-查询列表：GET WorkDayDetail。可选 customer_name / channel_name 缩小范围；"
-        "能解析当前会话 JWT 时自动带 query employeeNo（user_code）；勿从用户对话提取工号。"
-        "未传时 Worktype=1 且不带 CusOrChaName（与创建日报默认一致，具体以接口行为为准）。"
+        "工作日报-查询列表：GET WorkDayDetail。可选 cus_or_cha_name：主对象名称，写入 query 键 CusOrChaName；"
+        "未传或空则仅 Worktype=1，不带 CusOrChaName（与创建日报默认一致，具体以接口行为为准）。"
+        "能解析当前会话 JWT 时自动带 query EmployeeNo（user_code）；勿从用户对话提取工号。"
+        "用户点名某客户/渠道时须传入 cus_or_cha_name；接口 Data 可能仍含多条，助手展示前须按用户关键词与主名称子串匹配后再输出表格，勿把无关行标成「XX 相关」（详见 SKILL 跟进流程）。"
         "列表项：1 已总结/已完成；0、null、缺省均为未总结/未完成（未完成即未总结）。"
         "需登录时请设置 WORK_DAILY_REPORT_COOKIE；Authorization 可用 "
         "WORK_DAILY_REPORT_AUTHORIZATION，或在 Web 对话中依赖工作区 "
@@ -408,19 +409,15 @@ def build_add_plan_url(
     )
 )
 def fetch_workday_reports(
-    customer_name: str = "",
-    channel_name: str = "",
+    cus_or_cha_name: str = "",
 ) -> dict[str, Any]:
-    return fetch_workday_reports_raw(
-        customer_name=customer_name or None,
-        channel_name=channel_name or None,
-    )
+    return fetch_workday_reports_raw(cus_or_cha_name=cus_or_cha_name or None)
 
 
 @skill.tool(
     description=(
         "工作日报-更新总结：POST editLogDayDetail。仅在用户已明确日报 ID 后调用。"
-        "能解析当前会话 JWT 时 JSON 体自动带 employeeNo（user_code）；勿从用户对话提取工号。"
+        "能解析当前会话 JWT 时 JSON 体自动带 EmployeeNo（user_code）；勿从用户对话提取工号。"
         "report_id 为列表项 ID；result 为工作总结正文；log_item_type 对应接口 LogItenType：1 已总结/已完成，0 与空为未总结/未完成；默认 0。"
         "向用户反馈时勿展示 log_item_type、Code、接口字段名或返回码字面量，只用中文说明结果与 SKILL 要求的确认块。"
     )

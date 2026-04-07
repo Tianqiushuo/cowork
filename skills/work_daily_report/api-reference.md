@@ -28,7 +28,7 @@
 | ChaName | 陪同渠道（选填）；仅客户场景且识别到渠道名时写入 |
 | LogType | **1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。**客户/渠道**（且带了名称）时**仅允许 1–3**；**4–7** 仅与 **Worktype=9** 同用（`tools.py` 会校验并报错）。 |
 | LogDate | **计划日期**（选填）：`YYYY-MM-DD`，例如 `2026-04-03`。由 `build_add_plan_url` 的 `log_date` 传入，`tools.py` 校验格式与合法公历日后写入 query。 |
-| employeeNo | **工号**（选填）：能解析当前工作区 access JWT 时由 `build_add_plan_url` / `list_reports_query_params`（WorkDayDetail GET）自动写入 query，值为 JWT 的 **`user_code`**（`str`）。**禁止**从用户对话提取、**禁止**助手/用户向工具传工号或手改 URL 拼此键。无有效 token 或 payload 无 `user_code` 时不带此键。 |
+| EmployeeNo | **工号**（选填）：能解析当前工作区 access JWT 时由 `build_add_plan_url` / `list_reports_query_params`（WorkDayDetail GET）自动写入 query，值为 JWT 的 **`user_code`**（`str`）。**禁止**从用户对话提取、**禁止**助手/用户向工具传工号或手改 URL 拼此键。无有效 token 或 payload 无 `user_code` 时不带此键。 |
 | WorkItem | 计划正文 |
 | Result | 工作总结（选填） |
 
@@ -42,9 +42,11 @@
 
 - **URL**：`{BASE}/sf/api/report/WorkDayDetail`
 - **Method**：GET
-- **Query**：与 add-plan 使用同一套 `derive_worktype_cus_cha`：**始终**带 `Worktype`；有主对象名时带 `CusOrChaName`。二者皆空时 **`Worktype=1`** 且无 `CusOrChaName`（以 `tools.py` 中 `list_reports_query_params` 为准）。能解析当前工作区 access JWT 且含 **`user_code`** 时**自动**带 **`employeeNo`**（工号字符串）；无有效 token 或缺 `user_code` 时不带。
+- **Query**（以 `tools.py` 中 `list_reports_query_params` 为准）：**始终**带 **`Worktype=1`**；若 `fetch_workday_reports` 传入非空的 **`cus_or_cha_name`**，则再带 **`CusOrChaName`**（主对象名称）。**不再**通过 `customer_name` / `channel_name` 推导 `Worktype=2`；列表收窄仅依赖上述 `CusOrChaName`。能解析当前工作区 access JWT 且含 **`user_code`** 时**自动**带 **`EmployeeNo`**（工号字符串）；无有效 token 或缺 `user_code` 时不带。
 
 **常用返回字段**（实现/排错用）：`ID`、`LogDate`、`Worktype`、`CusOrCha`（编码）、`CusOrChaName`（主对象名称）、`ChaID`、`ChaName`（陪同渠道名，可为 `null` / 空）、`LogType`、`WorkItem`、`Result`、`LogItenType`、`PlanType`（若有）。与 add-plan 一致：`Worktype` **1/3**→客户主名称在 `CusOrChaName`；**2**→渠道主名称在 `CusOrChaName`；客户拜访场景下**陪同渠道**可能在 `ChaName`（无则勿杜撰）。
+
+**展示与接口差异**：即使用户关键词已写入 GET 的 `CusOrChaName`，`WorkDayDetail` 仍可能返回多于该主体的行。助手须在展示前按 [SKILL.md](SKILL.md)「点名后的展示筛选」用用户关键词与每行 **`CusOrChaName`** 做子串匹配，勿将无关行与用户话术中的「XX 的日报」混为一谈。
 
 **`LogDate`**：常见为含时分秒的字符串（如 `2026-04-03 00:00:00`）。对用户展示时一般**截到日期**（`YYYY-MM-DD`），见 [SKILL.md](SKILL.md) 跟进列表说明。
 
@@ -54,7 +56,7 @@
 
 **`LogType`（列表里常有，对用户勿露字段名）**：**1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。
 
-**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、总结状态等），**禁止**把 `LogDate`、`LogType`、`LogItenType`、`log_item_type`、`Code`、`Result`、`report_id` 等接口或工具字段名、以及 **`Code: 0`** 这类返回码字面量写给用户；总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
+**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、总结状态等）。**兜底**：响应 JSON 中**任意英文键名**（含未来新增字段）、**`键=值` / `键: 值` 括注**、整段 JSON 原文，均**不得**出现在用户可见正文。常见键如 `LogDate`、`LogType`、`LogItenType`、`WorkItem`、`CusOrChaName`、`PlanType`、`Message` 等，**凡属此类技术键一律同禁**（未在文档出现的键名也包含在内）。工作方式格内**只写中文**（如「拜访」），勿写「拜访 (LogType=1)」。总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
 
 ---
 
@@ -69,7 +71,7 @@
 | ID | 日报 ID |
 | Result | 工作总结 |
 | LogItenType | **`1`** 已总结/已完成；**`0`**、空、缺省、null 均按未总结/未完成（一般传字符串 `"0"` / `"1"`） |
-| employeeNo | **工号**（选填）：能解析 JWT 且含 `user_code` 时由 `save_workday_report_raw` 自动写入（字符串）。**禁止**从用户对话提取或手改请求体。无有效 token 或缺 `user_code` 时不带。 |
+| EmployeeNo | **工号**（选填）：能解析 JWT 且含 `user_code` 时由 `save_workday_report_raw` 自动写入（字符串）。**禁止**从用户对话提取或手改请求体。无有效 token 或缺 `user_code` 时不带。 |
 
 **响应**：成功时常为顶层 **`Code`: 0** 与 **`Message`**；与列表接口相同，助手宜按 **`Code == 0`** 判业务成功后再对用户下结论（勿向用户复述 `Code`）。
 
@@ -97,7 +99,7 @@
 
 `fetch_workday_reports` / `save_workday_report_result` 常还需 `WORK_DAILY_REPORT_COOKIE`。
 
-未配置有效 token 时，`build_add_plan_url` 仍可用，但 URL/请求中可能**不带** `employeeNo`；查询/更新可能返回 401。
+未配置有效 token 时，`build_add_plan_url` 仍可用，但 URL/请求中可能**不带** `EmployeeNo`；查询/更新可能返回 401。
 
 ---
 
@@ -110,8 +112,8 @@
 import tools
 
 print(tools.create_plan_url(customer_name="招商证券", log_type="拜访", work_item="上门沟通"))
-print(tools.fetch_workday_reports_raw(customer_name="招商证券"))
+print(tools.fetch_workday_reports_raw(cus_or_cha_name="招商证券"))
 print(tools.save_workday_report_raw("<UUID>", "今日已确认下周提方案", "0"))
 ```
 
-嵌入块示例：`print(tools.platform_embed_block(tools.create_plan_url(...), height_px=700))`。
+嵌入块示例：`print(tools.platform_embed_block(tools.create_plan_url(...), height_px=596))`。
