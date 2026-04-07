@@ -2,21 +2,22 @@
  * 对话正文嵌入协议（与助手 / skills 约定，供 Message 渲染使用）
  *
  * 规则摘要：
- * 1. 起始标记：字面量 [[iframe]]（大小写敏感）。
- * 2. 标记后可有任意空白（含换行），随后是第一个嵌入 URL：自 https:// 起至下一个空白或行尾。
- * 3. 允许与标记同一行：`[[iframe]] https://example.com/path?a=1`
+ * 1. 单段标记：`[[iframe:` … `]]`（`iframe` 小写，大小写敏感）。
+ * 2. 块内支持两种形式（优先前者）：
+ *    - **JSON**：`[[iframe:{"src":"https://...","height":700}]]`（`height` 可选；可为数字或 "700"/"700px" 字符串；空字符串视为未写）。
+ *    - **兼容旧式**：`https://...` 与可选 `height: 700px`，顺序不限（见下方 legacy 规则）。
+ * 3. JSON 须为合法 UTF-8；键名 `src`、`height`（小写）。模型误用中文弯引号时尝试归一成 `"` 再 parse。
  * 4. 同一条消息可多次出现；按出现顺序依次解析。
- * 5. 可选尾标 `[[/iframe]]` 在解析前会被移除（仅占位/噪音，不参与 URL 截取）。
- * 6. 安全：仅当 URL 为 https 且 hostname === filebase.sundray.com 时产出可嵌入段；否则该次匹配整段回退为普通 Markdown 文本（原样显示）。
- * 7. 容错：模型常在 `?` 或 `&` 后插入换行，会把查询串拆断；解析前在标记后的片段上压行再取 URL，并用最小原始长度对齐消费位置。
+ * 5. 可选尾标 `[[/iframe]]` 在解析前会被移除（仅占位/噪音）。
+ * 6. 安全：仅当 src URL 为 https 且 hostname === filebase.sundray.com 时产出可嵌入段；否则该段整段回退为普通 Markdown 文本。
+ * 7. 容错：模型可能在 `?` / `&` 后插入换行；对解析出的 URL 做压行。
  */
 
 export type EmbedSegment =
   | { kind: 'markdown'; text: string }
-  | { kind: 'embed'; src: string };
+  | { kind: 'embed'; src: string; heightPx?: number };
 
-const MARKER = /\[\[iframe\]\]/g;
-const URL_AFTER = /^\s*(https:\/\/[^\s\n]+)/;
+const BLOCK_OPEN = '[[iframe:';
 
 /** 协议允许内嵌的白名单主机（与业务表单域一致） */
 export const EMBED_ALLOWED_HOST = 'filebase.sundray.com';
@@ -30,29 +31,110 @@ export function isEmbeddableFilebaseUrl(url: string): boolean {
   }
 }
 
-/** 去掉 ? / & 后面因换行导致的 URL 断行，便于正则一次性匹配完整 query */
+/** 去掉 ? / & 后面因换行导致的 URL 断行 */
 function collapseQueryLineBreaks(s: string): string {
   return s.replace(/([?&])[\r\n\t ]+/g, '$1');
 }
 
+const IFRAME_HEIGHT_DIRECTIVE =
+  /\bheight:\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*;?\s*/gi;
+
+const IFRAME_HEIGHT_MIN = 100;
+const IFRAME_HEIGHT_MAX = 16000;
+
+function clampIframeHeightPx(v: number): number {
+  return Math.min(
+    IFRAME_HEIGHT_MAX,
+    Math.max(IFRAME_HEIGHT_MIN, Math.round(v)),
+  );
+}
+
+/** 模型偶发中文弯引号、全角冒号，归一后再 JSON.parse */
+function normalizeJsonLikeQuotes(s: string): string {
+  return s
+    .replace(/\u201c/g, '"')
+    .replace(/\u201d/g, '"')
+    .replace(/\uff1a/g, ':');
+}
+
 /**
- * 在原始「标记后」子串上，用压行后的前缀匹配 URL；返回 URL 与在原始子串中应消费的字节数。
+ * 块内以 `{` 开头时尝试 JSON；成功则返回 src / height，失败返回 null 走 legacy。
  */
-function matchIframeUrlAfterMarker(afterRaw: string): {
-  url: string;
-  rawConsumed: number;
+function tryParseIframeJson(inner: string): {
+  urlPart: string;
+  heightPx?: number;
 } | null {
-  const collapsed = collapseQueryLineBreaks(afterRaw);
-  const urlMatch = collapsed.match(URL_AFTER);
-  if (!urlMatch) return null;
-  const url = urlMatch[1];
-  const fullCollapsedMatch = urlMatch[0];
-  for (let n = 1; n <= afterRaw.length; n++) {
-    if (collapseQueryLineBreaks(afterRaw.slice(0, n)) === fullCollapsedMatch) {
-      return { url, rawConsumed: n };
+  const t = inner.trim();
+  if (!t.startsWith('{')) return null;
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(normalizeJsonLikeQuotes(t)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== 'object') return null;
+  const srcRaw = o.src;
+  if (typeof srcRaw !== 'string' || !srcRaw.trim()) return null;
+  const urlPart = collapseQueryLineBreaks(srcRaw.trim());
+  let heightPx: number | undefined;
+  const h = o.height;
+  if (h === '' || h === null || h === undefined) {
+    /* omit */
+  } else if (typeof h === 'number' && Number.isFinite(h) && h > 0) {
+    heightPx = clampIframeHeightPx(h);
+  } else if (typeof h === 'string' && h.trim()) {
+    const tm = h.trim().match(/^(\d+(?:\.\d+)?)\s*(?:px)?$/i);
+    if (tm) {
+      const v = parseFloat(tm[1]);
+      if (Number.isFinite(v) && v > 0) heightPx = clampIframeHeightPx(v);
     }
   }
-  return null;
+  return { urlPart, heightPx };
+}
+
+/** 旧式：URL 与 height: Npx 混排，去掉 height 指令后剩余为 URL */
+function parseIframeBlockInnerLegacy(inner: string): {
+  urlPart: string;
+  heightPx?: number;
+} {
+  const collapsed = collapseQueryLineBreaks(inner.trim());
+  const heightRe = new RegExp(
+    IFRAME_HEIGHT_DIRECTIVE.source,
+    IFRAME_HEIGHT_DIRECTIVE.flags,
+  );
+  let heightPx: number | undefined;
+  let m: RegExpExecArray | null;
+  while ((m = heightRe.exec(collapsed)) !== null) {
+    const v = parseFloat(m[1]);
+    if (Number.isFinite(v) && v > 0) {
+      heightPx = clampIframeHeightPx(v);
+    }
+  }
+  const stripRe = new RegExp(
+    IFRAME_HEIGHT_DIRECTIVE.source,
+    IFRAME_HEIGHT_DIRECTIVE.flags,
+  );
+  const urlPart = collapsed
+    .replace(stripRe, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { urlPart, heightPx };
+}
+
+function findNextIframeBlock(
+  text: string,
+  from: number,
+): { start: number; end: number; innerRaw: string } | null {
+  const start = text.indexOf(BLOCK_OPEN, from);
+  if (start === -1) return null;
+  const innerBegin = start + BLOCK_OPEN.length;
+  const close = text.indexOf(']]', innerBegin);
+  if (close === -1) return null;
+  return {
+    start,
+    end: close + 2,
+    innerRaw: text.slice(innerBegin, close),
+  };
 }
 
 /**
@@ -62,39 +144,34 @@ export function parseEmbedProtocol(raw: string): EmbedSegment[] {
   const text = raw.replace(/\[\[\/iframe\]\]/g, '');
   const out: EmbedSegment[] = [];
   let lastIndex = 0;
-  let m: RegExpExecArray | null;
 
-  const re = new RegExp(MARKER.source, 'g');
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > lastIndex) {
+  while (true) {
+    const block = findNextIframeBlock(text, lastIndex);
+    if (!block) {
+      if (lastIndex < text.length) {
+        out.push({ kind: 'markdown', text: text.slice(lastIndex) });
+      }
+      break;
+    }
+    if (block.start > lastIndex) {
+      out.push({ kind: 'markdown', text: text.slice(lastIndex, block.start) });
+    }
+    const jsonParsed = tryParseIframeJson(block.innerRaw);
+    const { urlPart, heightPx } =
+      jsonParsed ?? parseIframeBlockInnerLegacy(block.innerRaw);
+    if (isEmbeddableFilebaseUrl(urlPart)) {
       out.push({
-        kind: 'markdown',
-        text: text.slice(lastIndex, m.index),
+        kind: 'embed',
+        src: urlPart.trim(),
+        ...(heightPx !== undefined ? { heightPx } : {}),
       });
-    }
-    const afterRaw = text.slice(m.index + m[0].length);
-    const matched = matchIframeUrlAfterMarker(afterRaw);
-    if (!matched) {
-      out.push({ kind: 'markdown', text: m[0] });
-      lastIndex = m.index + m[0].length;
-      re.lastIndex = lastIndex;
-      continue;
-    }
-    const { url, rawConsumed } = matched;
-    const totalConsumed = m[0].length + rawConsumed;
-    if (isEmbeddableFilebaseUrl(url)) {
-      out.push({ kind: 'embed', src: url.trim() });
     } else {
       out.push({
         kind: 'markdown',
-        text: text.slice(m.index, m.index + totalConsumed),
+        text: text.slice(block.start, block.end),
       });
     }
-    lastIndex = m.index + totalConsumed;
-    re.lastIndex = lastIndex;
-  }
-  if (lastIndex < text.length) {
-    out.push({ kind: 'markdown', text: text.slice(lastIndex) });
+    lastIndex = block.end;
   }
   return out;
 }
