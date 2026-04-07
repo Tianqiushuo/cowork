@@ -46,7 +46,12 @@ class IdentityService:
 
     def _issue_tokens(self, user: User) -> TokenResponse:
         """签发 JWT tokens"""
-        subject = {"user_id": user.id, "org_id": user.org_id, "role": user.role}
+        subject = {
+            "user_id": user.id,
+            "org_id": user.org_id,
+            "role": user.role,
+            "user_code": user.user_code,
+        }
         return TokenResponse(
             access_token=create_access_token(subject),
             refresh_token=create_refresh_token(subject),

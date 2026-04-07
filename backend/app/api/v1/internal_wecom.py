@@ -175,6 +175,7 @@ async def wecom_im_auth(
                 "user_id": user.id,
                 "org_id": user.org_id,
                 "role": role_val,
+                "user_code": user.user_code,
             },
         )
         auth_header = f"Bearer {token}"
@@ -218,6 +219,7 @@ async def wecom_im_auth(
             "user_id": user.id,
             "org_id": user.org_id,
             "role": role_val,
+            "user_code": user.user_code,
         },
     )
     auth_header = f"Bearer {token}"
