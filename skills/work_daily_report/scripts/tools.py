@@ -41,10 +41,10 @@ PATH_WORK_DAY_DETAIL = "/sf/api/report/WorkDayDetail"
 PATH_EDIT_LOG = "/sf/api/report/editLogDayDetail"
 
 ENV_AUTH_HEADER = "WORK_DAILY_REPORT_AUTHORIZATION"
-# 显式指定平台授权文件路径（绝对或相对当前进程 CWD），便于 CLI / 本机联调；与 token_api_test 读同一内容
+# 显式指定平台授权文件路径（绝对或相对当前进程 CWD），便于 CLI / 本机联调
 ENV_AUTH_FILE = "WORK_DAILY_REPORT_AUTH_FILE"
 ENV_COOKIE = "WORK_DAILY_REPORT_COOKIE"
-# 与 backend dc_platform_auth_file / 定时任务技能一致：工作区根目录单行 Authorization
+# 工作区根目录单行 Authorization（平台下发）
 DC_PLATFORM_AUTH_BASENAME = ".dc_platform_authorization"
 
 _cowork_jwt_mod: Any = None
@@ -69,9 +69,8 @@ def _cowork_jwt():
 def _dc_platform_auth_file_path() -> Optional[Path]:
     """定位 ``.dc_platform_authorization``：显式路径优先，否则从 CWD 逐级向父目录查找。
 
-    与 token_api_test 一致依赖平台下发的单行 ``Bearer <jwt>``；Web 对话或企微 im-auth
-    后文件通常在工作区根，CoPaw 执行技能时 CWD 即为该目录。本地从子目录跑 CLI 时
-    向上查找可减少「必须 cd 到工作区根」的摩擦。
+    依赖平台下发的单行 ``Bearer <jwt>``；Web 对话或企微 im-auth 后文件通常在工作区根，
+    执行技能时 CWD 常为该目录。本地从子目录跑 CLI 时向上查找可减少「必须 cd 到工作区根」的摩擦。
     """
     explicit = os.environ.get(ENV_AUTH_FILE, "").strip()
     if explicit:
@@ -154,12 +153,32 @@ def normalize_plan_log_date(value: Optional[str]) -> Optional[str]:
     return raw
 
 
-def derive_worktype_cus_cha(
-    customer_name: Optional[str], channel_name: Optional[str]
-) -> tuple[str, Optional[str], Optional[str]]:
-    """推导 Worktype 与主对象名（仅 1/2 + 无名时 1）。
+def _parse_object_worktype(label: Optional[str]) -> Optional[str]:
+    """拜访对象 Worktype：1 客户、2 渠道、9 其他。空则 None。"""
+    raw = _norm(label)
+    if not raw:
+        return None
+    if raw in ("1", "客户"):
+        return "1"
+    if raw in ("2", "渠道"):
+        return "2"
+    if raw in ("9", "其他"):
+        return "9"
+    raise ValueError(
+        "拜访对象 object_worktype 须为 1|客户、2|渠道、9|其他，现为 {!r}".format(raw)
+    )
 
-    Worktype=9 由 build_add_plan_params 在工作方式为 LogType 4–7 时强制写入，不在此函数返回。
+
+def derive_worktype_cus_cha(
+    customer_name: Optional[str],
+    channel_name: Optional[str],
+    object_worktype: Optional[str] = None,
+) -> tuple[str, Optional[str], Optional[str]]:
+    """推导 Worktype 与主对象名。
+
+    有客户名 → 1；仅有渠道名 → 2；均无名称时：object_worktype 有值则采用（1/2/9），否则默认 1。
+
+    Worktype=9 且 LogType 1–3 的校验在 build_add_plan_params；LogType 4–7 时强制 Worktype=9。
     """
     c = _norm(customer_name)
     ch = _norm(channel_name)
@@ -167,11 +186,14 @@ def derive_worktype_cus_cha(
         return "1", c, ch if ch else None
     if ch:
         return "2", ch, None
+    ow = _parse_object_worktype(object_worktype)
+    if ow is not None:
+        return ow, None, None
     return "1", None, None
 
 
 def log_type_from_label(label: str) -> str:
-    """LogType 1–7，见 api-reference / SKILL 枚举。"""
+    """LogType 1–7，见 references/api-reference.md 与 SKILL 枚举。"""
     raw = _norm(label)
     x = raw.lower()
     if x in ("1", "visit", "拜访"):
@@ -202,10 +224,11 @@ def build_add_plan_params(
     work_item: Optional[str] = None,
     result: Optional[str] = None,
     log_date: Optional[str] = None,
+    object_worktype: Optional[str] = None,
 ) -> dict[str, str]:
     lt = log_type_from_label(log_type)
     worktype, cus_or_cha, cha_name = derive_worktype_cus_cha(
-        customer_name, channel_name
+        customer_name, channel_name, object_worktype
     )
     if lt in ("4", "5", "6", "7"):
         if worktype in ("1", "2") and (cus_or_cha or cha_name):
@@ -216,6 +239,11 @@ def build_add_plan_params(
         worktype = "9"
         cus_or_cha = None
         cha_name = None
+    elif worktype == "9" and lt in ("1", "2", "3"):
+        raise ValueError(
+            "拜访对象为「其他」（Worktype 9）时，工作方式须为：营销活动、文档、内部、"
+            "其他事项（LogType 4–7）。"
+        )
     params: dict[str, str] = {"Worktype": worktype, "LogType": lt}
     if cus_or_cha:
         params["CusOrChaName"] = cus_or_cha
@@ -245,27 +273,6 @@ def _attach_employee_no_to_add_plan_params(params: dict[str, str]) -> dict[str, 
 def _new_embed_uuid32() -> str:
     """add-plan 嵌入 URL 用唯一标识：32 位十六进制，无连字符（等价于标准 UUID 去掉 \"-\"）。"""
     return uuid.uuid4().hex
-
-
-def create_plan_url(
-    *,
-    customer_name: Optional[str] = None,
-    channel_name: Optional[str] = None,
-    log_type: str = "1",
-    work_item: Optional[str] = None,
-    result: Optional[str] = None,
-    log_date: Optional[str] = None,
-) -> str:
-    params = build_add_plan_params(
-        customer_name=customer_name,
-        channel_name=channel_name,
-        log_type=log_type,
-        work_item=work_item,
-        result=result,
-        log_date=log_date,
-    )
-    q = urllib.parse.urlencode(params, safe="", encoding="utf-8")
-    return f"{BASE}{PATH_ADD_PLAN}?{q}"
 
 
 def platform_embed_block(
@@ -367,10 +374,12 @@ def save_workday_report_raw(
         "用户只说「创建日报」等笼统话时也必须调用：customer_name/channel_name/work_item/result 能抽则抽，抽不到就空字符串；"
         "未说工作方式时默认 log_type=拜访。log_type：客户/渠道仅 拜访|公关|电话(1–3)；"
         "营销活动|文档|内部|其他事项(4–7)仅与「其他」类对象同用，有客户/渠道名时勿传 4–7。"
+        "object_worktype（拜访对象 Worktype）：客户与渠道名称均为空时生效——"
+        "1或客户、2或渠道、9或其他；均为空且未传时默认客户(1)。有客户名或渠道名时以名称为准，忽略本参数。"
         "可选 log_date：计划日期，格式 YYYY-MM-DD（如 2026-04-03），写入 query 的 LogDate。"
         "每次调用自动在 query 增加 Uuid（32 位十六进制、无连字符）作为本次嵌入唯一标识。"
         "EmployeeNo 仅由当前会话 JWT 的 user_code（工号）自动写入 query；勿向本工具传入工号，勿从用户对话提取或手改 URL。"
-        "返回 embed_block 须原样拼进助手消息；不要因缺字段就先追问不调用。详见 api-reference.md / SKILL 枚举。"
+        "返回 embed_block 须原样拼进助手消息；不要因缺字段就先追问不调用。详见 skill 内 references/api-reference.md 与 SKILL 枚举。"
     )
 )
 def build_add_plan_url(
@@ -380,6 +389,7 @@ def build_add_plan_url(
     work_item: str = "",
     result: str = "",
     log_date: str = "",
+    object_worktype: str = "",
     iframe_height_px: int | None = 596,
 ) -> dict[str, Any]:
     params = build_add_plan_params(
@@ -389,6 +399,7 @@ def build_add_plan_url(
         work_item=work_item or None,
         result=result or None,
         log_date=log_date or None,
+        object_worktype=object_worktype or None,
     )
     params = _attach_employee_no_to_add_plan_params(params)
     params["Uuid"] = _new_embed_uuid32()
@@ -416,7 +427,7 @@ def build_add_plan_url(
         "列表项：1 已总结/已完成；0、null、缺省均为未总结/未完成（未完成即未总结）。"
         "需登录时请设置 WORK_DAILY_REPORT_COOKIE；Authorization 可用 "
         "WORK_DAILY_REPORT_AUTHORIZATION，或在 Web 对话中依赖工作区 "
-        ".dc_platform_authorization（与平台定时任务技能一致）。"
+        ".dc_platform_authorization（见 skill 内 references/api-reference.md 鉴权节）。"
     )
 )
 def fetch_workday_reports(

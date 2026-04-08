@@ -1,0 +1,3 @@
+# 可选依赖：提供 `claude_agent_sdk.skill` 模块，供 @skill.tool 装饰器使用。
+# 无该包时 scripts/tools.py 仍可导入，装饰器退化为空操作。
+# 具体包名与安装方式以宿主环境（Claude Agent SDK / Claude Code 等）文档为准。
