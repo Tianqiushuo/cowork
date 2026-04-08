@@ -52,6 +52,7 @@ export default function WorkspaceLayout() {
   const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
   const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
+  const wxWorkShellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
