@@ -19,7 +19,7 @@
 在已进入战报流程、已调用 `openUserInfo` 的前提下，**每一条**项目分析还须完成线索侧对照：
 
 1. **客户信息接口**（`openUserInfo`）：主依据 `CustomerProjectRecord`（项目名称、渠道名称、跟进人、项目状态、风险状态、预签日期、项目风险点及下一步工作计划、丢单原因等）；交叉使用 `CustomerClueInfo`、`CustomerVisitRecord`、`CustomerContactInfo`、`CustomerOrderInfo` 及订单渠道字段。调用须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」与 [step1_customer_report.md](step1_customer_report.md)）。数组须先按 step1 裁剪再推理，禁止把空字段、`null` 当事实。
-2. **线索查询接口**（`getAgentClueList`）：规范与参数见 [step0_clue_query.md](step0_clue_query.md)；请求须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」）。**至少**使用 `LeadCustomerName` 与客户工商全称（或可识别的客户简称）查询，将返回记录（**最多 10 条、按更新时间倒序**）与当前项目在**时间线、需求描述、渠道、状态**上对照；用于补充验证，**非穷尽**全量线索。若无匹配，在输出依据中写明「线索平台未返回匹配记录」或「本次查询无可用对照线索」。
+2. **线索查询接口**（`getAgentClueList`）：规范与参数见 [step0_clue_query.md](step0_clue_query.md)；请求须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」）。**至少**使用 `LeadCustomerName` 与客户工商全称（或可识别的客户简称）查询，将返回记录（**单次最多 10 条、按更新时间倒序**；响应 **`count` 为个人线索总数**）与当前项目在**时间线、需求描述、渠道、状态**上对照；用于补充验证，**非穷尽**全量线索。若无匹配，在输出依据中写明「线索平台未返回匹配记录」或「本次查询无可用对照线索」。
 
 **禁止**：无内部档案字段、无用户补充、无公开可核验信息时，编造决策人、预算、竞品态度、招标结果等。
 

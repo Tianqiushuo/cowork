@@ -8,7 +8,7 @@
 
 ### 请求头（必填）
 
-- **`Authorization`**：从**工作区根目录** `.dc_platform_authorization` 读取整文件内容并 `strip()`，作为请求头的值（通常为 `Bearer <jwt>`）。详见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」。
+- **`Authorization`**：**每次调用本接口前**从**工作区根目录** `.dc_platform_authorization` **重新读取**整文件内容并 `strip()`，作为本次请求头的值（通常为 `Bearer <jwt>`）；不得沿用上一轮或其他接口已读入的缓存。详见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」。
 
 ### 查询参数
 
@@ -47,19 +47,34 @@
 ### 调用要求
 
 - 使用 `curl` 调用，超时时间 60 秒
-- **必须**携带请求头 `Authorization`（取值见上文「请求头（必填）」）
+- **必须**携带请求头 `Authorization`（取值见上文「请求头（必填）」）；**发请求前再次读取**授权文件，与 [SKILL.md](../SKILL.md) 要求一致
 - 对中文参数做 URL 编码
 - 不需要的参数不传递（不要传空字符串）
-- 接口返回最多 10 条记录，按线索更新时间倒序排列
+- **单次响应最多返回 10 条**（`data` 数组长度 ≤ 10），按线索**最后更新时间**倒序排列；响应中的 **`count` 为个人线索总条数**，可与本次 `data` 条数不同（例如总数 387、本次只返回 10 条）
+- 支持组合筛选：在用户明确条件时传对应查询参数。示例（参数含义见上表，勿混淆 `LeadStatus` / `LeadType`）：
+  - **某客户的制造业线索**：`LeadCustomerName=<客户名>` + `LeadStatus=制造业`（`LeadStatus` 表示线索**类型/类别**）
+  - **最近一周下发的超融合线索**：`LeadStatus=超融合项目` + `LeadAddTimeStr` / `LeadAddTimeEnd` 设为近 7 天的起止日期，格式 `YYYY-MM-DD`（按用户当下日期推算窗口，两端均含当日则自行闭合区间）
 
-**curl 示例**（在**工作区根**执行；`$AUTH` 为 `.dc_platform_authorization` 的内容，勿将完整令牌写入聊天）：
+**curl 示例**（在**工作区根**执行；**每次执行前**重新取 `AUTH`，勿将完整令牌写入聊天）：
 
 ```bash
+# 每次请求前重新读取授权文件（勿复用旧 AUTH）
 # Bash：AUTH=$(cat .dc_platform_authorization)
 # PowerShell：$AUTH = (Get-Content .dc_platform_authorization -Raw).Trim()
 curl -g --max-time 60 -H "Authorization: $AUTH" \
   "http://200.200.0.76/sd/index.php/api/api/getAgentClueList?LeadCustomerName=..."
 ```
+
+### 成功响应结构
+
+与接口 JSON 一致，顶层除 `data` 外常见字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `code` | 0 表示成功（以实际接口约定为准） |
+| `msg` | 提示信息，如 `OK` |
+| `count` | **个人线索总条数**（全量口径，非仅本次页大小） |
+| `data` | 线索对象数组，**本次最多 10 条** |
 
 ### 成功响应 `data[]` 字段（每条线索）
 
@@ -85,6 +100,7 @@ curl -g --max-time 60 -H "Authorization: $AUTH" \
 
 ### 1）条数与结构
 
+- 若响应含 **`count`**：在输出列表**开头**用一两句话说明**个人线索总数**与**本次展示条数**（例如「名下线索共 387 条，按条件/默认排序本次展示 10 条」）；`count` 与 `data.length` 相同时可合并表述。
 - **仅 1 条**：可直接用下方「单条卡片」结构，**无需**一览表。
 - **2 条及以上**：必须先输出 **一览表**，再按序号逐条输出 **单条卡片**（序号与一览表一致）。
 

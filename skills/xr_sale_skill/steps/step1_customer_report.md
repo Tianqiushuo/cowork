@@ -12,7 +12,7 @@
 
 ### 请求头（必填）
 
-- **`Authorization`**：从**工作区根目录** `.dc_platform_authorization` 读取整文件内容并 `strip()`，作为请求头的值（通常为 `Bearer <jwt>`）。详见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」。
+- **`Authorization`**：**每次调用本接口前**从**工作区根目录** `.dc_platform_authorization` **重新读取**整文件内容并 `strip()`，作为本次请求头的值（通常为 `Bearer <jwt>`）。详见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」。
 
 执行要求：
 
@@ -24,6 +24,7 @@
 **curl 示例**（在**工作区根**执行）：
 
 ```bash
+# 每次请求前重新读取授权文件（勿复用旧 AUTH）
 # Bash：AUTH=$(cat .dc_platform_authorization)
 # PowerShell：$AUTH = (Get-Content .dc_platform_authorization -Raw).Trim()
 curl -g --max-time 60 -H "Authorization: $AUTH" \
