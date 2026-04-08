@@ -112,32 +112,6 @@ const TextWithEmbeds = React.memo(function TextWithEmbeds({
               loading="lazy"
               referrerPolicy="no-referrer-when-downgrade"
             />
-            <div
-              style={{
-                padding: '8px 12px',
-                fontSize: 12,
-                lineHeight: 1.5,
-                borderTop: '1px solid var(--ant-color-border-secondary, #f0f0f0)',
-                background: 'var(--ant-color-bg-container, #fff)',
-              }}
-            >
-              <a
-                href={s.src}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: 'var(--ant-color-primary, #1677ff)' }}
-              >
-                新标签页打开
-              </a>
-              <span
-                style={{
-                  marginLeft: 8,
-                  color: 'var(--ant-color-text-tertiary, rgba(0,0,0,0.45))',
-                }}
-              >
-                内嵌为跨域页面；若空白，多为目标站拒绝被本平台嵌入或企业网关脚本拦截。
-              </span>
-            </div>
           </div>
         );
       })}

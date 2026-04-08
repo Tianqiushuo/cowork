@@ -33,7 +33,9 @@ except ImportError:
             return decorator
 
 
-BASE = "https://filebase-sundray.atrust.sangfor.com"
+BASE = "https://filebase.sundray.com"
+# 仅 build_add_plan_url 返回的对话内嵌入页；列表/更新接口仍用 BASE
+BASE_ADD_PLAN_EMBED = "https://filebase-sundray.atrust.sangfor.com"
 PATH_ADD_PLAN = "/agent/add-plan"
 PATH_WORK_DAY_DETAIL = "/sf/api/report/WorkDayDetail"
 PATH_EDIT_LOG = "/sf/api/report/editLogDayDetail"
@@ -391,7 +393,7 @@ def build_add_plan_url(
     params = _attach_employee_no_to_add_plan_params(params)
     params["Uuid"] = _new_embed_uuid32()
     q = urllib.parse.urlencode(params, safe="", encoding="utf-8")
-    url = f"{BASE}{PATH_ADD_PLAN}?{q}"
+    url = f"{BASE_ADD_PLAN_EMBED}{PATH_ADD_PLAN}?{q}"
     block = platform_embed_block(url, "", height_px=iframe_height_px)
     return {
         "url": url,
@@ -409,7 +411,8 @@ def build_add_plan_url(
         "工作日报-查询列表：GET WorkDayDetail。可选 cus_or_cha_name：主对象名称，写入 query 键 CusOrChaName；"
         "未传或空则仅 Worktype=1，不带 CusOrChaName（与创建日报默认一致，具体以接口行为为准）。"
         "能解析当前会话 JWT 时自动带 query EmployeeNo（user_code）；勿从用户对话提取工号。"
-        "用户点名某客户/渠道时须传入 cus_or_cha_name；接口 Data 可能仍含多条，助手展示前须按用户关键词与主名称子串匹配后再输出表格，勿把无关行标成「XX 相关」（详见 SKILL 跟进流程）。"
+        "用户点名某客户/渠道时须传入 cus_or_cha_name；接口 Data 可能仍含多条，助手在总结类列表出表前须再按「客户/渠道名称」对应主名称（CusOrChaName）与用户关键词子串匹配（二次过滤），勿把无关行标成「XX 相关」（详见 SKILL 跟进流程）。"
+        "对用户 Markdown 列表：仅一条用两列小表（字段名|内容，五行，无序号）；两条及以上用宽表，列顺序为 序号、日期、对象/工作方式（如 客户（拜访））、客户/渠道名称、总结状态、计划摘要；勿再分「对象类型」「工作方式」两列（详见 SKILL）。"
         "列表项：1 已总结/已完成；0、null、缺省均为未总结/未完成（未完成即未总结）。"
         "需登录时请设置 WORK_DAILY_REPORT_COOKIE；Authorization 可用 "
         "WORK_DAILY_REPORT_AUTHORIZATION，或在 Web 对话中依赖工作区 "
@@ -424,7 +427,7 @@ def fetch_workday_reports(
 
 @skill.tool(
     description=(
-        "工作日报-更新总结：POST editLogDayDetail。仅在用户已明确日报 ID、且 SKILL 要求的预保存表（P）经用户确认后调用。"
+        "工作日报-更新总结：POST editLogDayDetail。仅在用户已明确日报 ID、且 SKILL 要求的预保存表（P）经用户确认后调用；P 须为两列 Markdown 小表格（字段名|内容，六行；日报状态在日报计划时间之后），见 SKILL。"
         "能解析当前会话 JWT 时 JSON 体自动带 EmployeeNo（user_code）；勿从用户对话提取工号。"
         "report_id 为列表项 ID；result 为工作总结正文；log_item_type 对应接口 LogItenType：1 已总结/已完成，0 与空为未总结/未完成；默认 0。"
         "向用户反馈时勿展示 log_item_type、Code、接口字段名或返回码字面量，只用中文说明结果与 SKILL 要求的确认块。"

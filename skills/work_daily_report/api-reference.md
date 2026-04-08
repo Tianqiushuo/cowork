@@ -1,10 +1,12 @@
 # API 与参数说明
 
+**文档分工**：**对话行为、列表版式、P/A 字段顺序**等以 [SKILL.md](SKILL.md) 为准；本文档侧重 **HTTP 路径、Query/Body 字段、鉴权**。
+
 **调用方式**：业务与助手侧**必须**通过 **`tools.py` 中暴露的方法**（`build_add_plan_url` / `fetch_workday_reports` / `save_workday_report_result`）完成拼参、请求与返回解析。**禁止**使用 `curl`、`wget`、手写 `fetch`/HTTP 直连下文 URL 代替上述方法（助手侧不得输出 `curl` 命令让用户或自己代调接口）。
 
 下文 HTTP 说明**仅**供排查、联调与读 `tools.py` 源码时对照。
 
-基址与路径以 **`tools.py`** 中 `BASE`、`PATH_ADD_PLAN`、`PATH_WORK_DAY_DETAIL`、`PATH_EDIT_LOG` 为准（默认 `BASE=https://filebase-sundray.atrust.sangfor.com`）。
+基址与路径以 **`tools.py`** 为准：`BASE`（默认 `https://filebase.sundray.com`）用于列表/更新接口；**`BASE_ADD_PLAN_EMBED`**（`https://filebase-sundray.atrust.sangfor.com`）**仅**用于 **`build_add_plan_url`** 返回的 add-plan 嵌入 URL；`PATH_ADD_PLAN`、`PATH_WORK_DAY_DETAIL`、`PATH_EDIT_LOG` 见源码。
 
 ## 方法与 HTTP 对应关系
 
@@ -18,7 +20,7 @@
 
 ## 1. 新增计划页（add-plan URL）
 
-- **URL**：`{BASE}/agent/add-plan`
+- **URL**：`{BASE_ADD_PLAN_EMBED}/agent/add-plan`（**仅** `build_add_plan_url` 拼入该主机；`create_plan_url` 等仍用 `BASE`，见 `tools.py`）
 - **Query**（有值才拼接）：
 
 | 参数 | 含义 |
@@ -47,7 +49,7 @@
 
 **常用返回字段**（实现/排错用）：`ID`、`LogDate`、`Worktype`、`CusOrCha`（编码）、`CusOrChaName`（主对象名称）、`ChaID`、`ChaName`（陪同渠道名，可为 `null` / 空）、`LogType`、`WorkItem`、`Result`、`LogItenType`、`PlanType`（若有）。与 add-plan 一致：`Worktype` **1/3**→客户主名称在 `CusOrChaName`；**2**→渠道主名称在 `CusOrChaName`；客户拜访场景下**陪同渠道**可能在 `ChaName`（无则勿杜撰）。
 
-**展示与接口差异**：即使用户关键词已写入 GET 的 `CusOrChaName`，`WorkDayDetail` 仍可能返回多于该主体的行。助手须在展示前按 [SKILL.md](SKILL.md)「点名后的展示筛选」用用户关键词与每行 **`CusOrChaName`** 做子串匹配，勿将无关行与用户话术中的「XX 的日报」混为一谈。
+**展示与接口差异**：即使用户关键词已写入 GET 的 `CusOrChaName`，`WorkDayDetail` 仍可能返回多于该主体的行。助手须在**总结类列表出表前**按 [SKILL.md](SKILL.md)「点名后的展示筛选」与 **「客户/渠道名称」二次过滤**，用用户关键词与每行 **`CusOrChaName`**（与用户表「客户/渠道名称」列一致）做子串匹配，勿将无关行与用户话术中的「XX 的日报」混为一谈。
 
 **`LogDate`**：常见为含时分秒的字符串（如 `2026-04-03 00:00:00`）。对用户展示时一般**截到日期**（`YYYY-MM-DD`），见 [SKILL.md](SKILL.md) 跟进列表说明。
 
@@ -57,7 +59,12 @@
 
 **`LogType`（列表里常有，对用户勿露字段名）**：**1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。
 
-**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、**总结状态**（未总结/已总结）——**总结状态列为必选**，与 [SKILL.md](SKILL.md) 跟进列表一致）。**兜底**：响应 JSON 中**任意英文键名**（含未来新增字段）、**`键=值` / `键: 值` 括注**、整段 JSON 原文，均**不得**出现在用户可见正文。常见键如 `LogDate`、`LogType`、`LogItenType`、`WorkItem`、`CusOrChaName`、`PlanType`、`Message` 等，**凡属此类技术键一律同禁**（未在文档出现的键名也包含在内）。工作方式格内**只写中文**（如「拜访」），勿写「拜访 (LogType=1)」。总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
+**对用户展示**：
+
+- **版式**：列表须为 Markdown **表格**。单条 / 多条、列顺序、**对象/工作方式**写法等，以 [SKILL.md](SKILL.md) **「跟进列表版式（权威速查）」** 为准（单条为两列五行小表，多条为六列宽表）。
+- **字段映射**：**对象/工作方式** = 对象中文 + **中文全角括号** + 工作方式中文（如 **客户（拜访）**），由 **Worktype** + **LogType** 映射；勿写「拜访 (LogType=1)」。宽表中 **总结状态**（未总结/已总结）紧接 **客户/渠道名称** 之后。
+- **用语**：列表用 **未总结/已总结**；保存确认用 **未完成/已完成**（见 SKILL）。对象段：**1 或 3**→客户，**2**→渠道，**9**→其他（**3** 仅列表返回，展示同客户）。
+- **兜底**：响应 JSON 的英文键名、**`键=值`** 括注、整段 JSON **不得**出现在用户可见正文（常见键如 `LogDate`、`LogType`、`LogItenType`、`WorkItem`、`CusOrChaName` 等，未列举的键名亦同禁）。**不展示 `ID`**；内部映射到 `ID` 再调更新。
 
 ---
 
@@ -74,7 +81,7 @@
 | LogItenType | **`1`** 已总结/已完成；**`0`**、空、缺省、null 均按未总结/未完成（一般传字符串 `"0"` / `"1"`） |
 | EmployeeNo | **工号**（选填）：能解析 JWT 且含 `user_code` 时由 `save_workday_report_raw` 自动写入（字符串）。**禁止**从用户对话提取或手改请求体。无有效 token 或缺 `user_code` 时不带。 |
 
-**助手调用时机**：须遵守 [SKILL.md](SKILL.md)「总结与更新」——在 **C / S/B / P（预保存表经用户确认）** 之后，**方可**调用 `save_workday_report_result` / `save_workday_report_raw`；**禁止**未确认即 POST。
+**助手调用时机**：须遵守 [SKILL.md](SKILL.md)「总结与更新」——在 **C / S/B / P（预保存表经用户确认）** 之后，**方可**调用 `save_workday_report_result` / `save_workday_report_raw`；**禁止**未确认即 POST。**P 预保存表**对用户须为 **两列** Markdown 小表格（字段名 | 拟写入内容，共六行），见 SKILL「P. 预保存确认」。
 
 **响应**：成功时常为顶层 **`Code`: 0** 与 **`Message`**；与列表接口相同，助手宜按 **`Code == 0`** 判业务成功后再对用户下结论（勿向用户复述 `Code`）。
 
