@@ -9,7 +9,7 @@
  * 3. JSON 须为合法 UTF-8；键名 `src`、`height`（小写）。模型误用中文弯引号时尝试归一成 `"` 再 parse。
  * 4. 同一条消息可多次出现；按出现顺序依次解析。
  * 5. 可选尾标 `[[/iframe]]` 在解析前会被移除（仅占位/噪音）。
- * 6. 安全：仅当 src URL 为 https 且 hostname === filebase-sundray.atrust.sangfor.com 时产出可嵌入段；否则该段整段回退为普通 Markdown 文本。
+ * 6. 安全：仅当 src URL 为 https 且 hostname 包含 sundray（不区分大小写）时产出可嵌入段；否则该段整段回退为普通 Markdown 文本。
  * 7. 容错：模型可能在 `?` / `&` 后插入换行；对解析出的 URL 做压行。
  */
 
@@ -19,13 +19,15 @@ export type EmbedSegment =
 
 const BLOCK_OPEN = '[[iframe:';
 
-/** 协议允许内嵌的白名单主机（与业务表单域一致） */
-export const EMBED_ALLOWED_HOST = 'filebase-sundray.atrust.sangfor.com';
+/** 协议允许内嵌：hostname 须包含该子串（不区分大小写） */
+export const EMBED_HOST_ALLOWED_SUBSTRING = 'sundray';
 
 export function isEmbeddableFilebaseUrl(url: string): boolean {
   try {
     const u = new URL(url.trim());
-    return u.protocol === 'https:' && u.hostname === EMBED_ALLOWED_HOST;
+    const h = u.hostname.toLowerCase();
+    const needle = EMBED_HOST_ALLOWED_SUBSTRING.toLowerCase();
+    return u.protocol === 'https:' && h.includes(needle);
   } catch {
     return false;
   }
