@@ -4,15 +4,18 @@
 
 ## 接口
 
-`GET http://200.200.0.76/sd/index.php/api/api/getAgentClueList`
+`POST http://200.200.0.76/sd/index.php/api/api/getAgentClueList`
 
 ### 请求头（必填）
 
 - **`Authorization`**：**每次调用本接口前**从**工作区根目录** `.dc_platform_authorization` **重新读取**整文件内容并 `strip()`，作为本次请求头的值（通常为 `Bearer <jwt>`）；不得沿用上一轮或其他接口已读入的缓存。详见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」。
+- **`Content-Type`**：`application/json`（**必填**；请求体为 JSON，**禁止**用 GET 查询串传参）。
 
-### 查询参数
+### 请求体（JSON）
 
-所有参数均为可选，仅在用户明确指定筛选条件时传递：
+服务端按 **JSON 对象**接收筛选条件。**仅当用户明确给出某一筛选条件时，才把对应键写入请求体**；未使用的字段**不要出现在 JSON 里**（不要批量传空字符串 `""` 占位）。用户未指定任何筛选时，请求体为 **`{}`**。
+
+可选字段（键名与接口一致，区分大小写）：
 
 - `LeadName`：线索名称
 - `LeadStatus`：线索状态，仅支持 `"跟进中"` `"转商机"` `"待验证"` `"无机会"`
@@ -27,11 +30,11 @@
 - `LeadUpdateTimeStr`：线索更新时间起，格式：`"2025-01-25"`
 - `LeadUpdateTimeEnd`：线索更新时间终，格式：`"2025-01-25"`
 
-### 查询参数名与响应字段对照
+### 请求体字段与响应字段对照
 
 `LeadStatus` / `LeadType` 与响应中的 **`线索状态`** / **`线索类型`** 一一对应，传参时按业务语义选用即可：
 
-| API 查询参数 | 实际筛选的是（对应响应字段） | 允许取值示例 |
+| 请求体字段 | 实际筛选的是（对应响应字段） | 允许取值示例 |
 | --- | --- | --- |
 | `LeadStatus` | **线索状态**（展示字段 `线索状态`） | 跟进中、转商机、待验证、无机会 |
 | `LeadType` | **线索类型**（展示字段 `线索类型`，即线索**类别**） | 超融合项目、制造业、WiFi迭代升级 |
@@ -44,24 +47,49 @@
 
 ### 调用要求
 
-- 使用 `curl` 调用，超时时间 60 秒
-- **必须**携带请求头 `Authorization`（取值见上文「请求头（必填）」）；**发请求前再次读取**授权文件，与 [SKILL.md](../SKILL.md) 要求一致
-- 对中文参数做 URL 编码
-- 不需要的参数不传递（不要传空字符串）
+- 使用 `curl`（或等价 HTTP 客户端）调用，超时时间 60 秒
+- **必须**携带请求头 `Authorization`（取值见上文）与 **`Content-Type: application/json`**；**发请求前再次读取**授权文件，与 [SKILL.md](../SKILL.md) 要求一致
+- **禁止**使用 GET + URL 查询参数调用本接口（与对端约定不符）
+- 请求体为 UTF-8 JSON，中文直接写在 JSON 字符串中即可，**无需**再做 URL 编码
 - **单次响应最多返回 10 条**（`data` 数组长度 ≤ 10），按线索**最后更新时间**倒序排列；响应中的 **`count` 为个人线索总条数**，可与本次 `data` 条数不同（例如总数 387、本次只返回 10 条）
-- 支持组合筛选：在用户明确条件时传对应查询参数。示例（参数含义见上表）：
-  - **某客户的制造业线索**：`LeadCustomerName=<客户名>` + `LeadType=制造业`（`LeadType` 表示线索**类型/类别**）
-  - **最近一周下发的超融合线索**：`LeadType=超融合项目` + `LeadAddTimeStr` / `LeadAddTimeEnd` 设为近 7 天的起止日期，格式 `YYYY-MM-DD`（按用户当下日期推算窗口，两端均含当日则自行闭合区间）
+- 支持组合筛选：在用户明确条件时，**只把有值的字段放进 JSON**。示例（字段含义见上表）：
+  - **某客户的制造业线索**：`{"LeadCustomerName":"某某公司","LeadType":"制造业"}`
+  - **最近一周下发的超融合线索**：`{"LeadType":"超融合项目","LeadAddTimeStr":"…","LeadAddTimeEnd":"…"}`（起止为近 7 天，格式 `YYYY-MM-DD`，按用户当下日期推算窗口，两端均含当日则自行闭合区间）
 
 **curl 示例**（在**工作区根**执行；**每次执行前**重新取 `AUTH`，勿将完整令牌写入聊天）：
 
+无筛选（名下线索默认列表，请求体为空对象）：
+
 ```bash
-# 每次请求前重新读取授权文件（勿复用旧 AUTH）
-# Bash：AUTH=$(cat .dc_platform_authorization)
-# PowerShell：$AUTH = (Get-Content .dc_platform_authorization -Raw).Trim()
-curl -g --max-time 60 -H "Authorization: $AUTH" \
-  "http://200.200.0.76/sd/index.php/api/api/getAgentClueList?LeadCustomerName=..."
+# Bash：AUTH=$(cat .dc_platform_authorization | tr -d '\r\n')
+curl --location --request POST --max-time 60 \
+  -H "Authorization: $AUTH" \
+  -H "Content-Type: application/json" \
+  --data-raw '{}' \
+  "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
 ```
+
+仅按线索类型筛选（**只包含需要的键**，其余字段不出现）：
+
+```bash
+curl --location --request POST --max-time 60 \
+  -H "Authorization: $AUTH" \
+  -H "Content-Type: application/json" \
+  --data-raw '{"LeadType":"超融合项目"}' \
+  "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
+```
+
+按客户名称筛选（示例）：
+
+```bash
+curl --location --request POST --max-time 60 \
+  -H "Authorization: $AUTH" \
+  -H "Content-Type: application/json" \
+  --data-raw '{"LeadCustomerName":"客户工商全称或简称"}' \
+  "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
+```
+
+PowerShell 可用 `curl.exe` 与上述相同；或用 `Invoke-RestMethod -Method Post -Uri '...' -Headers @{ Authorization = $AUTH } -ContentType 'application/json' -Body '{}'`（`$AUTH` 为 `(Get-Content .dc_platform_authorization -Raw).Trim()`）。
 
 ### 成功响应结构
 

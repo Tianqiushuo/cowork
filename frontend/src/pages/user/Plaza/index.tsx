@@ -1,7 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Row, Col, Card, Button, Empty, Spin, message, Input } from 'antd';
-import { RobotOutlined, StarOutlined, StarFilled, UserOutlined, LineChartOutlined, SearchOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import {
+  RobotOutlined,
+  CopyOutlined,
+  CheckCircleFilled,
+  UserOutlined,
+  LineChartOutlined,
+  SearchOutlined,
+  LeftOutlined,
+  RightOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { plazaApi } from '@/api/modules/user/plaza';
@@ -133,7 +142,7 @@ export default function PlazaPage() {
   const handleUncollect = async (templateId: number) => {
     const workspaceId = templateWorkspaceMap.get(templateId);
     if (!workspaceId) {
-      message.error(t('plaza.uncollect_fail', '取消收藏失败'));
+      message.error(t('plaza.uncollect_fail'));
       return;
     }
     setCollectingId(templateId);
@@ -149,9 +158,9 @@ export default function PlazaPage() {
         next.delete(templateId);
         return next;
       });
-      message.success(t('plaza.uncollect_success', '已取消收藏'));
+      message.success(t('plaza.uncollect_success'));
     } catch {
-      message.error(t('plaza.uncollect_fail', '取消收藏失败'));
+      message.error(t('plaza.uncollect_fail'));
     } finally {
       setCollectingId(null);
     }
@@ -385,7 +394,13 @@ export default function PlazaPage() {
                 <div className={styles.sectionMark} />
                 <h2 className={styles.sectionTitle}>{group.label}</h2>
               </div>
-              <Row gutter={{ xs: 12, sm: 16, md: 16, lg: 16 }} className={styles.grid}>
+              <Row
+                gutter={[
+                  { xs: 0, sm: 16, md: 16, lg: 16 },
+                  { xs: 16, sm: 16, md: 16, lg: 16 },
+                ]}
+                className={styles.grid}
+              >
                 {group.items.map((tpl) => {
                   const isCollected = collectedIds.has(tpl.id);
                   const tags = resolveTemplateTags(tpl);
@@ -444,34 +459,34 @@ export default function PlazaPage() {
                               </span>
                             </span>
                           </div>
-                          <div className={styles.footerCollect}>
+                          <div className={styles.footerCopy}>
                             {isCollected ? (
                               <Button
                                 size="small"
                                 type="text"
-                                icon={<StarFilled className={styles.starCollected} />}
+                                icon={<CheckCircleFilled className={styles.copyDoneIcon} />}
                                 loading={collectingId === tpl.id}
-                                className={styles.collectBtn}
+                                className={styles.copyBtn}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void handleUncollect(tpl.id);
                                 }}
                               >
-                                {t('plaza.collected')}
+                                {t('plaza.copied')}
                               </Button>
                             ) : (
                               <Button
                                 size="small"
                                 type="text"
-                                icon={<StarOutlined className={styles.collectIcon} />}
+                                icon={<CopyOutlined className={styles.copyIcon} />}
                                 loading={collectingId === tpl.id}
-                                className={styles.collectBtn}
+                                className={styles.copyBtn}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   void handleCollect(tpl.id);
                                 }}
                               >
-                                {t('plaza.collect')}
+                                {t('plaza.copy')}
                               </Button>
                             )}
                           </div>

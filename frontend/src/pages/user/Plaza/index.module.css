@@ -197,10 +197,6 @@
   letter-spacing: 0.01em;
 }
 
-/* 与全局 --dc-plaza-gap 对齐：用 gutter 变量需通过 style 注入，此处仅保证换行间距 */
-.grid :global(.ant-row) {
-  row-gap: var(--plaza-gap);
-}
 
 .card {
   border-radius: 16px;
@@ -257,6 +253,26 @@
 
   .tabBtn { min-width: 64px; padding-inline: 12px !important; }
 
+  .sections {
+    gap: 20px;
+  }
+
+  .sectionHead {
+    margin-bottom: 12px;
+  }
+
+  /* 小屏卡片与统计区略收紧，减少底栏换行时「顶到下一卡片」的压迫感 */
+  .footer {
+    padding-inline: 12px;
+  }
+
+  .content {
+    padding-inline: 12px;
+  }
+
+  .headerShell {
+    padding-inline: 6px;
+  }
 }
 
 .avatarIcon {
@@ -397,7 +413,7 @@
   flex: 1;
 }
 
-.footerCollect {
+.footerCopy {
   flex-shrink: 0;
   margin-inline-start: 4px;
 }
@@ -422,7 +438,7 @@
   white-space: nowrap;
 }
 
-.collectBtn {
+.copyBtn {
   font-size: 12px !important;
   line-height: 1.2 !important;
   height: auto !important;
@@ -436,30 +452,30 @@
   gap: 4px !important;
 }
 
-.collectBtn :global(.ant-btn-icon) {
+.copyBtn :global(.ant-btn-icon) {
   margin-inline-end: 0 !important;
 }
 
-.collectBtn:hover {
+.copyBtn:hover {
   color: #475569 !important;
   background: rgb(241 245 249 / 90%) !important;
 }
 
-.collectIcon {
+.copyIcon {
   color: #9ca3af;
 }
 
-.starCollected {
-  color: var(--ant-color-warning, #faad14) !important;
+.copyDoneIcon {
+  color: var(--ant-color-success, #52c41a) !important;
 }
 
-.collectBtn:has(.starCollected) {
-  color: var(--ant-color-warning, #faad14) !important;
+.copyBtn:has(.copyDoneIcon) {
+  color: var(--ant-color-success, #52c41a) !important;
 }
 
-.collectBtn:has(.starCollected):hover {
-  color: #d48806 !important;
-  background: #fffbe6 !important;
+.copyBtn:has(.copyDoneIcon):hover {
+  color: #389e0d !important;
+  background: rgb(246 255 237 / 90%) !important;
 }
 
 .loading {
