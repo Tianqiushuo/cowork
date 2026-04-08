@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { Layout, Menu, Typography, Spin, Button, Drawer, message } from 'antd';
 import {
@@ -14,6 +14,8 @@ import {
   isWorkspaceNotFoundError,
   notifyWorkspaceAccessDeniedAndGoHome,
 } from '@/utils/workspaceAccessDenied';
+import { useWxWorkIosChatViewportFix } from '@/hooks/useWxWorkIosChatViewportFix';
+import workspaceShellStyles from '@/layouts/WorkspaceLayout/index.module.less';
 
 const { Sider, Content } = Layout;
 
@@ -94,6 +96,8 @@ export default function WorkspaceLayout() {
   const selectedKey = pathParts[pathParts.length - 1] || 'chat';
   const isWorkspaceChatView = selectedKey === 'chat';
 
+  useWxWorkIosChatViewportFix(isMobile && isWorkspaceChatView, wxWorkShellRef);
+
   const menuItems = MENU_ITEMS.map((group) => ({
     ...group,
     children: group.children.map((item) => ({
@@ -166,7 +170,17 @@ export default function WorkspaceLayout() {
   );
 
   return (
-    <Layout className="dc-workspace-layout">
+    <div ref={wxWorkShellRef} className={workspaceShellStyles.shell}>
+      <Layout
+        className="dc-workspace-layout"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          height: '100%',
+          maxHeight: '100%',
+          overflow: 'hidden',
+        }}
+      >
       {!isMobile ? (
         <Sider
           width={240}
@@ -262,6 +276,7 @@ export default function WorkspaceLayout() {
           </div>
         </Drawer>
       ) : null}
-    </Layout>
+      </Layout>
+    </div>
   );
 }

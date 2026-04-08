@@ -1,0 +1,19 @@
+/* 全屏工作区壳层：与全局 .dc-workspace-layout 同高；企微 iOS 下可由 visualViewport 改写高度 */
+.shell {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  height: 100vh;
+  max-height: 100vh;
+  min-height: 100vh;
+}
+
+@supports (height: 100dvh) {
+  .shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 100dvh;
+  }
+}

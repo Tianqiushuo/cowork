@@ -23,6 +23,7 @@ import type { Workspace, ModelEntry, SkillBinding, McpBinding, SkillMarketItem, 
 import layoutStyles from '@/layouts/ChatLayout/index.module.less';
 import { ROUTES } from '@/router/constants';
 import { mergeChatLeftHeaderTitle } from '@/pages/user/Chat/platformChatUiDefaults';
+import { useWxWorkIosChatViewportFix } from '@/hooks/useWxWorkIosChatViewportFix';
 
 const { Sider, Content: AntContent } = Layout;
 
@@ -364,6 +365,8 @@ export default function ChatLayout() {
   const [bootstrapping, setBootstrapping] = useState(true);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
   const isMobile = useIsMobile();
+  const wxWorkShellRef = useRef<HTMLDivElement>(null);
+  useWxWorkIosChatViewportFix(isMobile, wxWorkShellRef);
 
   useEffect(() => {
     let cancelled = false;
@@ -524,7 +527,7 @@ export default function ChatLayout() {
   }
 
   return (
-    <div className={layoutStyles.root}>
+    <div ref={wxWorkShellRef} className={layoutStyles.root}>
       {!isMobile ? (
         <Layout
           className="dc-workspace-layout"

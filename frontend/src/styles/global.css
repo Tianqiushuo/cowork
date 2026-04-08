@@ -19,6 +19,21 @@ body {
   font-family: Alimama ShuHeiTi,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;
 }
 
+/*
+ * 企业微信 iOS WebView 全屏聊天：由 useWxWorkIosChatViewportFix 打标，
+ * 禁止 html/body 跟滚，避免与消息区内层滚动抢手势。
+ */
+html.dc-wxwork-ios-chat,
+html.dc-wxwork-ios-chat body {
+  overflow: hidden;
+  height: 100%;
+  touch-action: manipulation;
+}
+
+html.dc-wxwork-ios-chat #root {
+  height: 100%;
+}
+
 /* 响应式布局变量：桌面默认，小屏覆盖（Plaza / UserLayout 等共用） */
 :root {
   --dc-safe-bottom: env(safe-area-inset-bottom, 0px);

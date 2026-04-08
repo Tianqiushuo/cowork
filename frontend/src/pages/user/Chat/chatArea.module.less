@@ -11,6 +11,16 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
   -webkit-overflow-scrolling: touch;
 
+  /*
+   * 窄屏（尤其 iOS Safari）：外层再套一层 overflow:auto 会与库内 Bubble 列表滚动叠套，
+   * 易出现抢滚动、键盘弹出后视口错乱。消息区只在内部 bubble-list-scroll 滚动。
+   */
+  @media (max-width: 767px) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-overflow-scrolling: auto;
+  }
+
   :global {
     [class*="chat-anywhere-default-header-right"] {
       flex: 1;
@@ -96,6 +106,21 @@
       flex-wrap: wrap;
       justify-content: flex-end;
       row-gap: 4px;
+    }
+
+    [class*='chat-anywhere-bubble-list-scroll'] {
+      overscroll-behavior-y: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    /*
+     * iOS：聚焦字号 <16px 会强制缩放整页，导致输入与滚动异常；
+     * Sender 默认 14px（见 @agentscope-ai/chat copaw-sender-input）。
+     */
+    .copaw-sender textarea,
+    .copaw-sender .ant-input {
+      font-size: 16px !important;
+      line-height: 1.375 !important;
     }
   }
 }
