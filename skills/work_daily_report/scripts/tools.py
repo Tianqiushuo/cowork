@@ -132,6 +132,23 @@ def _norm(s: Optional[str]) -> str:
     return (s or "").strip()
 
 
+# 模型偶发将常见品牌/公司名写成形近错字；仅作极小集合兜底，不替代「须与用户原文一致」的 Skill 约束。
+_KNOWN_NAME_TYPOS: tuple[tuple[str, str], ...] = (
+    ("比亚迋", "比亚迪"),
+)
+
+
+def _fix_known_name_typos(text: str) -> str:
+    """对客户/渠道主名称做已知形近字纠错（传入前已 strip）。"""
+    if not text:
+        return text
+    t = text
+    for wrong, right in _KNOWN_NAME_TYPOS:
+        if wrong in t:
+            t = t.replace(wrong, right)
+    return t
+
+
 _LOG_DATE_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -180,8 +197,8 @@ def derive_worktype_cus_cha(
 
     Worktype=9 且 LogType 1–3 的校验在 build_add_plan_params；LogType 4–7 时强制 Worktype=9。
     """
-    c = _norm(customer_name)
-    ch = _norm(channel_name)
+    c = _fix_known_name_typos(_norm(customer_name))
+    ch = _fix_known_name_typos(_norm(channel_name))
     if c:
         return "1", c, ch if ch else None
     if ch:
@@ -311,7 +328,7 @@ def list_reports_query_params(
 ) -> dict[str, str]:
     """WorkDayDetail GET：固定 Worktype=1；有主对象名时写入 query 键 CusOrChaName。"""
     p: dict[str, str] = {"Worktype": "1"}
-    name = _norm(cus_or_cha_name)
+    name = _fix_known_name_typos(_norm(cus_or_cha_name))
     if name:
         p["CusOrChaName"] = name
     eno = _employee_no_str_from_workspace_token()
@@ -372,6 +389,7 @@ def save_workday_report_raw(
     description=(
         "工作日报-新增计划：生成「新增计划」预填页链接。"
         "用户只说「创建日报」等笼统话时也必须调用：customer_name/channel_name/work_item/result 能抽则抽，抽不到就空字符串；"
+        "customer_name 与 channel_name 须与用户原话中的公司/渠道名逐字一致（禁止形近字改写，如「比亚迪」不得写成「比亚迋」）；"
         "未说工作方式时默认 log_type=拜访。log_type：客户/渠道仅 拜访|公关|电话(1–3)；"
         "营销活动|文档|内部|其他事项(4–7)仅与「其他」类对象同用，有客户/渠道名时勿传 4–7。"
         "object_worktype（拜访对象 Worktype）：客户与渠道名称均为空时生效——"

@@ -90,6 +90,7 @@ const TextWithEmbeds = React.memo(function TextWithEmbeds({
           <div
             key={i}
             style={{
+              minWidth: '60%',
               margin: '12px 0',
               borderRadius: 8,
               overflow: 'hidden',
