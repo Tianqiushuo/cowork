@@ -1,4 +1,4 @@
-import { get, post, put, del, type RequestOptions } from '../../request';
+import { get, post, put, del, refreshAuthTokens, type RequestOptions } from '../../request';
 import type { Workspace, UseTemplateResult } from '../../types';
 import type { Session } from '../../types';
 
@@ -23,5 +23,8 @@ export const workspacesApi = {
     put<Workspace>(`/user/workspaces/${id}`, data),
   deleteWorkspace: (id: number) => del<void>(`/user/workspaces/${id}`),
   listSessions: (workspaceId: number) => get<Session[]>(`/user/workspaces/${workspaceId}/sessions`),
-  createSession: (workspaceId: number) => post<Session>(`/user/workspaces/${workspaceId}/sessions`),
+  createSession: async (workspaceId: number) => {
+    await refreshAuthTokens();
+    return post<Session>(`/user/workspaces/${workspaceId}/sessions`);
+  },
 };

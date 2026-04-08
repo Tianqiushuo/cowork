@@ -80,7 +80,11 @@ export function getIdtLoginTo(): string {
     : url;
 }
 
-async function handleRefresh(): Promise<boolean> {
+/**
+ * 使用 refresh_token 换取新的 access/refresh。无 refresh 或请求失败时返回 false，不抛错。
+ * 供新会话创建等场景在发业务请求前主动续期。
+ */
+export async function refreshAuthTokens(): Promise<boolean> {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return false;
 
@@ -106,6 +110,10 @@ async function handleRefresh(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function handleRefresh(): Promise<boolean> {
+  return refreshAuthTokens();
 }
 
 async function request<T>(method: string, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
