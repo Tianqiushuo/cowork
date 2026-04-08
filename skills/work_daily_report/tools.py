@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 import urllib.error
 import urllib.parse
@@ -32,7 +33,7 @@ except ImportError:
             return decorator
 
 
-BASE = "https://filebase.sundray.com"
+BASE = "https://filebase-sundray.atrust.sangfor.com"
 PATH_ADD_PLAN = "/agent/add-plan"
 PATH_WORK_DAY_DETAIL = "/sf/api/report/WorkDayDetail"
 PATH_EDIT_LOG = "/sf/api/report/editLogDayDetail"
@@ -239,6 +240,11 @@ def _attach_employee_no_to_add_plan_params(params: dict[str, str]) -> dict[str, 
     return out
 
 
+def _new_embed_uuid32() -> str:
+    """add-plan 嵌入 URL 用唯一标识：32 位十六进制，无连字符（等价于标准 UUID 去掉 \"-\"）。"""
+    return uuid.uuid4().hex
+
+
 def create_plan_url(
     *,
     customer_name: Optional[str] = None,
@@ -360,6 +366,7 @@ def save_workday_report_raw(
         "未说工作方式时默认 log_type=拜访。log_type：客户/渠道仅 拜访|公关|电话(1–3)；"
         "营销活动|文档|内部|其他事项(4–7)仅与「其他」类对象同用，有客户/渠道名时勿传 4–7。"
         "可选 log_date：计划日期，格式 YYYY-MM-DD（如 2026-04-03），写入 query 的 LogDate。"
+        "每次调用自动在 query 增加 Uuid（32 位十六进制、无连字符）作为本次嵌入唯一标识。"
         "EmployeeNo 仅由当前会话 JWT 的 user_code（工号）自动写入 query；勿向本工具传入工号，勿从用户对话提取或手改 URL。"
         "返回 embed_block 须原样拼进助手消息；不要因缺字段就先追问不调用。详见 api-reference.md / SKILL 枚举。"
     )
@@ -382,6 +389,7 @@ def build_add_plan_url(
         log_date=log_date or None,
     )
     params = _attach_employee_no_to_add_plan_params(params)
+    params["Uuid"] = _new_embed_uuid32()
     q = urllib.parse.urlencode(params, safe="", encoding="utf-8")
     url = f"{BASE}{PATH_ADD_PLAN}?{q}"
     block = platform_embed_block(url, "", height_px=iframe_height_px)
@@ -416,7 +424,7 @@ def fetch_workday_reports(
 
 @skill.tool(
     description=(
-        "工作日报-更新总结：POST editLogDayDetail。仅在用户已明确日报 ID 后调用。"
+        "工作日报-更新总结：POST editLogDayDetail。仅在用户已明确日报 ID、且 SKILL 要求的预保存表（P）经用户确认后调用。"
         "能解析当前会话 JWT 时 JSON 体自动带 EmployeeNo（user_code）；勿从用户对话提取工号。"
         "report_id 为列表项 ID；result 为工作总结正文；log_item_type 对应接口 LogItenType：1 已总结/已完成，0 与空为未总结/未完成；默认 0。"
         "向用户反馈时勿展示 log_item_type、Code、接口字段名或返回码字面量，只用中文说明结果与 SKILL 要求的确认块。"

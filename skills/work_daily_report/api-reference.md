@@ -4,7 +4,7 @@
 
 下文 HTTP 说明**仅**供排查、联调与读 `tools.py` 源码时对照。
 
-基址与路径以 **`tools.py`** 中 `BASE`、`PATH_ADD_PLAN`、`PATH_WORK_DAY_DETAIL`、`PATH_EDIT_LOG` 为准（默认 `BASE=https://filebase.sundray.com`）。
+基址与路径以 **`tools.py`** 中 `BASE`、`PATH_ADD_PLAN`、`PATH_WORK_DAY_DETAIL`、`PATH_EDIT_LOG` 为准（默认 `BASE=https://filebase-sundray.atrust.sangfor.com`）。
 
 ## 方法与 HTTP 对应关系
 
@@ -29,6 +29,7 @@
 | LogType | **1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。**客户/渠道**（且带了名称）时**仅允许 1–3**；**4–7** 仅与 **Worktype=9** 同用（`tools.py` 会校验并报错）。 |
 | LogDate | **计划日期**（选填）：`YYYY-MM-DD`，例如 `2026-04-03`。由 `build_add_plan_url` 的 `log_date` 传入，`tools.py` 校验格式与合法公历日后写入 query。 |
 | EmployeeNo | **工号**（选填）：能解析当前工作区 access JWT 时由 `build_add_plan_url` / `list_reports_query_params`（WorkDayDetail GET）自动写入 query，值为 JWT 的 **`user_code`**（`str`）。**禁止**从用户对话提取、**禁止**助手/用户向工具传工号或手改 URL 拼此键。无有效 token 或 payload 无 `user_code` 时不带此键。 |
+| Uuid | **唯一标识**（必选，由 `build_add_plan_url` 自动生成）：**32 位十六进制**字符串，**无连字符**（与标准 UUID 去掉 `-` 相同）。每次生成嵌入用 add-plan URL 时写入，用于区分本次打开。 |
 | WorkItem | 计划正文 |
 | Result | 工作总结（选填） |
 
@@ -56,7 +57,7 @@
 
 **`LogType`（列表里常有，对用户勿露字段名）**：**1** 拜访、**2** 公关、**3** 电话、**4** 营销活动、**5** 文档、**6** 内部、**7** 其他事项。
 
-**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、总结状态等）。**兜底**：响应 JSON 中**任意英文键名**（含未来新增字段）、**`键=值` / `键: 值` 括注**、整段 JSON 原文，均**不得**出现在用户可见正文。常见键如 `LogDate`、`LogType`、`LogItenType`、`WorkItem`、`CusOrChaName`、`PlanType`、`Message` 等，**凡属此类技术键一律同禁**（未在文档出现的键名也包含在内）。工作方式格内**只写中文**（如「拜访」），勿写「拜访 (LogType=1)」。总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
+**对用户展示**：列表须为 Markdown **表格**，**表头与内容只用中文业务列名**（序号、日期、对象类型、客户/渠道名称、计划摘要、**工作方式**（上表中文）、**总结状态**（未总结/已总结）——**总结状态列为必选**，与 [SKILL.md](SKILL.md) 跟进列表一致）。**兜底**：响应 JSON 中**任意英文键名**（含未来新增字段）、**`键=值` / `键: 值` 括注**、整段 JSON 原文，均**不得**出现在用户可见正文。常见键如 `LogDate`、`LogType`、`LogItenType`、`WorkItem`、`CusOrChaName`、`PlanType`、`Message` 等，**凡属此类技术键一律同禁**（未在文档出现的键名也包含在内）。工作方式格内**只写中文**（如「拜访」），勿写「拜访 (LogType=1)」。总结状态用 **「未总结」/「已总结」**；更新结果用 **「已完成」/「未完成」** 等自然语言。对象类型：**1 或 3**→客户，**2**→渠道，**9**→其他（**3 仅列表返回**，展示同客户）。**不展示 `ID`**；由助手内部映射到 `ID` 再调更新（与 [SKILL.md](SKILL.md) 一致）。
 
 ---
 
@@ -72,6 +73,8 @@
 | Result | 工作总结 |
 | LogItenType | **`1`** 已总结/已完成；**`0`**、空、缺省、null 均按未总结/未完成（一般传字符串 `"0"` / `"1"`） |
 | EmployeeNo | **工号**（选填）：能解析 JWT 且含 `user_code` 时由 `save_workday_report_raw` 自动写入（字符串）。**禁止**从用户对话提取或手改请求体。无有效 token 或缺 `user_code` 时不带。 |
+
+**助手调用时机**：须遵守 [SKILL.md](SKILL.md)「总结与更新」——在 **C / S/B / P（预保存表经用户确认）** 之后，**方可**调用 `save_workday_report_result` / `save_workday_report_raw`；**禁止**未确认即 POST。
 
 **响应**：成功时常为顶层 **`Code`: 0** 与 **`Message`**；与列表接口相同，助手宜按 **`Code == 0`** 判业务成功后再对用户下结论（勿向用户复述 `Code`）。
 
@@ -111,9 +114,10 @@
 # 示例：在 skills/work_daily_report 目录、已配置环境变量后
 import tools
 
+# 注意：create_plan_url 为内部拼链便捷函数，URL 不含 Uuid；对话与产品路径应使用 build_add_plan_url（自动带 Uuid）。
 print(tools.create_plan_url(customer_name="招商证券", log_type="拜访", work_item="上门沟通"))
 print(tools.fetch_workday_reports_raw(cus_or_cha_name="招商证券"))
 print(tools.save_workday_report_raw("<UUID>", "今日已确认下周提方案", "0"))
 ```
 
-嵌入块示例：`print(tools.platform_embed_block(tools.create_plan_url(...), height_px=596))`。
+嵌入块示例：对话内应使用 **`build_add_plan_url(...)`** 返回的 **`embed_block`**（已含带 **Uuid** 的完整 URL）；若仅用 `create_plan_url` 拼字符串，则**不会**带 **Uuid**，与产品约定不一致。

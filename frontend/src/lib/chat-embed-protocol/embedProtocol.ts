@@ -4,12 +4,12 @@
  * 规则摘要：
  * 1. 单段标记：`[[iframe:` … `]]`（`iframe` 小写，大小写敏感）。
  * 2. 块内支持两种形式（优先前者）：
- *    - **JSON**：`[[iframe:{"src":"https://...","height":700}]]`（`height` 可选；可为数字或 "700"/"700px" 字符串；空字符串视为未写）。
- *    - **兼容旧式**：`https://...` 与可选 `height: 700px`，顺序不限（见下方 legacy 规则）。
+ *    - **JSON**：`[[iframe:{"src":"https://...","height":596}]]`（`height` 可选；可为数字或 "596"/"596px" 字符串；空字符串视为未写）。
+ *    - **兼容旧式**：`https://...` 与可选 `height: 596px`，顺序不限（见下方 legacy 规则）。
  * 3. JSON 须为合法 UTF-8；键名 `src`、`height`（小写）。模型误用中文弯引号时尝试归一成 `"` 再 parse。
  * 4. 同一条消息可多次出现；按出现顺序依次解析。
  * 5. 可选尾标 `[[/iframe]]` 在解析前会被移除（仅占位/噪音）。
- * 6. 安全：仅当 src URL 为 https 且 hostname === filebase.sundray.com 时产出可嵌入段；否则该段整段回退为普通 Markdown 文本。
+ * 6. 安全：仅当 src URL 为 https 且 hostname === filebase-sundray.atrust.sangfor.com 时产出可嵌入段；否则该段整段回退为普通 Markdown 文本。
  * 7. 容错：模型可能在 `?` / `&` 后插入换行；对解析出的 URL 做压行。
  */
 
@@ -20,7 +20,7 @@ export type EmbedSegment =
 const BLOCK_OPEN = '[[iframe:';
 
 /** 协议允许内嵌的白名单主机（与业务表单域一致） */
-export const EMBED_ALLOWED_HOST = 'filebase.sundray.com';
+export const EMBED_ALLOWED_HOST = 'filebase-sundray.atrust.sangfor.com';
 
 export function isEmbeddableFilebaseUrl(url: string): boolean {
   try {
