@@ -116,6 +116,8 @@ function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
   const [memorySaving, setMemorySaving] = useState(false);
   const [marketLoading, setMarketLoading] = useState(false);
   const [showMarket, setShowMarket] = useState(false);
+  const [installingSkillId, setInstallingSkillId] = useState<number | null>(null);
+  const [uninstallingBindingId, setUninstallingBindingId] = useState<number | null>(null);
 
   const loadTab = useCallback(async (tab: string) => {
     if (tab === 'skills') {
@@ -142,20 +144,24 @@ function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
   };
 
   const handleInstallSkill = async (skillId: number) => {
+    setInstallingSkillId(skillId);
     try {
       await workspaceSkillsApi.install(wid, skillId);
       message.success('安装成功');
       setMarket((prev) => prev.map((m) => m.skill_id === skillId ? { ...m, installed: true } : m));
       workspaceSkillsApi.installed(wid).then(setSkills).catch(() => {});
     } catch { message.error('安装失败'); }
+    finally { setInstallingSkillId(null); }
   };
 
   const handleUninstallSkill = async (bindingId: number) => {
+    setUninstallingBindingId(bindingId);
     try {
       await workspaceSkillsApi.uninstall(wid, bindingId);
       message.success('已卸载');
       setSkills((prev) => prev.filter((s) => s.id !== bindingId));
     } catch { message.error('卸载失败'); }
+    finally { setUninstallingBindingId(null); }
   };
 
   const handleSaveMemory = async () => {
@@ -237,8 +243,21 @@ function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
                       <Tag style={{ fontSize: 11 }}>v{s.installed_version}</Tag>
                       {s.has_update && <Tag color="blue" style={{ fontSize: 11 }}>有更新</Tag>}
                     </Space>
-                    <Popconfirm title="确定卸载？" onConfirm={() => handleUninstallSkill(s.id)}>
-                      <Button size="small" type="text" danger icon={<DeleteOutlined />} />
+                    <Popconfirm
+                      title="确定卸载？"
+                      onConfirm={() => handleUninstallSkill(s.id)}
+                    >
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        loading={uninstallingBindingId === s.id}
+                        disabled={
+                          uninstallingBindingId !== null
+                          && uninstallingBindingId !== s.id
+                        }
+                      />
                     </Popconfirm>
                   </div>
                 ))
@@ -254,7 +273,20 @@ function SettingsPanel({ wid, compact }: { wid: number; compact?: boolean }) {
                       </div>
                       {item.installed
                         ? <Tag color="success">已安装</Tag>
-                        : <Button size="small" type="primary" onClick={() => handleInstallSkill(item.skill_id)}>安装</Button>
+                        : (
+                          <Button
+                            size="small"
+                            type="primary"
+                            loading={installingSkillId === item.skill_id}
+                            disabled={
+                              installingSkillId !== null
+                              && installingSkillId !== item.skill_id
+                            }
+                            onClick={() => handleInstallSkill(item.skill_id)}
+                          >
+                            安装
+                          </Button>
+                        )
                       }
                     </div>
                   ))}

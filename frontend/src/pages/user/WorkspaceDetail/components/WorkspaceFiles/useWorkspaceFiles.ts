@@ -173,16 +173,23 @@ export const useWorkspaceFiles = (workspaceId: number) => {
       } else {
         setWorkspacePath("");
       }
-      if (previouslySelectedFilename) {
-        const sameFile = sortedFiles.find((f) => f.filename === previouslySelectedFilename);
-        if (sameFile) {
-          await handleFileClick(sameFile);
+      const selectInitialFile = async () => {
+        if (previouslySelectedFilename) {
+          const sameFile = sortedFiles.find(
+            (f) => f.filename === previouslySelectedFilename,
+          );
+          if (sameFile) {
+            await handleFileClick(sameFile);
+            return;
+          }
+        }
+        if (sortedFiles.length > 0) {
+          await handleFileClick(sortedFiles[0]);
         } else {
           setSelectedFile(null);
         }
-      } else {
-        setSelectedFile(null);
-      }
+      };
+      await selectInitialFile();
     };
     initializeData();
   }, [workspaceId]);

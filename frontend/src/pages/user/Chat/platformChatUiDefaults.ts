@@ -2,42 +2,13 @@
  * 与 CoPaw console OptionsPanel/defaultConfig + Chat/index 中 spread 的 UI 配置对齐，
  * 保证欢迎区、主题色、输入区说明等与 console 一致。
  */
-import React from 'react';
 import type { TFunction } from 'i18next';
-import { WelcomePrompts } from '@agentscope-ai/chat';
 
 /**
- * 与 `patches/@agentscope-ai+chat+*.patch` 里 Input 组件监听的事件名一致。
- * 使用 welcome.render 只派发该事件、不调用 onSubmit，避免依赖库内对 promptClickFillsInput 的读取。
+ * 示例问题点击后填入输入框：走库内 Welcome 的 emit(handleSetSenderContent)，
+ * 与 Input 中 useChatAnywhereEventEmitter 监听一致（见 @agentscope-ai/chat Chat/Welcome）。
  */
-export const PLATFORM_CHAT_SENDER_FILL_EVENT = 'handleSetSenderContent';
-
-export function dispatchPlatformChatSenderFill(query: string) {
-  document.dispatchEvent(
-    new CustomEvent(PLATFORM_CHAT_SENDER_FILL_EVENT, { detail: { query } }),
-  );
-}
-
-/** 库内 Welcome.render 的 props 形状（仅用到展示字段） */
-type PlatformWelcomeRenderProps = {
-  greeting?: string | React.ReactElement;
-  description?: string | React.ReactElement;
-  avatar?: string | React.ReactElement;
-  prompts?: (
-    | { label?: string; value: string; icon?: React.ReactElement }
-    | string
-  )[];
-  onSubmit: (data: { query: string; fileList?: any[] }) => void;
-};
-
-const platformWelcomeRender = (props: PlatformWelcomeRenderProps) =>
-  React.createElement(WelcomePrompts, {
-    greeting: props.greeting,
-    avatar: props.avatar,
-    description: props.description,
-    prompts: props.prompts,
-    onClick: dispatchPlatformChatSenderFill,
-  });
+const WELCOME_PROMPT_FILLS_INPUT = { promptClickFillsInput: true as const };
 
 /** CoPaw console 欢迎头像（与 console Chat 中 nick/avatar 一致） */
 export const DEFAULT_ASSISTANT_AVATAR =
@@ -88,7 +59,7 @@ export function mergeWelcomeWithWorkspace(
       description: defaults.description,
       avatar: defaults.avatar,
       prompts: [...defaults.prompts],
-      render: platformWelcomeRender,
+      ...WELCOME_PROMPT_FILLS_INPUT,
     };
   }
   const nick =
@@ -111,7 +82,7 @@ export function mergeWelcomeWithWorkspace(
     description,
     avatar,
     prompts,
-    render: platformWelcomeRender,
+    ...WELCOME_PROMPT_FILLS_INPUT,
   };
 }
 
