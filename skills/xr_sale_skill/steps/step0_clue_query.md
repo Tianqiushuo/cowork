@@ -13,10 +13,21 @@
 
 ### 请求体（JSON）
 
-服务端按 **JSON 对象**接收筛选条件。**仅当用户明确给出某一筛选条件时，才把对应键写入请求体**；未使用的字段**不要出现在 JSON 里**（不要批量传空字符串 `""` 占位）。用户未指定任何筛选时，请求体为 **`{}`**。
+服务端按 **JSON 对象**接收参数。
 
-可选字段（键名与接口一致，区分大小写）：
+**每次请求均须在请求体中包含**（键名与接口一致，区分大小写）：
 
+- **`page`**：页码，整数；无特殊说明时传 **`1`**。
+- **`pageSize`**：每页条数，整数；无特殊说明时传 **`10`**。用户要求翻页或改变每页条数时，按意图修改 `page` / `pageSize`。
+- **`sortRule`**：排序规则，**仅能**为下列 **8 个字符串之一**（**不得**使用其他文案、缩写或英文）；用户未说明排序偏好时，传 **`更新时间-倒序`**（与历史默认行为一致）。
+  - `更新时间-倒序` · `更新时间-正序`
+  - `下发时间-倒序` · `下发时间-正序`
+  - `XR下单时间-倒序` · `XR下单时间-正序`
+  - `SXF下单时间-倒序` · `SXF下单时间-正序`
+
+**筛选条件（可选）**：**仅当用户明确给出某一筛选条件时，才把对应键写入请求体**；未使用的筛选字段**不要出现在 JSON 里**（不要批量传空字符串 `""` 占位）。
+
+- `isPathway`：线索是否有通路；整数 **`1`** 表示有通路，**`0`** 表示无通路。仅当用户明确要求按通路筛选时写入。
 - `LeadName`：线索名称
 - `LeadStatus`：线索状态，仅支持 `"跟进中"` `"转商机"` `"待验证"` `"无机会"`
 - `LeadType`：线索类别，仅支持 `"超融合项目"` `"制造业"` `"WiFi迭代升级"`
@@ -36,6 +47,7 @@
 
 | 请求体字段 | 实际筛选的是（对应响应字段） | 允许取值示例 |
 | --- | --- | --- |
+| `isPathway` | 是否有通路（业务筛选，响应中若有对应展示字段则对齐） | `1` 有通路、`0` 无通路 |
 | `LeadStatus` | **线索状态**（展示字段 `线索状态`） | 跟进中、转商机、待验证、无机会 |
 | `LeadType` | **线索类型**（展示字段 `线索类型`，即线索**类别**） | 超融合项目、制造业、WiFi迭代升级 |
 
@@ -51,31 +63,33 @@
 - **必须**携带请求头 `Authorization`（取值见上文）与 **`Content-Type: application/json`**；**发请求前再次读取**授权文件，与 [SKILL.md](../SKILL.md) 要求一致
 - **禁止**使用 GET + URL 查询参数调用本接口（与对端约定不符）
 - 请求体为 UTF-8 JSON，中文直接写在 JSON 字符串中即可，**无需**再做 URL 编码
-- **单次响应最多返回 10 条**（`data` 数组长度 ≤ 10），按线索**最后更新时间**倒序排列；响应中的 **`count` 为个人线索总条数**，可与本次 `data` 条数不同（例如总数 387、本次只返回 10 条）
-- 支持组合筛选：在用户明确条件时，**只把有值的字段放进 JSON**。示例（字段含义见上表）：
-  - **某客户的制造业线索**：`{"LeadCustomerName":"某某公司","LeadType":"制造业"}`
-  - **最近一周下发的超融合线索**：`{"LeadType":"超融合项目","LeadAddTimeStr":"…","LeadAddTimeEnd":"…"}`（起止为近 7 天，格式 `YYYY-MM-DD`，按用户当下日期推算窗口，两端均含当日则自行闭合区间）
+- **单次响应**返回条数 ≤ 本次请求的 **`pageSize`**（默认 10）；**排序**由 **`sortRule`** 决定，不再固定为「最后更新时间倒序」。
+- 响应中的 **`count` 为个人线索总条数**（全量口径），可与本次 `data` 条数不同（例如总数 387、本页只返回 `pageSize` 条）。
+- 支持组合筛选：在保留 **`page`、`pageSize`、`sortRule`** 的前提下，用户明确条件时**追加**筛选字段。示例（字段含义见上表）：
+  - **某客户的制造业线索**：`{"page":1,"pageSize":10,"sortRule":"更新时间-倒序","LeadCustomerName":"某某公司","LeadType":"制造业"}`
+  - **最近一周下发的超融合线索**：`{"page":1,"pageSize":10,"sortRule":"下发时间-倒序","LeadType":"超融合项目","LeadAddTimeStr":"…","LeadAddTimeEnd":"…"}`（起止为近 7 天，格式 `YYYY-MM-DD`，按用户当下日期推算窗口，两端均含当日则自行闭合区间）
+  - **仅看有通路**：在默认分页排序上增加 `isPathway`：`{"page":1,"pageSize":10,"sortRule":"更新时间-倒序","isPathway":1}`
 
 **curl 示例**（在**工作区根**执行；**每次执行前**重新取 `AUTH`，勿将完整令牌写入聊天）：
 
-无筛选（名下线索默认列表，请求体为空对象）：
+无额外筛选（名下线索默认列表：默认第 1 页、每页 10 条、按更新时间倒序）：
 
 ```bash
 # Bash：AUTH=$(cat .dc_platform_authorization | tr -d '\r\n')
 curl --location --request POST --max-time 60 \
   -H "Authorization: $AUTH" \
   -H "Content-Type: application/json" \
-  --data-raw '{}' \
+  --data-raw '{"page":1,"pageSize":10,"sortRule":"更新时间-倒序"}' \
   "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
 ```
 
-仅按线索类型筛选（**只包含需要的键**，其余字段不出现）：
+仅按线索类型筛选（在分页与排序基础上**追加**筛选键）：
 
 ```bash
 curl --location --request POST --max-time 60 \
   -H "Authorization: $AUTH" \
   -H "Content-Type: application/json" \
-  --data-raw '{"LeadType":"超融合项目"}' \
+  --data-raw '{"page":1,"pageSize":10,"sortRule":"更新时间-倒序","LeadType":"超融合项目"}' \
   "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
 ```
 
@@ -85,11 +99,11 @@ curl --location --request POST --max-time 60 \
 curl --location --request POST --max-time 60 \
   -H "Authorization: $AUTH" \
   -H "Content-Type: application/json" \
-  --data-raw '{"LeadCustomerName":"客户工商全称或简称"}' \
+  --data-raw '{"page":1,"pageSize":10,"sortRule":"更新时间-倒序","LeadCustomerName":"客户工商全称或简称"}' \
   "http://200.200.0.76/sd/index.php/api/api/getAgentClueList"
 ```
 
-PowerShell 可用 `curl.exe` 与上述相同；或用 `Invoke-RestMethod -Method Post -Uri '...' -Headers @{ Authorization = $AUTH } -ContentType 'application/json' -Body '{}'`（`$AUTH` 为 `(Get-Content .dc_platform_authorization -Raw).Trim()`）。
+PowerShell 可用 `curl.exe` 与上述相同；或用 `Invoke-RestMethod -Method Post -Uri '...' -Headers @{ Authorization = $AUTH } -ContentType 'application/json' -Body '{"page":1,"pageSize":10,"sortRule":"更新时间-倒序"}'`（`$AUTH` 为 `(Get-Content .dc_platform_authorization -Raw).Trim()`）。
 
 ### 成功响应结构
 
@@ -100,7 +114,7 @@ PowerShell 可用 `curl.exe` 与上述相同；或用 `Invoke-RestMethod -Method
 | `code` | 0 表示成功（以实际接口约定为准） |
 | `msg` | 提示信息，如 `OK` |
 | `count` | **个人线索总条数**（全量口径，非仅本次页大小） |
-| `data` | 线索对象数组，**本次最多 10 条** |
+| `data` | 线索对象数组，**本次最多 `pageSize` 条**（默认 10） |
 
 ### 成功响应 `data[]` 字段（每条线索）
 
@@ -126,7 +140,7 @@ PowerShell 可用 `curl.exe` 与上述相同；或用 `Invoke-RestMethod -Method
 
 ### 1）条数与结构
 
-- 若响应含 **`count`**：在输出列表**开头**用一两句话说明**个人线索总数**与**本次展示条数**（例如「名下线索共 387 条，按条件/默认排序本次展示 10 条」）；`count` 与 `data.length` 相同时可合并表述。
+- 若响应含 **`count`**：在输出列表**开头**用一两句话说明**个人线索总数**、**本页展示条数**及**当前页码/每页条数**（若已翻页或 `pageSize`≠10 须体现）；`count` 与 `data.length` 相同时可合并表述。
 - **仅 1 条**：可直接用下方「单条卡片」结构，**无需**一览表。
 - **2 条及以上**：必须先输出 **一览表**，再按序号逐条输出 **单条卡片**（序号与一览表一致）。
 
