@@ -1,3 +1,8 @@
+import json
+import logging
+import os
+import shutil
+from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime
@@ -5,8 +10,6 @@ from app.models import (
     BusinessWorkspace,
     PlazaTemplate,
     TemplateVersion,
-    ModelEntry,
-    ModelProvider,
     InstanceSkillBinding,
     InstanceMcpBinding,
     Skill,
@@ -15,53 +18,270 @@ from app.models import (
 )
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
-from app.services.sync_service import CoPawSyncService
 from app.services.model_service import ModelService
 from app.services.hrm_sys_user_service import HrmSysUserService
 from app.deps import Principal
 from app.core.exceptions import NotFoundException, ConflictException, BadRequestException
-import os
+from app.database import async_session_maker
+
+logger = logging.getLogger(__name__)
 
 # 硬编码 workspace 根目录（与 CoPaw 保持一致）
 WORKSPACE_ROOT = "/data/workspaces"
+
+# 模板配置中控制 agent 行为的关键字段
+_AGENT_CONFIG_KEYS = [
+    ("agent_running_config", "running"),
+    ("agent_channels", "channels"),
+    ("agent_mcp_clients", ("mcp", "clients")),  # nested key path
+    ("agent_tools", "tools"),
+    ("system_prompt_files", "system_prompt_files"),
+    ("llm_routing", "llm_routing"),
+    ("heartbeat_config", "heartbeat"),
+    ("active_model", "active_model"),
+]
+
+# 工作区 Markdown 文件映射：(文件名, 配置 key)
+_AGENT_MD_FILES = [
+    ("PROFILE.md", "profile_md"),
+    ("SOUL.md", "soul_md"),
+    ("AGENTS.md", "agents_md"),
+    ("BOOTSTRAP.md", "bootstrap_md"),
+    ("HEARTBEAT.md", "heartbeat_md"),
+    ("MEMORY.md", "memory_md"),
+]
+
+
+async def _sync_workspace_async(
+    workspace_id: int,
+    user_id: int,
+    org_id: int,
+    template_id: int | None,
+    workspace_type: str,
+    template_name: str,
+    template_description: str,
+    instance_config: dict | None,
+    copaw_base_url: str,
+    copaw_service_secret: str,
+):
+    """后台同步：创建 CoPaw Agent、写文件到本地磁盘、触发 reload。
+
+    此函数在 HTTP 响应返回后独立运行，自建 DB session 和 CoPaw client。
+    """
+    copaw = CoPawApiClient(copaw_base_url, copaw_service_secret)
+    try:
+        async with async_session_maker() as db:
+            ws = await db.get(BusinessWorkspace, workspace_id)
+            if not ws or ws.sync_status == "synced":
+                return
+
+            # 1. 准备目录
+            workspace_dir = Path(WORKSPACE_ROOT, str(org_id), str(workspace_id))
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            (workspace_dir / "docs").mkdir(exist_ok=True)
+
+            # 2. 创建 CoPaw Agent（必须走 HTTP，CoPaw 需初始化内部状态）
+            agent_result = await copaw.create_agent(
+                name=f"{template_name} - {user_id}",
+                description=template_description or "",
+                workspace_dir=str(workspace_dir),
+            )
+            copaw_agent_id = agent_result["id"]
+            ws.copaw_agent_id = copaw_agent_id
+            await db.flush()
+
+            # 3. 获取模板配置
+            config = {}
+            if template_id is not None:
+                tpl_result = await db.execute(
+                    select(PlazaTemplate).where(PlazaTemplate.id == template_id)
+                )
+                tpl = tpl_result.scalar_one_or_none()
+                if tpl:
+                    ver_result = await db.execute(
+                        select(TemplateVersion).where(
+                            TemplateVersion.template_id == template_id,
+                            TemplateVersion.version == tpl.current_version,
+                        )
+                    )
+                    version = ver_result.scalar_one_or_none()
+                    if version:
+                        config = version.config_snapshot or {}
+
+            # 4. 直接写 Markdown 文件到本地（替代 6 次 HTTP put_agent_file）
+            for filename, key in _AGENT_MD_FILES:
+                content = config.get(key, "")
+                if content:
+                    (workspace_dir / filename).write_text(content, encoding="utf-8")
+
+            # 5. 构建并写入 agent.json
+            agent_json_path = workspace_dir / "agent.json"
+            if agent_json_path.exists():
+                with open(agent_json_path, "r", encoding="utf-8") as f:
+                    agent_cfg = json.load(f)
+            else:
+                agent_cfg = {"id": copaw_agent_id}
+
+            # 合并模板配置到 agent_cfg
+            for src_key, dst_path in _AGENT_CONFIG_KEYS:
+                if src_key in config:
+                    if isinstance(dst_path, tuple):
+                        # nested: agent_cfg["mcp"]["clients"] = ...
+                        parent = agent_cfg
+                        for k in dst_path[:-1]:
+                            parent = parent.setdefault(k, {})
+                        parent[dst_path[-1]] = config[src_key]
+                    else:
+                        agent_cfg[dst_path] = config[src_key]
+
+            # 安全：agent.json 中的 workspace_dir 固定为 /workspace
+            agent_cfg["workspace_dir"] = "/workspace"
+
+            # 6. 复制 skill zip 包到本地（替代 N 次 HTTP upload_skill）
+            skills_config = config.get("skills", [])
+            for skill_snap in skills_config:
+                skill_id = skill_snap.get("skill_id")
+                if not skill_id:
+                    continue
+                skill_result = await db.execute(
+                    select(Skill).where(Skill.id == skill_id, Skill.status == "active")
+                )
+                skill = skill_result.scalar_one_or_none()
+                if skill and skill.latest_package_path:
+                    try:
+                        skills_dir = workspace_dir / "skills"
+                        skills_dir.mkdir(exist_ok=True)
+                        dest = skills_dir / os.path.basename(skill.latest_package_path)
+                        shutil.copy2(skill.latest_package_path, dest)
+                    except Exception as e:
+                        logger.warning(f"复制 skill 包失败 {skill_id}: {e}")
+
+                binding = InstanceSkillBinding(
+                    workspace_id=workspace_id,
+                    skill_id=skill_id,
+                    installed_version=skill_snap.get("version", 1),
+                    relation_type="template_bundled",
+                    status="active",
+                )
+                db.add(binding)
+
+            # 7. 处理 MCP 配置（写入 agent.json + 创建 DB 绑定）
+            mcps_config = config.get("mcps", [])
+            for mcp_snap in mcps_config:
+                mcp_id = mcp_snap.get("mcp_id")
+                if not mcp_id:
+                    continue
+                mcp_result = await db.execute(
+                    select(Mcp).where(Mcp.id == mcp_id, Mcp.status == "active")
+                )
+                mcp = mcp_result.scalar_one_or_none()
+
+                binding = InstanceMcpBinding(
+                    workspace_id=workspace_id,
+                    mcp_id=mcp_id,
+                    relation_type="template_bundled",
+                    config_snapshot=mcp.config if mcp else None,
+                    source_mcp_id=mcp_id,
+                    status="active",
+                )
+                db.add(binding)
+
+            # 写回 agent.json
+            with open(agent_json_path, "w", encoding="utf-8") as f:
+                json.dump(agent_cfg, f, ensure_ascii=False, indent=2)
+
+            # 8. 设置默认模型
+            try:
+                user_result = await db.execute(select(User).where(User.id == user_id))
+                user = user_result.scalar_one_or_none()
+                if user:
+                    hrm_svc = HrmSysUserService(db)
+                    hrm_row = await hrm_svc.get_by_code(user.user_code or "")
+                    dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm_row)
+                    dept_id = (hrm_row.dept_id or "").strip() or None if hrm_row else None
+                    dept_name = (hrm_row.dept_name or "").strip() or None if hrm_row else None
+                    principal = Principal(
+                        user_id=user.id,
+                        org_id=org_id,
+                        role=user.role,
+                        dept_hierarchy=dept_hierarchy,
+                        dept_id=dept_id,
+                        dept_name=dept_name,
+                    )
+                    picked = await ModelService(db).pick_default_visible_entry(org_id, principal)
+                    if picked:
+                        entry, provider = picked
+                        await copaw.set_active_model(
+                            copaw_agent_id, provider.provider_key, entry.model_key
+                        )
+                        ws.default_model_id = entry.id
+                        # 同步更新 agent.json 中的 active_model
+                        agent_cfg["active_model"] = {
+                            "provider_id": provider.provider_key,
+                            "model": entry.model_key,
+                        }
+                        with open(agent_json_path, "w", encoding="utf-8") as f:
+                            json.dump(agent_cfg, f, ensure_ascii=False, indent=2)
+            except Exception as e:
+                logger.warning(f"设置默认模型失败: {e}")
+
+            # 9. 最后 1 次 HTTP：触发 CoPaw schedule_agent_reload
+            await copaw.update_agent(copaw_agent_id, agent_cfg)
+
+            # 10. 标记完成
+            ws.sync_status = "synced"
+            ws.sync_retry_count = 0
+            ws.last_sync_error = None
+            await db.commit()
+
+    except Exception as e:
+        logger.exception(f"后台同步失败 workspace={workspace_id}")
+        try:
+            async with async_session_maker() as db:
+                ws = await db.get(BusinessWorkspace, workspace_id)
+                if ws:
+                    ws.sync_status = "sync_failed"
+                    ws.sync_retry_count = (ws.sync_retry_count or 0) + 1
+                    ws.last_sync_error = str(e)[:2000]
+                    await db.commit()
+        except Exception:
+            logger.exception(f"记录同步失败失败 workspace={workspace_id}")
+    finally:
+        await copaw.close()
 
 
 class WorkspaceService:
     def __init__(self, db: AsyncSession, copaw_client: CoPawApiClient):
         self.db = db
         self.copaw = copaw_client
-        self.sync_service = CoPawSyncService(copaw_client)
 
-    def _prepare_workspace_dir(self, org_id: int, workspace_id: int) -> str:
-        """准备 workspace 目录并返回路径"""
-        workspace_dir = os.path.join(WORKSPACE_ROOT, str(org_id), str(workspace_id))
-        os.makedirs(workspace_dir, exist_ok=True)
-        # 创建 docs 目录用于用户文档交互
-        docs_dir = os.path.join(workspace_dir, "docs")
-        os.makedirs(docs_dir, exist_ok=True)
-        return workspace_dir
-
-    async def use_template(self, user_id: int, org_id: int, template_id: int) -> UseTemplateResponse:
+    async def use_template(
+        self,
+        user_id: int,
+        org_id: int,
+        template_id: int,
+        background_task=None,
+    ) -> UseTemplateResponse:
         """模板直用入口：查找或创建 Workspace"""
         # 1. 查询模板
         result = await self.db.execute(
             select(PlazaTemplate).where(
                 PlazaTemplate.id == template_id,
                 PlazaTemplate.org_id == org_id,
-                PlazaTemplate.status == 'published'
+                PlazaTemplate.status == "published",
             )
         )
         template = result.scalar_one_or_none()
         if not template:
             raise NotFoundException("模板不存在或已下线")
 
-        # 2. 查找现有 Workspace（用 first() 兼容极端情况下的重复记录）
+        # 2. 查找现有 Workspace
         ws_result = await self.db.execute(
             select(BusinessWorkspace).where(
                 BusinessWorkspace.user_id == user_id,
                 BusinessWorkspace.source_template_id == template_id,
-                BusinessWorkspace.type == 'template_direct',
-                BusinessWorkspace.status == 'active'
+                BusinessWorkspace.type == "template_direct",
+                BusinessWorkspace.status == "active",
             )
         )
         existing_ws = ws_result.scalars().first()
@@ -70,73 +290,63 @@ class WorkspaceService:
             return UseTemplateResponse(
                 workspace_id=existing_ws.id,
                 copaw_agent_id=existing_ws.copaw_agent_id,
-                is_new=False
+                is_new=False,
             )
 
-        # 3. 创建新 Workspace
-        # 3a. 准备 workspace 目录路径（先计算路径，workspace 创建后才有 ID）
-        # 临时使用 timestamp 作为占位符，flush 后替换为真实 ID
+        # 3. 创建 Workspace 记录 + 立即提交（释放行锁）
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
-            copaw_agent_id="",  # 临时占位
-            type='template_direct',
+            copaw_agent_id="",
+            type="template_direct",
             source_template_id=template_id,
-            sync_status='syncing',
-            status='active',
+            sync_status="syncing",
+            status="active",
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
         self.db.add(workspace)
-        await self.db.flush()
-
-        # 3b. 准备 workspace 目录
-        workspace_dir = self._prepare_workspace_dir(org_id, workspace.id)
-
-        # 3c. 创建 CoPaw Agent（传递 workspace_dir）
-        agent_result = await self.copaw.create_agent(
-            name=f"{template.name} - {user_id}",
-            description=template.description or "",
-            workspace_dir=workspace_dir
-        )
-        copaw_agent_id = agent_result['id']
-        workspace.copaw_agent_id = copaw_agent_id
-
-        # 3d. 同步配置
-        version_result = await self.db.execute(
-            select(TemplateVersion).where(
-                TemplateVersion.template_id == template_id,
-                TemplateVersion.version == template.current_version
-            )
-        )
-        version = version_result.scalar_one()
-
-        await self.sync_service.sync_workspace_from_template(workspace, version)
-
-        # 3d.1 安装技能和 MCP
-        await self._install_template_bindings(workspace, version.config_snapshot)
-
-        # 3e. 设置默认模型
-        await self._set_default_model(workspace, org_id)
-
-        workspace.sync_status = 'synced'
         await self.db.commit()
         await self.db.refresh(workspace)
 
+        ws_id = workspace.id
+
+        # 4. 启动后台同步
+        if background_task:
+            background_task(
+                _sync_workspace_async,
+                workspace_id=ws_id,
+                user_id=user_id,
+                org_id=org_id,
+                template_id=template_id,
+                workspace_type="template_direct",
+                template_name=template.name,
+                template_description=template.description or "",
+                instance_config=None,
+                copaw_base_url=self.copaw.base_url,
+                copaw_service_secret=self.copaw.service_secret,
+            )
+
         return UseTemplateResponse(
-            workspace_id=workspace.id,
-            copaw_agent_id=workspace.copaw_agent_id,
-            is_new=True
+            workspace_id=ws_id,
+            copaw_agent_id="",
+            is_new=True,
         )
 
-    async def collect_template(self, user_id: int, org_id: int, template_id: int) -> UseTemplateResponse:
+    async def collect_template(
+        self,
+        user_id: int,
+        org_id: int,
+        template_id: int,
+        background_task=None,
+    ) -> UseTemplateResponse:
         """收藏模板 → 创建 personal_instance"""
         # 1. 查询模板
         result = await self.db.execute(
             select(PlazaTemplate).where(
                 PlazaTemplate.id == template_id,
                 PlazaTemplate.org_id == org_id,
-                PlazaTemplate.status == 'published'
+                PlazaTemplate.status == "published",
             )
         )
         template = result.scalar_one_or_none()
@@ -148,14 +358,14 @@ class WorkspaceService:
             select(BusinessWorkspace).where(
                 BusinessWorkspace.user_id == user_id,
                 BusinessWorkspace.source_template_id == template_id,
-                BusinessWorkspace.type == 'personal_instance',
-                BusinessWorkspace.status == 'active'
+                BusinessWorkspace.type == "personal_instance",
+                BusinessWorkspace.status == "active",
             )
         )
         if ws_result.scalar_one_or_none():
             raise ConflictException(message="已收藏该模板")
 
-        # 3. 创建 workspace（同步写入展示配置到 instance_config）
+        # 3. 创建 workspace + 立即提交
         instance_config = {
             "display_category": template.display_category,
             "display_tags": template.display_tags or [],
@@ -168,58 +378,53 @@ class WorkspaceService:
             org_id=org_id,
             user_id=user_id,
             copaw_agent_id="",
-            type='personal_instance',
+            type="personal_instance",
             source_template_id=template_id,
             origin_template_id=template_id,
             origin_version=template.current_version,
             name=template.name,
             description=template.description,
             instance_config=instance_config,
-            sync_status='syncing',
-            status='active',
+            sync_status="syncing",
+            status="active",
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
         self.db.add(workspace)
-        await self.db.flush()
-
-        # 4. 准备目录 + 创建 CoPaw Agent
-        workspace_dir = self._prepare_workspace_dir(org_id, workspace.id)
-        agent_result = await self.copaw.create_agent(
-            name=f"{template.name} - {user_id}",
-            description=template.description or "",
-            workspace_dir=workspace_dir
-        )
-        copaw_agent_id = agent_result['id']
-        workspace.copaw_agent_id = copaw_agent_id
-
-        # 5. 同步模板配置
-        version_result = await self.db.execute(
-            select(TemplateVersion).where(
-                TemplateVersion.template_id == template_id,
-                TemplateVersion.version == template.current_version
-            )
-        )
-        version = version_result.scalar_one()
-        await self.sync_service.sync_workspace_from_template(workspace, version)
-
-        # 5.1 安装技能和 MCP
-        await self._install_template_bindings(workspace, version.config_snapshot)
-
-        # 6. 设置默认模型
-        await self._set_default_model(workspace, org_id)
-
-        workspace.sync_status = 'synced'
         await self.db.commit()
         await self.db.refresh(workspace)
 
+        ws_id = workspace.id
+
+        # 4. 启动后台同步
+        if background_task:
+            background_task(
+                _sync_workspace_async,
+                workspace_id=ws_id,
+                user_id=user_id,
+                org_id=org_id,
+                template_id=template_id,
+                workspace_type="personal_instance",
+                template_name=template.name,
+                template_description=template.description or "",
+                instance_config=instance_config,
+                copaw_base_url=self.copaw.base_url,
+                copaw_service_secret=self.copaw.service_secret,
+            )
+
         return UseTemplateResponse(
-            workspace_id=workspace.id,
-            copaw_agent_id=workspace.copaw_agent_id,
-            is_new=True
+            workspace_id=ws_id,
+            copaw_agent_id="",
+            is_new=True,
         )
 
-    async def create_custom_workspace(self, user_id: int, org_id: int, data: CreateWorkspaceRequest) -> UseTemplateResponse:
+    async def create_custom_workspace(
+        self,
+        user_id: int,
+        org_id: int,
+        data: CreateWorkspaceRequest,
+        background_task=None,
+    ) -> UseTemplateResponse:
         """自建空白 personal_instance"""
         instance_config = {
             "display_category": data.display_category,
@@ -233,147 +438,43 @@ class WorkspaceService:
             org_id=org_id,
             user_id=user_id,
             copaw_agent_id="",
-            type='personal_instance',
+            type="personal_instance",
             source_template_id=None,
             name=data.name,
             description=data.description,
             instance_config=instance_config,
-            sync_status='syncing',
-            status='active',
+            sync_status="syncing",
+            status="active",
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
         )
         self.db.add(workspace)
-        await self.db.flush()
-
-        workspace_dir = self._prepare_workspace_dir(org_id, workspace.id)
-        agent_result = await self.copaw.create_agent(
-            name=data.name,
-            description=data.description or "",
-            workspace_dir=workspace_dir
-        )
-        workspace.copaw_agent_id = agent_result['id']
-
-        # 设置默认模型
-        await self._set_default_model(workspace, org_id)
-
-        workspace.sync_status = 'synced'
         await self.db.commit()
         await self.db.refresh(workspace)
 
-        return UseTemplateResponse(
-            workspace_id=workspace.id,
-            copaw_agent_id=workspace.copaw_agent_id,
-            is_new=True
-        )
+        ws_id = workspace.id
 
-    async def _set_default_model(self, workspace, org_id: int):
-        """为 workspace 设置默认模型（仅选对该用户可见的模型）。"""
-        try:
-            user_result = await self.db.execute(
-                select(User).where(User.id == workspace.user_id)
-            )
-            user = user_result.scalar_one_or_none()
-            if not user:
-                return
-            hrm_svc = HrmSysUserService(self.db)
-            hrm_row = await hrm_svc.get_by_code(user.user_code or "")
-            dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm_row)
-            dept_id = None
-            dept_name = None
-            if hrm_row:
-                dept_id = (hrm_row.dept_id or "").strip() or None
-                dept_name = (hrm_row.dept_name or "").strip() or None
-            principal = Principal(
-                user_id=user.id,
+        # 启动后台同步（自建 workspace 无模板配置，只需创建 Agent）
+        if background_task:
+            background_task(
+                _sync_workspace_async,
+                workspace_id=ws_id,
+                user_id=user_id,
                 org_id=org_id,
-                role=user.role,
-                dept_hierarchy=dept_hierarchy,
-                dept_id=dept_id,
-                dept_name=dept_name,
+                template_id=None,
+                workspace_type="personal_instance",
+                template_name=data.name,
+                template_description=data.description or "",
+                instance_config=instance_config,
+                copaw_base_url=self.copaw.base_url,
+                copaw_service_secret=self.copaw.service_secret,
             )
-            picked = await ModelService(self.db).pick_default_visible_entry(
-                org_id, principal
-            )
-            if picked:
-                entry, provider = picked
-                await self.copaw.set_active_model(
-                    workspace.copaw_agent_id, provider.provider_key, entry.model_key
-                )
-                workspace.default_model_id = entry.id
-        except Exception:
-            pass
 
-    async def _install_template_bindings(self, workspace: BusinessWorkspace, config: dict):
-        """从模板配置中安装技能和 MCP 绑定到新工作区"""
-        # 安装 skills
-        skills_config = config.get("skills", [])
-        for skill_snap in skills_config:
-            skill_id = skill_snap.get("skill_id")
-            if not skill_id:
-                continue
-
-            # 查找当前 Skill 信息以获取包路径
-            skill_result = await self.db.execute(
-                select(Skill).where(Skill.id == skill_id, Skill.status == 'active')
-            )
-            skill = skill_result.scalar_one_or_none()
-            if skill and skill.latest_package_path:
-                try:
-                    await self.copaw.upload_skill(workspace.copaw_agent_id, skill.latest_package_path)
-                except Exception:
-                    pass
-
-            binding = InstanceSkillBinding(
-                workspace_id=workspace.id,
-                skill_id=skill_id,
-                installed_version=skill_snap.get("version", 1),
-                relation_type='template_bundled',
-                status='active',
-            )
-            self.db.add(binding)
-
-        # 安装 MCPs
-        mcps_config = config.get("mcps", [])
-        for mcp_snap in mcps_config:
-            mcp_id = mcp_snap.get("mcp_id")
-            if not mcp_id:
-                continue
-
-            # 查找当前 MCP 配置
-            mcp_result = await self.db.execute(
-                select(Mcp).where(Mcp.id == mcp_id, Mcp.status == 'active')
-            )
-            mcp = mcp_result.scalar_one_or_none()
-            if mcp and mcp.config:
-                try:
-                    raw_config = mcp.config
-                    if "mcpServers" in mcp.config:
-                        servers = mcp.config["mcpServers"]
-                        if servers:
-                            raw_config = next(iter(servers.values()))
-                    client_config = dict(raw_config)
-                    if "url" in client_config and "transport" not in client_config:
-                        client_config["transport"] = "streamable_http"
-                    elif client_config.get("transport") == "http":
-                        client_config["transport"] = "streamable_http"
-                    if "name" not in client_config:
-                        client_config["name"] = mcp.name
-                    if "enabled" not in client_config:
-                        client_config["enabled"] = True
-                    await self.copaw.create_mcp(workspace.copaw_agent_id, mcp.name, client_config)
-                except Exception:
-                    pass
-
-            binding = InstanceMcpBinding(
-                workspace_id=workspace.id,
-                mcp_id=mcp_id,
-                relation_type='template_bundled',
-                config_snapshot=mcp.config if mcp else None,
-                source_mcp_id=mcp_id,
-                status='active',
-            )
-            self.db.add(binding)
+        return UseTemplateResponse(
+            workspace_id=ws_id,
+            copaw_agent_id="",
+            is_new=True,
+        )
 
     async def list_user_workspaces(self, user_id: int, org_id: int) -> list[WorkspaceResponse]:
         result = await self.db.execute(

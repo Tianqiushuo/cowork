@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.deps import get_current_user, Principal
@@ -26,6 +26,7 @@ async def list_workspaces(
 @router.post("", response_model=UseTemplateResponse)
 async def create_workspace(
     data: CreateWorkspaceRequest,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     request: Request = None,
@@ -33,12 +34,15 @@ async def create_workspace(
     """自建 Agent → 创建空白 personal_instance"""
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
-    return await service.create_custom_workspace(principal.user_id, principal.org_id, data)
+    return await service.create_custom_workspace(
+        principal.user_id, principal.org_id, data, background_tasks.add
+    )
 
 
 @router.post("/use-template/{template_id}", response_model=UseTemplateResponse)
 async def use_template(
     template_id: int,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     request: Request = None,
@@ -46,12 +50,15 @@ async def use_template(
     """模板直用"""
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
-    return await service.use_template(principal.user_id, principal.org_id, template_id)
+    return await service.use_template(
+        principal.user_id, principal.org_id, template_id, background_tasks.add
+    )
 
 
 @router.post("/collect/{template_id}", response_model=UseTemplateResponse)
 async def collect_template(
     template_id: int,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     request: Request = None,
@@ -59,7 +66,9 @@ async def collect_template(
     """收藏模板 → 创建 personal_instance"""
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
-    return await service.collect_template(principal.user_id, principal.org_id, template_id)
+    return await service.collect_template(
+        principal.user_id, principal.org_id, template_id, background_tasks.add
+    )
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)

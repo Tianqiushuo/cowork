@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Outlet } from 'react-router-dom';
-import { Layout, Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip, Menu } from 'antd';
+import { Layout, Button, message, Divider, Select, Drawer, Spin, Tag, Space, Popconfirm, Typography, Tooltip, Menu, Alert } from 'antd';
 import {
   isWorkspaceNotFoundError,
   notifyWorkspaceAccessDeniedAndGoHome,
@@ -364,9 +364,38 @@ export default function ChatLayout() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
+  const [syncPollingTimer, setSyncPollingTimer] = useState<ReturnType<typeof setInterval> | null>(null);
   const isMobile = useIsMobile();
   const wxWorkShellRef = useRef<HTMLDivElement>(null);
   useWxWorkIosChatViewportFix(isMobile, wxWorkShellRef);
+
+  // sync_status 轮询：当 workspace 处于 syncing 状态时，定期刷新
+  useEffect(() => {
+    if (!workspace || workspace.sync_status !== 'syncing') {
+      if (syncPollingTimer) {
+        clearInterval(syncPollingTimer);
+        setSyncPollingTimer(null);
+      }
+      return;
+    }
+
+    const timer = setInterval(() => {
+      workspacesApi.getWorkspace(wid).then((ws) => {
+        setWorkspace(ws);
+        if (ws.sync_status !== 'syncing') {
+          clearInterval(timer);
+          setSyncPollingTimer(null);
+        }
+      }).catch(() => {});
+    }, 3000);
+
+    setSyncPollingTimer(timer);
+
+    return () => {
+      clearInterval(timer);
+      setSyncPollingTimer(null);
+    };
+  }, [workspace?.sync_status, wid]);
 
   useEffect(() => {
     let cancelled = false;
@@ -501,6 +530,48 @@ export default function ChatLayout() {
     </Space>
   ), [wid, workspace?.default_model_id, isPersonal, isMobile]);
 
+  // 同步状态提示
+  const syncStatusBanner = useMemo(() => {
+    if (!workspace) return null;
+    if (workspace.sync_status === 'syncing') {
+      return (
+        <Alert
+          type="info"
+          showIcon
+          icon={<Spin size="small" />}
+          message="Agent 初始化中"
+          description="正在加载技能和配置，聊天功能将在稍后就绪，请稍候..."
+          style={{ borderRadius: 0, flexShrink: 0 }}
+        />
+      );
+    }
+    if (workspace.sync_status === 'sync_failed') {
+      return (
+        <Alert
+          type="warning"
+          showIcon
+          message="Agent 初始化失败"
+          description={
+            <Space>
+              <span>部分功能可能不可用，已记录错误信息。</span>
+              <Button
+                size="small"
+                type="link"
+                onClick={() => {
+                  workspacesApi.getWorkspace(wid).then(setWorkspace).catch(() => {});
+                }}
+              >
+                刷新状态
+              </Button>
+            </Space>
+          }
+          style={{ borderRadius: 0, flexShrink: 0 }}
+        />
+      );
+    }
+    return null;
+  }, [workspace?.sync_status, wid]);
+
   const outletContext = useMemo(
     (): ChatContext => ({
       workspaceId: wid,
@@ -567,6 +638,7 @@ export default function ChatLayout() {
               position: 'relative',
             }}
           >
+            {syncStatusBanner}
             <div className={layoutStyles.outlet}>
               <Outlet context={outletContext} />
             </div>
@@ -574,6 +646,7 @@ export default function ChatLayout() {
         </Layout>
       ) : (
         <div className={layoutStyles.outlet}>
+          {syncStatusBanner}
           <Outlet context={outletContext} />
         </div>
       )}
