@@ -7,7 +7,34 @@ import { WelcomePrompts } from '@agentscope-ai/chat';
 import { emit } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Context/useChatAnywhereEventEmitter';
 import type { TFunction } from 'i18next';
 
+function setPromptIntoSenderInput(query: string) {
+  if (typeof document === 'undefined') return false;
+
+  const input = document.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+    '.copaw-sender textarea, .copaw-sender .ant-input, textarea, input.ant-input',
+  );
+  if (!input) return false;
+
+  const prototype =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+
+  if (setter) setter.call(input, query);
+  else input.value = query;
+
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  input.focus();
+  const length = query.length;
+  input.setSelectionRange?.(length, length);
+  return true;
+}
+
 function fillSenderWithPrompt(query: string) {
+  if (setPromptIntoSenderInput(query)) return;
+
   emit({
     type: 'handleSetSenderContent',
     data: { query },
