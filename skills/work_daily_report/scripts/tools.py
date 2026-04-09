@@ -38,6 +38,8 @@ BASE = "https://filebase.sundray.com"
 BASE_ADD_PLAN_EMBED = "https://filebase-sundray.atrust.sangfor.com"
 PATH_ADD_PLAN = "/agent/add-plan"
 PATH_WORK_DAY_DETAIL = "/sf/api/report/WorkDayDetail"
+PATH_GET_PROJECT_LIST = "/sf/api/report/getProjectList"
+PATH_UPDATE_NEXT_WORK_PLAN = "/sf/api/report/updateNextWorkPlan"
 PATH_EDIT_LOG = "/sf/api/report/editLogDayDetail"
 
 ENV_AUTH_HEADER = "WORK_DAILY_REPORT_AUTHORIZATION"
@@ -320,6 +322,52 @@ def list_reports_query_params(
     return p
 
 
+def get_project_list_query_params(cus_or_cha: str) -> dict[str, str]:
+    """getProjectList GET：query 键 CusOrCha（客户/渠道 ID）、EmployeeNo（JWT user_code）。"""
+    cid = _norm(cus_or_cha)
+    if not cid:
+        raise ValueError("CusOrCha（客户/渠道 ID）不能为空")
+    p: dict[str, str] = {"CusOrCha": cid}
+    eno = _employee_no_str_from_workspace_token()
+    if eno is not None:
+        p["EmployeeNo"] = eno
+    return p
+
+
+def _normalize_project_list_item(row: dict[str, Any]) -> dict[str, Any]:
+    """接口 Data 单行 → 助手可用字段（键名为英文 snake_case）。"""
+    return {
+        "prj_id": row.get("PrjId"),
+        "prj_name": row.get("PrjName"),
+        "user_name": row.get("UserName"),
+        "customer_name": row.get("CustomerName"),
+        "channel_name": row.get("ChannelName"),
+        "next_work_plan": row.get("NextWorkPlan"),
+    }
+
+
+def fetch_project_list_raw(
+    cus_or_cha: str,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """GET getProjectList；入参为客户/渠道编码 CusOrCha。"""
+    try:
+        params = get_project_list_query_params(cus_or_cha)
+    except ValueError as e:
+        return {"error": True, "detail": str(e)}
+    q = urllib.parse.urlencode(params, encoding="utf-8")
+    url = f"{BASE}{PATH_GET_PROJECT_LIST}?{q}"
+    req = urllib.request.Request(url, headers=_request_headers(), method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode() if e.fp else ""
+        return {"error": True, "status": e.code, "detail": body}
+    except Exception as e:
+        return {"error": True, "detail": str(e)}
+
+
 def fetch_workday_reports_raw(
     cus_or_cha_name: Optional[str] = None,
     timeout: int = 30,
@@ -336,6 +384,36 @@ def fetch_workday_reports_raw(
     except urllib.error.HTTPError as e:
         body = e.read().decode() if e.fp else ""
         return {"error": True, "status": e.code, "detail": body}
+    except Exception as e:
+        return {"error": True, "detail": str(e)}
+
+
+def update_next_work_plan_raw(
+    prj_id: str,
+    next_work_plan: str,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """POST updateNextWorkPlan；JSON 体 PrjId、NextWorkPlan（必填）；能解析 JWT 时带 EmployeeNo。"""
+    pid = _norm(prj_id)
+    nwp = _norm(next_work_plan)
+    if not pid:
+        return {"error": True, "detail": "PrjId 不能为空"}
+    if not nwp:
+        return {"error": True, "detail": "NextWorkPlan 不能为空"}
+    body: dict[str, Any] = {"PrjId": pid, "NextWorkPlan": nwp}
+    eno = _employee_no_str_from_workspace_token()
+    if eno is not None:
+        body["EmployeeNo"] = eno
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    headers = {**_request_headers(), "Content-Type": "application/json"}
+    url = f"{BASE}{PATH_UPDATE_NEXT_WORK_PLAN}"
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        b = e.read().decode() if e.fp else ""
+        return {"error": True, "status": e.code, "detail": b}
     except Exception as e:
         return {"error": True, "detail": str(e)}
 
@@ -434,6 +512,29 @@ def fetch_workday_reports(
     cus_or_cha_name: str = "",
 ) -> dict[str, Any]:
     return fetch_workday_reports_raw(cus_or_cha_name=cus_or_cha_name or None)
+
+
+# 未挂 @skill.tool：项目列表/下一步计划暂不纳入本技能对外能力，保留实现供日后启用。
+def fetch_project_list(cus_or_cha: str) -> dict[str, Any]:
+    raw = fetch_project_list_raw(cus_or_cha)
+    if raw.get("error"):
+        return raw
+    data = raw.get("Data")
+    rows: list[dict[str, Any]] = []
+    if isinstance(data, list):
+        for x in data:
+            if isinstance(x, dict):
+                rows.append(_normalize_project_list_item(x))
+    return {
+        "projects": rows,
+        "code": raw.get("Code"),
+        "message": raw.get("Message"),
+    }
+
+
+# 未挂 @skill.tool：同上。
+def update_project_next_work_plan(prj_id: str, next_work_plan: str) -> dict[str, Any]:
+    return update_next_work_plan_raw(prj_id, next_work_plan)
 
 
 @skill.tool(
