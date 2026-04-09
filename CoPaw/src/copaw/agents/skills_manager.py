@@ -653,6 +653,7 @@ def _build_skill_metadata(
     *,
     source: str,
     protected: bool = False,
+    signature: str = "",
 ) -> dict[str, Any]:
     """Build the manifest-facing metadata for one concrete skill directory.
 
@@ -673,7 +674,7 @@ def _build_skill_metadata(
         "description": str(post.get("description", "") or ""),
         "version_text": _extract_version(post),
         "commit_text": "",
-        "signature": _build_signature(skill_dir),
+        "signature": signature or _build_signature(skill_dir),
         "source": source,
         "protected": protected,
         "requirements": requirements.model_dump(),
@@ -928,11 +929,13 @@ def reconcile_pool_manifest() -> dict[str, Any]:
             )
             has_config = "config" in existing
             config = existing.get("config") if has_config else None
+            sig = _build_signature(skill_dir)
             skills[skill_name] = _build_skill_metadata(
                 skill_name,
                 skill_dir,
                 source=source,
                 protected=protected,
+                signature=sig,
             )
             if has_config:
                 skills[skill_name]["config"] = config
@@ -955,6 +958,7 @@ def _compute_sync_to_pool(
     workspace_skill_dir: Path,
     pool_manifest: dict[str, Any],
     entry: dict[str, Any],
+    workspace_signature: str = "",
 ) -> dict[str, Any]:
     """Compute one workspace skill's relationship to the shared pool.
 
@@ -985,9 +989,9 @@ def _compute_sync_to_pool(
     if pool_entry is None:
         return {"status": "not_synced", "pool_name": pool_name}
 
-    workspace_signature = _build_signature(workspace_skill_dir)
+    ws_sig = workspace_signature or _build_signature(workspace_skill_dir)
     pool_signature = pool_entry.get("signature", "")
-    if workspace_signature == pool_signature:
+    if ws_sig == pool_signature:
         return {"status": "synced", "pool_name": pool_name}
 
     return {"status": "conflict", "pool_name": pool_name}
@@ -1027,7 +1031,10 @@ def reconcile_workspace_manifest(workspace_dir: Path) -> dict[str, Any]:
     workspace_skills_dir = get_workspace_skills_dir(workspace_dir)
     workspace_skills_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = get_workspace_skill_manifest_path(workspace_dir)
-    pool_manifest = reconcile_pool_manifest()
+    pool_manifest = _read_json_unlocked(
+        get_pool_skill_manifest_path(),
+        _default_pool_manifest(),
+    )
     builtin_names = pool_manifest.get("builtin_skill_names", [])
 
     if not manifest_path.exists():
@@ -1077,6 +1084,7 @@ def reconcile_workspace_manifest(workspace_dir: Path) -> dict[str, Any]:
                 skill_dir,
                 source=source,
                 protected=False,
+                signature=workspace_signature,
             )
             next_entry = {
                 "enabled": enabled,
@@ -1092,6 +1100,7 @@ def reconcile_workspace_manifest(workspace_dir: Path) -> dict[str, Any]:
                         "source": source,
                         "sync_to_pool": existing.get("sync_to_pool") or {},
                     },
+                    workspace_signature=workspace_signature,
                 ),
                 "updated_at": _timestamp(),
             }

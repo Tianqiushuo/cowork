@@ -85,6 +85,17 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
     if not skill:
         raise NotFoundException("Skill 不存在")
 
+    # 防重：已安装则幂等返回
+    existing_binding = await db.execute(
+        select(InstanceSkillBinding).where(
+            InstanceSkillBinding.workspace_id == workspace_id,
+            InstanceSkillBinding.skill_id == skill_id,
+            InstanceSkillBinding.status == 'active',
+        )
+    )
+    if existing_binding.scalar_one_or_none():
+        return {"message": "安装成功"}
+
     # Upload to CoPaw
     copaw = request.app.state.copaw_client
     if skill.latest_package_path:
