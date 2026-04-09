@@ -2010,3 +2010,137 @@ CoPaw/
   - 修改内容：将无条件调用改为仅当 session 文件存在时才调用
   - 原因：新会话无 session 文件，`load_session_state` 跳过，memory 中 system prompt 已是最新，rebuild 纯属冗余
   - 效果：新会话首条消息省掉 AGENTS.md / SOUL.md / PROFILE.md 三次磁盘读取（约 50-200ms）
+
+---
+
+## 2026-04-09 技能安装性能优化 — reconcile O(n²) 降为 O(n)
+
+### 问题描述
+
+重启 CoPaw 后端后，安装 skill 越来越慢：第一个 <1s，第 10 个 ~15s，第 20+ 个超过 60s 导致超时。
+
+### 原因分析
+
+`reconcile_workspace_manifest()` 每次安装 skill 都会触发，内部存在三重冗余：
+
+1. **无条件调用 `reconcile_pool_manifest()`**（第 1030 行）：全量扫描 pool 目录，对每个 pool skill 调用 `_build_signature()`（遍历所有文件做 SHA256）
+2. **同一个 workspace skill 的 signature 被计算 3 次**：第 1059 行（workspace reconcile）、第 676 行（`_build_skill_metadata` 内部）、第 988 行（`_compute_sync_to_pool` 内部）
+3. **安装后 `schedule_agent_reload()` 触发 agent 重载**，重载时 `ensure_skills_initialized()` 又调一次 `reconcile_workspace_manifest()`
+
+安装第 N 个 skill 时 signature 计算 ≈ 3N 次，O(n²) 累积。
+
+### 修改详情
+
+**修改文件：** `CoPaw/src/copaw/agents/skills_manager.py`
+
+**改动 1：`_build_skill_metadata()` 加 `signature` 可选参数**
+
+位置：第 650 行
+
+```python
+# 修改前
+def _build_skill_metadata(
+    skill_name: str, skill_dir: Path, *, source: str, protected: bool = False,
+) -> dict[str, Any]:
+    ...
+    return { ..., "signature": _build_signature(skill_dir), ... }
+
+# 修改后
+def _build_skill_metadata(
+    skill_name: str, skill_dir: Path, *, source: str, protected: bool = False,
+    signature: str = "",
+) -> dict[str, Any]:
+    ...
+    return { ..., "signature": signature or _build_signature(skill_dir), ... }
+```
+
+**改动 2：`_compute_sync_to_pool()` 加 `workspace_signature` 可选参数**
+
+位置：第 953 行
+
+```python
+# 修改前
+def _compute_sync_to_pool(
+    skill_name, workspace_skill_dir, pool_manifest, entry,
+) -> dict[str, Any]:
+    ...
+    workspace_signature = _build_signature(workspace_skill_dir)
+
+# 修改后
+def _compute_sync_to_pool(
+    skill_name, workspace_skill_dir, pool_manifest, entry,
+    workspace_signature: str = "",
+) -> dict[str, Any]:
+    ...
+    ws_sig = workspace_signature or _build_signature(workspace_skill_dir)
+```
+
+**改动 3：`reconcile_pool_manifest()` 内部传 signature**
+
+位置：第 909 行 `_update` 闭包
+
+```python
+# 修改前
+skills[skill_name] = _build_skill_metadata(skill_name, skill_dir, source=source, protected=protected)
+
+# 修改后
+sig = _build_signature(skill_dir)
+skills[skill_name] = _build_skill_metadata(skill_name, skill_dir, source=source, protected=protected, signature=sig)
+```
+
+**改动 4：`reconcile_workspace_manifest()` 内部传参消除冗余**
+
+位置：第 1036 行 `_update` 闭包
+
+```python
+# 修改前
+metadata = _build_skill_metadata(skill_name, skill_dir, source=source, protected=False)
+...
+"sync_to_pool": _compute_sync_to_pool(skill_name, skill_dir, pool_manifest, {...}),
+
+# 修改后
+metadata = _build_skill_metadata(skill_name, skill_dir, source=source, protected=False, signature=workspace_signature)
+...
+"sync_to_pool": _compute_sync_to_pool(skill_name, skill_dir, pool_manifest, {...}, workspace_signature=workspace_signature),
+```
+
+**改动 5：`reconcile_workspace_manifest()` 第 1030 行改为只读 pool manifest**
+
+```python
+# 修改前
+pool_manifest = reconcile_pool_manifest()
+
+# 修改后
+pool_manifest = _read_json_unlocked(
+    get_pool_skill_manifest_path(),
+    _default_pool_manifest(),
+)
+```
+
+不再每次 workspace reconcile 都全量重建 pool manifest。pool manifest 由其他 13 个调用方（pool 操作、builtin 同步等）负责更新。
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用此修改！**
+
+- [ ] 检查 `_build_skill_metadata()` 是否有 `signature` 可选参数
+- [ ] 检查 `_compute_sync_to_pool()` 是否有 `workspace_signature` 可选参数
+- [ ] 检查 `reconcile_pool_manifest()` 的 `_update` 闭包是否传 `signature=sig`
+- [ ] 检查 `reconcile_workspace_manifest()` 的 `_update` 闭包是否传 `signature=workspace_signature` 和 `workspace_signature=workspace_signature`
+- [ ] 检查 `reconcile_workspace_manifest()` 第 1030 行是否为 `_read_json_unlocked(...)` 而非 `reconcile_pool_manifest()`
+- [ ] 连续安装 10+ 个 skill，确认每个耗时稳定（<3s）
+
+### 相关文件
+
+```
+CoPaw/
+└── src/copaw/agents/skills_manager.py    # 改动 1-5
+```
+
+### 历史记录
+
+- **2026-04-09**：技能安装性能优化
+  - 修改文件：`CoPaw/src/copaw/agents/skills_manager.py`
+  - 改动：`_build_skill_metadata` 和 `_compute_sync_to_pool` 接受预计算 signature 参数；`reconcile_pool_manifest` 内部传 signature；`reconcile_workspace_manifest` 内部传参消除冗余 + 改为只读 pool manifest
+  - 原因：每次安装 skill 触发全量 reconcile，signature 被重复计算 3N 次，O(n²) 累积导致超时
+  - 效果：每个 skill 的 signature 从 3 次降为 1 次，workspace reconcile 不再触发 pool 全量重建，安装耗时从 O(n²) 降为 O(n)

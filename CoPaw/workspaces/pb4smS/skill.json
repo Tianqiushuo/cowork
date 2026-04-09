@@ -1,0 +1,36 @@
+{
+  "schema_version": "workspace-skill-manifest.v1",
+  "version": 1775745715372,
+  "skills": {
+    "pptx": {
+      "enabled": true,
+      "channels": [
+        "all"
+      ],
+      "source": "customized",
+      "metadata": {
+        "name": "pptx",
+        "description": "Use this skill any time a .pptx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates, layouts, speaker notes, or comments. Trigger whenever the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx filename, regardless of what they plan to do with the content afterward. If a .pptx file needs to be opened, created, or touched, use this skill.",
+        "version_text": "",
+        "commit_text": "",
+        "signature": "d7c2a5499b7d895bc69818f216003eb78a3e9af96e0295a4803d2ff02e450333",
+        "source": "customized",
+        "protected": false,
+        "requirements": {
+          "require_bins": [],
+          "require_envs": []
+        },
+        "updated_at": "2026-04-09T14:41:55.372614Z"
+      },
+      "requirements": {
+        "require_bins": [],
+        "require_envs": []
+      },
+      "sync_to_pool": {
+        "status": "conflict",
+        "pool_name": "pptx"
+      },
+      "updated_at": "2026-04-09T14:41:55.372658Z"
+    }
+  }
+}
