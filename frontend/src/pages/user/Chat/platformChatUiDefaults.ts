@@ -2,13 +2,38 @@
  * 与 CoPaw console OptionsPanel/defaultConfig + Chat/index 中 spread 的 UI 配置对齐，
  * 保证欢迎区、主题色、输入区说明等与 console 一致。
  */
+import React from 'react';
+import { WelcomePrompts } from '@agentscope-ai/chat';
+import { emit } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/Context/useChatAnywhereEventEmitter';
 import type { TFunction } from 'i18next';
 
+function fillSenderWithPrompt(query: string) {
+  emit({
+    type: 'handleSetSenderContent',
+    data: { query },
+  });
+}
+
 /**
- * 示例问题点击后填入输入框：走库内 Welcome 的 emit(handleSetSenderContent)，
- * 与 Input 中 useChatAnywhereEventEmitter 监听一致（见 @agentscope-ai/chat Chat/Welcome）。
+ * 显式接管示例问题点击行为，只回填输入框，不直接 submit。
+ * 这样即使库内部 Welcome 的默认分支变化，平台行为也保持稳定。
  */
-const WELCOME_PROMPT_FILLS_INPUT = { promptClickFillsInput: true as const };
+const WELCOME_PROMPT_FILLS_INPUT = {
+  promptClickFillsInput: true as const,
+  render: (props: {
+    greeting?: string | React.ReactElement;
+    description?: string | React.ReactElement;
+    avatar?: string | React.ReactElement;
+    prompts?: { value: string; label?: string; icon?: React.ReactElement }[];
+  }) =>
+    React.createElement(WelcomePrompts, {
+      greeting: props.greeting,
+      avatar: props.avatar,
+      description: props.description,
+      prompts: props.prompts,
+      onClick: fillSenderWithPrompt,
+    }),
+};
 
 /** CoPaw console 欢迎头像（与 console Chat 中 nick/avatar 一致） */
 export const DEFAULT_ASSISTANT_AVATAR =
