@@ -25,13 +25,14 @@ const WELCOME_PROMPT_FILLS_INPUT = {
     description?: string | React.ReactElement;
     avatar?: string | React.ReactElement;
     prompts?: { value: string; label?: string; icon?: React.ReactElement }[];
+    onClick?: (query: string) => void;
   }) =>
     React.createElement(WelcomePrompts, {
       greeting: props.greeting,
       avatar: props.avatar,
       description: props.description,
       prompts: props.prompts,
-      onClick: fillSenderWithPrompt,
+      onClick: props.onClick ?? fillSenderWithPrompt,
     }),
 };
 
