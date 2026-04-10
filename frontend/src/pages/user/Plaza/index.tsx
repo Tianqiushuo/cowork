@@ -122,6 +122,11 @@ export default function PlazaPage() {
   }, [checkTabsScroll, layerTabs, activeLayer, searchQuery]);
 
   const handleCollect = async (templateId: number) => {
+    const tpl = templates.find((t) => t.id === templateId);
+    if (tpl?.display_link) {
+      message.warning('该应用为外链应用，不支持复制到个人空间');
+      return;
+    }
     setCollectingId(templateId);
     try {
       const result = await workspacesApi.collectTemplate(templateId);

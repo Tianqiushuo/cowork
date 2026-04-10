@@ -262,7 +262,7 @@ class TemplateService:
                 ai_app_layer_join_on(PlazaTemplate.display_category),
             )
             .where(*base_where)
-            .order_by(PlazaTemplate.created_at.desc())
+            .order_by(PlazaTemplate.display_order.asc(), PlazaTemplate.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -294,7 +294,7 @@ class TemplateService:
                 ai_app_layer_join_on(PlazaTemplate.display_category),
             )
             .where(*base_where)
-            .order_by(PlazaTemplate.created_at.desc())
+            .order_by(PlazaTemplate.display_order.asc(), PlazaTemplate.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -321,7 +321,7 @@ class TemplateService:
                 ai_app_layer_join_on(PlazaTemplate.display_category),
             )
             .where(*base_where)
-            .order_by(PlazaTemplate.created_at.desc())
+            .order_by(PlazaTemplate.display_order.asc(), PlazaTemplate.created_at.desc())
         )
         result = await self.db.execute(list_q)
         paired = [(r[0], r[1]) for r in result.all()]
@@ -346,7 +346,7 @@ class TemplateService:
                 ai_app_layer_join_on(PlazaTemplate.display_category),
             )
             .where(*base_where)
-            .order_by(PlazaTemplate.created_at.desc())
+            .order_by(PlazaTemplate.display_order.asc(), PlazaTemplate.created_at.desc())
         )
         result = await self.db.execute(list_q)
         paired = [(r[0], r[1]) for r in result.all()]
