@@ -137,8 +137,10 @@ async def _sync_workspace_async(
             # 安全：agent.json 中的 workspace_dir 固定为 /workspace
             agent_cfg["workspace_dir"] = "/workspace"
 
-            # 6. 复制 skill zip 包到本地（替代 N 次 HTTP upload_skill）
+            # 6. 解压 skill zip 包到本地（替代 N 次 HTTP upload_skill）
+            import zipfile
             skills_config = config.get("skills", [])
+            extracted_skill_names = []
             for skill_snap in skills_config:
                 skill_id = skill_snap.get("skill_id")
                 if not skill_id:
@@ -151,10 +153,36 @@ async def _sync_workspace_async(
                     try:
                         skills_dir = workspace_dir / "skills"
                         skills_dir.mkdir(exist_ok=True)
-                        dest = skills_dir / os.path.basename(skill.latest_package_path)
-                        shutil.copy2(skill.latest_package_path, dest)
+                        # 解压 zip 到 skills 目录（CoPaw 扫描的是目录，不是 zip）
+                        with zipfile.ZipFile(skill.latest_package_path, "r") as zf:
+                            # 检查 zip 内是否包含单一的 skill 根目录
+                            top_entries = set()
+                            for name in zf.namelist():
+                                part = name.split("/")[0]
+                                if part:
+                                    top_entries.add(part)
+                            if len(top_entries) == 1:
+                                # zip 内有单一根目录 → 解压后重命名为 skill 名
+                                skill_name = skill.name or top_entries.pop()
+                                extract_tmp = skills_dir / f"_tmp_{skill_id}"
+                                zf.extractall(extract_tmp)
+                                inner_dir = extract_tmp / list(top_entries)[0]
+                                dest_dir = skills_dir / skill_name
+                                if dest_dir.exists():
+                                    shutil.rmtree(dest_dir)
+                                inner_dir.rename(dest_dir)
+                                shutil.rmtree(extract_tmp)
+                                extracted_skill_names.append(skill_name)
+                            else:
+                                # 扁平结构或多个顶层 → 直接解压
+                                zf.extractall(skills_dir)
+                                # 记录解压出的目录名
+                                for entry in zf.namelist():
+                                    part = entry.split("/")[0]
+                                    if part and part not in extracted_skill_names:
+                                        extracted_skill_names.append(part)
                     except Exception as e:
-                        logger.warning(f"复制 skill 包失败 {skill_id}: {e}")
+                        logger.warning(f"解压 skill 包失败 {skill_id}: {e}")
 
                 binding = InstanceSkillBinding(
                     workspace_id=workspace_id,
@@ -164,6 +192,29 @@ async def _sync_workspace_async(
                     status="active",
                 )
                 db.add(binding)
+
+            # 6.1 预写 skill.json manifest，设置新 skill 为 enabled
+            if extracted_skill_names:
+                skill_manifest_path = workspace_dir / "skill.json"
+                if skill_manifest_path.exists():
+                    with open(skill_manifest_path, "r", encoding="utf-8") as f:
+                        manifest = json.load(f)
+                else:
+                    manifest = {
+                        "schema_version": "workspace-skill-manifest.v1",
+                        "version": 0,
+                        "skills": {},
+                    }
+                for sname in extracted_skill_names:
+                    if sname not in manifest.get("skills", {}):
+                        manifest.setdefault("skills", {})[sname] = {
+                            "enabled": True,
+                            "channels": ["all"],
+                        }
+                    else:
+                        manifest["skills"][sname]["enabled"] = True
+                with open(skill_manifest_path, "w", encoding="utf-8") as f:
+                    json.dump(manifest, f, ensure_ascii=False, indent=2)
 
             # 7. 处理 MCP 配置（写入 agent.json + 创建 DB 绑定）
             mcps_config = config.get("mcps", [])

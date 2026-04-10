@@ -42,6 +42,8 @@ async def get_config(
 ):
     """获取工作区配置"""
     ws = await _get_workspace(workspace_id, principal, db)
+    if not ws.copaw_agent_id:
+        return {}
     copaw = request.app.state.copaw_client
     agent_config = await copaw.get_agent_config(ws.copaw_agent_id)
     return agent_config.get("running", {})

@@ -61,6 +61,8 @@ async def get_channels(
 ):
     """获取 workspace 的所有渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    if not workspace.copaw_agent_id:
+        return {}
     copaw_client = request.app.state.copaw_client
     raw = await copaw_client.get_agent_channels(workspace.copaw_agent_id)
     return _filter_channel_payload(raw, principal)
@@ -75,6 +77,8 @@ async def get_channel_types(
 ):
     """获取可用渠道类型列表"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
+    if not workspace.copaw_agent_id:
+        return []
     copaw_client = request.app.state.copaw_client
     raw = await copaw_client.get_channel_types(workspace.copaw_agent_id)
     return _filter_channel_types(raw, principal)

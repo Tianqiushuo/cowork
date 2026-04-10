@@ -35,7 +35,7 @@ async def create_workspace(
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
     return await service.create_custom_workspace(
-        principal.user_id, principal.org_id, data, background_tasks.add
+        principal.user_id, principal.org_id, data, background_tasks.add_task
     )
 
 
@@ -51,7 +51,7 @@ async def use_template(
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
     return await service.use_template(
-        principal.user_id, principal.org_id, template_id, background_tasks.add
+        principal.user_id, principal.org_id, template_id, background_tasks.add_task
     )
 
 
@@ -67,7 +67,7 @@ async def collect_template(
     copaw_client = request.app.state.copaw_client
     service = WorkspaceService(db, copaw_client)
     return await service.collect_template(
-        principal.user_id, principal.org_id, template_id, background_tasks.add
+        principal.user_id, principal.org_id, template_id, background_tasks.add_task
     )
 
 

@@ -72,19 +72,23 @@ class ChatService:
 
         # 2. 获取 workspace 的 channel 配置（判断哪些渠道已启用）
         enabled_channels = set()
-        try:
-            agent_config = await self.copaw.get_agent(workspace.copaw_agent_id)
-            if agent_config.get("channels"):
-                for ch_name, ch_config in agent_config["channels"].items():
-                    if ch_config.get("enabled", False):
-                        enabled_channels.add(ch_name)
-        except Exception:
-            pass  # 如果获取失败，继续执行
+        if workspace.copaw_agent_id:
+            try:
+                agent_config = await self.copaw.get_agent(workspace.copaw_agent_id)
+                if agent_config.get("channels"):
+                    for ch_name, ch_config in agent_config["channels"].items():
+                        if ch_config.get("enabled", False):
+                            enabled_channels.add(ch_name)
+            except Exception:
+                pass  # 如果获取失败，继续执行
 
         # 3. 从 CoPaw 拉取所有 chats（包括 IM 渠道）
-        try:
-            copaw_chats = await self.copaw.list_chats(workspace.copaw_agent_id)
-        except Exception:
+        if workspace.copaw_agent_id:
+            try:
+                copaw_chats = await self.copaw.list_chats(workspace.copaw_agent_id)
+            except Exception:
+                copaw_chats = []
+        else:
             copaw_chats = []
 
         # 4. 查询平台已有的 sessions
