@@ -9,10 +9,7 @@ from app.deps import get_current_user, Principal
 from app.schemas.chat import ChatRequest, ChatStopRequest
 from app.models import BusinessWorkspace, Session
 from app.core.exceptions import NotFoundException, ForbiddenException
-from app.services.dc_platform_auth_file import (
-    write_dc_platform_authorization_file,
-    remove_dc_platform_authorization_file,
-)
+from app.services.dc_platform_auth_file import write_dc_platform_authorization_file
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +71,9 @@ async def send_message(
         )
 
     auth_header = (request.headers.get("Authorization") or "").strip()
-    wrote_dc_auth_file = False
     if auth_header:
         meta["dc_platform_authorization"] = auth_header
-        wrote_dc_auth_file = write_dc_platform_authorization_file(
+        write_dc_platform_authorization_file(
             workspace.org_id,
             workspace.id,
             auth_header,
@@ -114,11 +110,6 @@ async def send_message(
         finally:
             if copaw_response is not None:
                 await copaw_response.aclose()
-            if wrote_dc_auth_file:
-                remove_dc_platform_authorization_file(
-                    workspace.org_id,
-                    workspace.id,
-                )
             # 流结束后异步更新标题（不阻塞首次响应）
             if not session.title:
                 try:
