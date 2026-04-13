@@ -200,3 +200,26 @@ async def upload_workspace(
             status_code=500,
             detail=f"Failed to merge workspace: {exc}",
         ) from exc
+
+
+@router.post(
+    "/warmup",
+    status_code=202,
+    summary="Warmup agent sandbox",
+    description=(
+        "Trigger async warmup of the sandbox container. "
+        "Returns immediately; sandbox starts in background."
+    ),
+)
+async def warmup_workspace(request: Request) -> dict:
+    """Pre-warm sandbox for low-latency first query."""
+    from ..agent_context import get_agent_for_request
+
+    workspace = await get_agent_for_request(request)
+    if workspace.runner is not None:
+        workspace.runner.warmup_sandbox()
+
+    return {
+        "status": "warmup_initiated",
+        "agent_id": workspace.agent_id,
+    }

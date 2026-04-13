@@ -349,6 +349,10 @@ class Workspace:
             self._started = True
             logger.info(f"Workspace started successfully: {self.agent_id}")
 
+            # Trigger sandbox warmup in background (non-blocking)
+            if self.runner is not None:
+                self.runner.warmup_sandbox()
+
         except Exception as e:
             logger.error(
                 f"Failed to start agent instance {self.agent_id}: {e}",

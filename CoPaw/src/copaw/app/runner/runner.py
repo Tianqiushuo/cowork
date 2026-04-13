@@ -80,6 +80,8 @@ class AgentRunner(Runner):
         self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
         self._sandbox_last_activity = 0.0  # Last query timestamp
         self._sandbox_in_use = False  # True while query_handler is running
+        self._cached_agent = None  # Reusable CoPawAgent instance
+        self._cached_agent_lock = None  # asyncio.Lock for cached agent
 
     def set_chat_manager(self, chat_manager):
         """Set chat manager for auto-registration.
@@ -181,6 +183,56 @@ class AgentRunner(Runner):
                     exc,
                 )
             self._sandbox = None
+
+    def warmup_sandbox(self) -> None:
+        """Pre-warm sandbox container in background (non-blocking).
+
+        Called after workspace.start() to eliminate Docker startup latency
+        on first query. Safely skips if sandbox is disabled or already running.
+        """
+        import os as _os
+        import threading as _threading
+
+        sandbox_enabled = _os.getenv(
+            "COPAW_SANDBOX_ENABLED", "",
+        ).lower() in ("1", "true")
+        if not sandbox_enabled:
+            logger.debug(
+                "Sandbox disabled, skipping warmup for agent %s",
+                self.agent_id,
+            )
+            return
+        if self._sandbox is not None:
+            logger.debug(
+                "Sandbox already running for agent %s, skipping warmup",
+                self.agent_id,
+            )
+            return
+
+        def _warmup_thread():
+            try:
+                logger.info(
+                    "Warming up sandbox for agent %s...",
+                    self.agent_id,
+                )
+                self._init_sandbox()
+                logger.info(
+                    "Sandbox warmup completed for agent %s",
+                    self.agent_id,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Sandbox warmup failed for agent %s "
+                    "(will retry on first query): %s",
+                    self.agent_id,
+                    e,
+                )
+
+        _threading.Thread(
+            target=_warmup_thread,
+            daemon=True,
+            name=f"sandbox-warmup-{self.agent_id}",
+        ).start()
 
     async def _ensure_sandbox(self) -> None:
         """Lazily init sandbox on first query, or recreate after TTL/kill."""
@@ -324,6 +376,80 @@ class AgentRunner(Runner):
             None,
         )
 
+    async def _get_or_create_agent(
+        self,
+        request,
+        env_context: str,
+        mcp_clients: list,
+        agent_config: dict,
+        approved_tool_call: dict | None,
+    ):
+        """Get cached CoPawAgent or create new one, resetting per-request state."""
+        session_id = request.session_id
+        user_id = request.user_id
+        channel = getattr(request, "channel", DEFAULT_CHANNEL)
+
+        request_ctx = {
+            "session_id": session_id,
+            "user_id": user_id,
+            "channel": channel,
+            "agent_id": self.agent_id,
+            **(
+                {
+                    "forced_tool_call_json": json.dumps(
+                        approved_tool_call,
+                        ensure_ascii=False,
+                    ),
+                }
+                if approved_tool_call
+                else {}
+            ),
+        }
+
+        if self._cached_agent_lock is None:
+            self._cached_agent_lock = asyncio.Lock()
+
+        async with self._cached_agent_lock:
+            if self._cached_agent is not None:
+                # Reuse cached agent: reset per-request mutable state
+                agent = self._cached_agent
+                agent._request_context = request_ctx
+                agent._mcp_clients = mcp_clients
+                agent.memory.content = []
+                # Reset ToolGuardMixin state from previous query
+                agent._tool_guard_pending_info = None
+                agent._tool_guard_replay_queue = []
+                agent._tool_guard_replay_done = None
+                agent._tool_guard_forced_replay_active = False
+                await agent.register_mcp_clients()
+                agent.rebuild_sys_prompt()
+                agent.set_console_output_enabled(enabled=False)
+                logger.debug(
+                    "Reusing cached agent for %s, session %s",
+                    self.agent_id,
+                    session_id,
+                )
+                return agent
+
+            # First use: create and cache
+            agent = CoPawAgent(
+                agent_config=agent_config,
+                env_context=env_context,
+                mcp_clients=mcp_clients,
+                memory_manager=self.memory_manager,
+                request_context=request_ctx,
+                workspace_dir=self.workspace_dir,
+                task_tracker=self._task_tracker,
+            )
+            await agent.register_mcp_clients()
+            agent.set_console_output_enabled(enabled=False)
+            self._cached_agent = agent
+            logger.info(
+                "Created and cached new CoPawAgent for agent %s",
+                self.agent_id,
+            )
+            return agent
+
     async def query_handler(
         self,
         msgs,
@@ -428,32 +554,14 @@ class AgentRunner(Runner):
             # Load agent-specific configuration
             agent_config = load_agent_config(self.agent_id)
 
-            agent = CoPawAgent(
-                agent_config=agent_config,
+            # Use cached agent if available, or create and cache a new one
+            agent = await self._get_or_create_agent(
+                request=request,
                 env_context=env_context,
                 mcp_clients=mcp_clients,
-                memory_manager=self.memory_manager,
-                request_context={
-                    "session_id": session_id,
-                    "user_id": user_id,
-                    "channel": channel,
-                    "agent_id": self.agent_id,
-                    **(
-                        {
-                            "forced_tool_call_json": json.dumps(
-                                approved_tool_call,
-                                ensure_ascii=False,
-                            ),
-                        }
-                        if approved_tool_call
-                        else {}
-                    ),
-                },
-                workspace_dir=self.workspace_dir,
-                task_tracker=self._task_tracker,
+                agent_config=agent_config,
+                approved_tool_call=approved_tool_call,
             )
-            await agent.register_mcp_clients()
-            agent.set_console_output_enabled(enabled=False)
 
             logger.debug(
                 f"Agent Query msgs {msgs}",

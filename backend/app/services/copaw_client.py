@@ -291,6 +291,11 @@ class CoPawApiClient:
         """GET /api/config/channels/weixin/qrcode/status - 查询微信扫码状态"""
         return await self._request("GET", f"/api/config/channels/weixin/qrcode/status?qrcode={qrcode}", headers={"X-Agent-Id": agent_id})
 
+    # === 预热 ===
+    async def warmup_agent(self, agent_id: str) -> dict:
+        """POST /api/agents/{agent_id}/workspace/warmup - 触发沙箱预热"""
+        return await self._request("POST", f"/api/agents/{agent_id}/workspace/warmup")
+
     async def close(self):
         """关闭客户端"""
         await self._client.aclose()

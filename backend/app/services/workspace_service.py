@@ -279,6 +279,13 @@ async def _sync_workspace_async(
             # 9. 最后 1 次 HTTP：触发 CoPaw schedule_agent_reload
             await copaw.update_agent(copaw_agent_id, agent_cfg)
 
+            # 9.5 触发沙箱预热（非阻塞，失败不影响同步流程）
+            try:
+                await copaw.warmup_agent(copaw_agent_id)
+                logger.info(f"Warmup initiated for agent {copaw_agent_id}")
+            except Exception as e:
+                logger.warning(f"Warmup failed for agent {copaw_agent_id}: {e}")
+
             # 10. 标记完成
             ws.sync_status = "synced"
             ws.sync_retry_count = 0
