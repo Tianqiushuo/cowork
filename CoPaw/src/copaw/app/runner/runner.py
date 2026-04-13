@@ -80,8 +80,9 @@ class AgentRunner(Runner):
         self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
         self._sandbox_last_activity = 0.0  # Last query timestamp
         self._sandbox_in_use = False  # True while query_handler is running
+        self._sandbox_init_lock = None  # threading.Lock for sandbox init serialization
         self._cached_agent = None  # Reusable CoPawAgent instance
-        self._cached_agent_lock = None  # asyncio.Lock for cached agent
+        self._cached_agent_lock = asyncio.Lock()  # asyncio.Lock for cached agent
         self._last_mcp_version: int = 0  # MCP config version at last registration
 
     def set_chat_manager(self, chat_manager):
@@ -113,37 +114,50 @@ class AgentRunner(Runner):
     # ---- Sandbox lifecycle ------------------------------------------------
 
     def _init_sandbox(self) -> None:
-        """Create and start a per-workspace sandbox container."""
+        """Create and start a per-workspace sandbox container.
+
+        Thread-safe: called from both warmup_sandbox (background thread)
+        and _ensure_sandbox (async via to_thread).
+        """
         import threading
 
-        try:
-            from agentscope_runtime.sandbox.box.sandbox import Sandbox
+        # Serialize sandbox creation to avoid creating two containers
+        if self._sandbox_init_lock is None:
+            self._sandbox_init_lock = threading.Lock()
 
-            sandbox = Sandbox(
-                workspace_dir=str(
-                    self.workspace_dir if self.workspace_dir else WORKING_DIR
-                ),
-            )
-            sandbox.__enter__()
-            self._sandbox = sandbox
-            self._sandbox_last_activity = time.time()
-            logger.info(
-                "Sandbox ready for agent %s (container: %s)",
-                self.agent_id,
-                sandbox.sandbox_id,
-            )
-            # Start background TTL monitor
-            threading.Thread(
-                target=self._sandbox_ttl_monitor,
-                daemon=True,
-                name=f"sandbox-ttl-{self.agent_id}",
-            ).start()
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.error(
-                "Failed to start sandbox for agent %s: %s",
-                self.agent_id,
-                exc,
-            )
+        with self._sandbox_init_lock:
+            # Double-check after acquiring lock
+            if self._sandbox is not None:
+                return
+
+            try:
+                from agentscope_runtime.sandbox.box.sandbox import Sandbox
+
+                sandbox = Sandbox(
+                    workspace_dir=str(
+                        self.workspace_dir if self.workspace_dir else WORKING_DIR
+                    ),
+                )
+                sandbox.__enter__()
+                self._sandbox = sandbox
+                self._sandbox_last_activity = time.time()
+                logger.info(
+                    "Sandbox ready for agent %s (container: %s)",
+                    self.agent_id,
+                    sandbox.sandbox_id,
+                )
+                # Start background TTL monitor
+                threading.Thread(
+                    target=self._sandbox_ttl_monitor,
+                    daemon=True,
+                    name=f"sandbox-ttl-{self.agent_id}",
+                ).start()
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.error(
+                    "Failed to start sandbox for agent %s: %s",
+                    self.agent_id,
+                    exc,
+                )
 
     def _sandbox_ttl_monitor(self) -> None:
         """Background thread: destroy sandbox when idle > TTL."""
@@ -407,22 +421,12 @@ class AgentRunner(Runner):
             ),
         }
 
-        if self._cached_agent_lock is None:
-            self._cached_agent_lock = asyncio.Lock()
-
         async with self._cached_agent_lock:
             if self._cached_agent is not None:
                 # Reuse cached agent: reset per-request mutable state
                 _t_cached = time.monotonic()
                 agent = self._cached_agent
-                agent._request_context = request_ctx
-                agent._mcp_clients = mcp_clients
-                agent.memory.content = []
-                # Reset ToolGuardMixin state from previous query
-                agent._tool_guard_pending_info = None
-                agent._tool_guard_replay_queue = []
-                agent._tool_guard_replay_done = None
-                agent._tool_guard_forced_replay_active = False
+                agent.reset_per_request_state(request_ctx, mcp_clients)
 
                 # Optimization: skip MCP re-registration if config unchanged
                 if self._mcp_manager is not None:
@@ -445,16 +449,12 @@ class AgentRunner(Runner):
                 else:
                     _t_mcp_ms = 0.0
 
-                _t_rebuild = time.monotonic()
-                agent.rebuild_sys_prompt()
-                _t_rebuild_ms = (time.monotonic() - _t_rebuild) * 1000
-
                 agent.set_console_output_enabled(enabled=False)
                 _total_ms = (time.monotonic() - _t_cached) * 1000
                 logger.info(
                     "[PERF] CACHED agent reused for %s: "
-                    "mcp=%.1fms rebuild=%.1fms total=%.1fms",
-                    self.agent_id, _t_mcp_ms, _t_rebuild_ms, _total_ms,
+                    "mcp=%.1fms total=%.1fms",
+                    self.agent_id, _t_mcp_ms, _total_ms,
                 )
                 return agent
 
@@ -494,9 +494,6 @@ class AgentRunner(Runner):
         Called when agent configuration changes (model, skills, MCPs, etc.)
         require a fresh agent instance on the next query.
         """
-        if self._cached_agent_lock is None:
-            self._cached_agent_lock = asyncio.Lock()
-
         async with self._cached_agent_lock:
             old = self._cached_agent
             self._cached_agent = None

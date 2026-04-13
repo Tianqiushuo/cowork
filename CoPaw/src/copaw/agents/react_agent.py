@@ -435,6 +435,29 @@ See workspace/skills/{name}/SKILL.md"""
             )
             logger.debug("Registered memory compaction hook")
 
+    def reset_per_request_state(
+        self,
+        request_ctx: dict,
+        mcp_clients: list,
+    ) -> None:
+        """Reset all per-request mutable state for agent reuse.
+
+        Called by AgentRunner when reusing a cached CoPawAgent to
+        ensure no state from the previous query leaks into the next one.
+
+        This is the single source of truth for what needs resetting.
+        If a new mutable field is added to CoPawAgent, add its reset
+        logic here to avoid cache-related state leaks.
+        """
+        self._request_context = request_ctx
+        self._mcp_clients = mcp_clients
+        self.memory.content = []
+        # Reset ToolGuardMixin state from previous query
+        self._tool_guard_pending_info = None
+        self._tool_guard_replay_queue = []
+        self._tool_guard_replay_done = None
+        self._tool_guard_forced_replay_active = False
+
     def rebuild_sys_prompt(self) -> None:
         """Rebuild and replace the system prompt.
 

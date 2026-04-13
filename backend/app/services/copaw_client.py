@@ -306,7 +306,7 @@ class CoPawApiClient:
             logger.warning(
                 f"Failed to invalidate CoPaw agent cache for {agent_id}: {e}"
             )
-            return {}
+            return {"success": False, "error": str(e)}
 
     async def close(self):
         """关闭客户端"""
