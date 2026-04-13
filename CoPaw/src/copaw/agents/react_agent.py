@@ -117,6 +117,9 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
             workspace_dir: Workspace directory for reading prompt files
                 (if None, uses global WORKING_DIR)
         """
+        import time as _time
+        _t_start = _time.monotonic()
+
         self._agent_config = agent_config
         self._env_context = env_context
         self._request_context = dict(request_context or {})
@@ -130,27 +133,32 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         self._language = agent_config.language
 
         # Initialize toolkit with built-in tools
+        _t = _time.monotonic()
         toolkit = self._create_toolkit(namesake_strategy=namesake_strategy)
+        _t_toolkit_ms = (_time.monotonic() - _t) * 1000
 
         # Load and register skills
+        _t = _time.monotonic()
         self._register_skills(toolkit)
+        _t_skills_ms = (_time.monotonic() - _t) * 1000
 
         # Build system prompt
+        _t = _time.monotonic()
         sys_prompt = self._build_sys_prompt()
+        _t_sys_prompt_ms = (_time.monotonic() - _t) * 1000
 
         # Create model and formatter using factory method
+        _t = _time.monotonic()
         model, formatter = create_model_and_formatter(agent_id=agent_config.id)
+        _t_model_ms = (_time.monotonic() - _t) * 1000
         model_info = (
             f"{agent_config.active_model.provider_id}/"
             f"{agent_config.active_model.model}"
             if agent_config.active_model
             else "global-fallback"
         )
-        logger.info(
-            f"Agent '{agent_config.id}' initialized with model: "
-            f"{model_info} (class: {model.__class__.__name__})",
-        )
         # Initialize parent ReActAgent
+        _t = _time.monotonic()
         super().__init__(
             name="Friday",
             model=model,
@@ -160,13 +168,16 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
             formatter=formatter,
             max_iters=running_config.max_iters,
         )
+        _t_react_ms = (_time.monotonic() - _t) * 1000
 
         # Setup memory manager
+        _t = _time.monotonic()
         self._setup_memory_manager(
             enable_memory_manager,
             memory_manager,
             namesake_strategy,
         )
+        _t_memory_ms = (_time.monotonic() - _t) * 1000
 
         # Setup command handler
         self.command_handler = CommandHandler(
@@ -177,7 +188,23 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         )
 
         # Register hooks
+        _t = _time.monotonic()
         self._register_hooks()
+        _t_hooks_ms = (_time.monotonic() - _t) * 1000
+
+        _total_ms = (_time.monotonic() - _t_start) * 1000
+        logger.info(
+            "[PERF] CoPawAgent.__init__: toolkit=%.1fms skills=%.1fms "
+            "sys_prompt=%.1fms model=%.1fms react=%.1fms "
+            "memory=%.1fms hooks=%.1fms TOTAL=%.1fms",
+            _t_toolkit_ms, _t_skills_ms, _t_sys_prompt_ms,
+            _t_model_ms, _t_react_ms, _t_memory_ms, _t_hooks_ms,
+            _total_ms,
+        )
+        logger.info(
+            f"Agent '{agent_config.id}' initialized with model: "
+            f"{model_info} (class: {model.__class__.__name__})",
+        )
 
     def _create_toolkit(
         self,
@@ -256,20 +283,28 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         Args:
             toolkit: Toolkit to register skills to
         """
+        import time as _time
+        _t0 = _time.monotonic()
+
         workspace_dir = self._workspace_dir or WORKING_DIR
 
+        _t = _time.monotonic()
         ensure_skills_initialized(workspace_dir)
+        _t_ensure_ms = (_time.monotonic() - _t) * 1000
 
         request_context = getattr(self, "_request_context", {})
         channel_name = request_context.get("channel", "console")
 
+        _t = _time.monotonic()
         effective_skills = resolve_effective_skills(
             workspace_dir,
             channel_name,
         )
+        _t_resolve_ms = (_time.monotonic() - _t) * 1000
 
         working_skills_dir = get_workspace_skills_dir(Path(workspace_dir))
 
+        _t = _time.monotonic()
         for skill_name in effective_skills:
             skill_dir = working_skills_dir / skill_name
             if skill_dir.exists():
@@ -282,11 +317,20 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
                         skill_name,
                         e,
                     )
+        _t_register_ms = (_time.monotonic() - _t) * 1000
 
         # Override skill template to hide absolute paths
         toolkit._agent_skill_template = """## {name}
 {description}
 See workspace/skills/{name}/SKILL.md"""
+
+        _total_ms = (_time.monotonic() - _t0) * 1000
+        logger.info(
+            "[PERF] _register_skills: ensure=%.1fms resolve=%.1fms "
+            "register=%d skills in %.1fms TOTAL=%.1fms",
+            _t_ensure_ms, _t_resolve_ms,
+            len(effective_skills), _t_register_ms, _total_ms,
+        )
 
     def _build_sys_prompt(self) -> str:
         """Build system prompt from working dir files and env context.
@@ -400,8 +444,12 @@ See workspace/skills/{name}/SKILL.md"""
         Updates both self._sys_prompt and the first system-role
         message stored in self.memory.content (if one exists).
         """
+        import time as _time
+        _t = _time.monotonic()
         self._sys_prompt = self._build_sys_prompt()
+        _t_build_ms = (_time.monotonic() - _t) * 1000
 
+        _t = _time.monotonic()
         if self.memory is None:
             logger.warning(
                 "rebuild_sys_prompt: self.memory is None, "
@@ -413,6 +461,12 @@ See workspace/skills/{name}/SKILL.md"""
             if msg.role == "system":
                 msg.content = self.sys_prompt
             break
+        _t_update_ms = (_time.monotonic() - _t) * 1000
+
+        logger.info(
+            "[PERF] rebuild_sys_prompt: build=%.1fms update=%.1fms",
+            _t_build_ms, _t_update_ms,
+        )
 
     async def register_mcp_clients(
         self,

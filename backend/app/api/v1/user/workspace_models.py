@@ -43,4 +43,6 @@ async def switch_active_model(workspace_id: int, data: ActiveModelRequest, reque
     await db.commit()
     # 同步 CoPaw
     await copaw.set_active_model(ws.copaw_agent_id, provider.provider_key, entry.model_key)
+    # 清除缓存 agent，确保下次查询使用新模型
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "ok", "model": entry.display_name}

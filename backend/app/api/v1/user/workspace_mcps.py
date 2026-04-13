@@ -100,6 +100,8 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
     )
     db.add(binding)
     await db.commit()
+    # 清除缓存 agent，确保下次查询使用新 MCP
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}
 
 
@@ -125,4 +127,6 @@ async def uninstall_mcp(workspace_id: int, binding_id: int, request: Request,
     binding.status = 'deleted'
     binding.updated_at = datetime.utcnow()
     await db.commit()
+    # 清除缓存 agent，确保下次查询不使用已删除 MCP
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "卸载成功"}

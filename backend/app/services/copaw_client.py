@@ -296,6 +296,18 @@ class CoPawApiClient:
         """POST /api/agents/{agent_id}/workspace/warmup - 触发沙箱预热"""
         return await self._request("POST", f"/api/agents/{agent_id}/workspace/warmup")
 
+    async def invalidate_agent_cache(self, agent_id: str) -> dict:
+        """POST /api/agents/{agent_id}/agent/invalidate-cache - 清除缓存 agent"""
+        try:
+            return await self._request(
+                "POST", f"/api/agents/{agent_id}/agent/invalidate-cache"
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to invalidate CoPaw agent cache for {agent_id}: {e}"
+            )
+            return {}
+
     async def close(self):
         """关闭客户端"""
         await self._client.aclose()

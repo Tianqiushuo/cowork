@@ -112,6 +112,8 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
     )
     db.add(binding)
     await db.commit()
+    # 清除缓存 agent，确保下次查询使用新 skill
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}
 
 
@@ -152,6 +154,8 @@ async def upgrade_skill(workspace_id: int, binding_id: int, request: Request,
     binding.installed_version = skill.current_version
     binding.updated_at = datetime.utcnow()
     await db.commit()
+    # 清除缓存 agent，确保下次查询使用新 skill
+    await copaw.invalidate_agent_cache(agent_id)
     return {"message": "升级成功"}
 
 
@@ -178,6 +182,8 @@ async def uninstall_skill(workspace_id: int, binding_id: int, request: Request,
     binding.status = 'deleted'
     binding.updated_at = datetime.utcnow()
     await db.commit()
+    # 清除缓存 agent，确保下次查询不使用已删除 skill
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "卸载成功"}
 
 
@@ -230,5 +236,7 @@ async def upload_skill_to_workspace(
     )
     db.add(binding)
     await db.commit()
+    # 清除缓存 agent，确保下次查询使用新 skill
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
 
     return {"message": "上传成功", "skill": skill}

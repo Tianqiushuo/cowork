@@ -82,6 +82,7 @@ class AgentRunner(Runner):
         self._sandbox_in_use = False  # True while query_handler is running
         self._cached_agent = None  # Reusable CoPawAgent instance
         self._cached_agent_lock = None  # asyncio.Lock for cached agent
+        self._last_mcp_version: int = 0  # MCP config version at last registration
 
     def set_chat_manager(self, chat_manager):
         """Set chat manager for auto-registration.
@@ -412,6 +413,7 @@ class AgentRunner(Runner):
         async with self._cached_agent_lock:
             if self._cached_agent is not None:
                 # Reuse cached agent: reset per-request mutable state
+                _t_cached = time.monotonic()
                 agent = self._cached_agent
                 agent._request_context = request_ctx
                 agent._mcp_clients = mcp_clients
@@ -421,17 +423,43 @@ class AgentRunner(Runner):
                 agent._tool_guard_replay_queue = []
                 agent._tool_guard_replay_done = None
                 agent._tool_guard_forced_replay_active = False
-                await agent.register_mcp_clients()
+
+                # Optimization: skip MCP re-registration if config unchanged
+                if self._mcp_manager is not None:
+                    current_version = self._mcp_manager.get_version()
+                    if current_version != self._last_mcp_version:
+                        _t_mcp = time.monotonic()
+                        await agent.register_mcp_clients()
+                        _t_mcp_ms = (time.monotonic() - _t_mcp) * 1000
+                        self._last_mcp_version = current_version
+                        logger.debug(
+                            "MCP version changed to %d, re-registered in %.1fms",
+                            current_version, _t_mcp_ms,
+                        )
+                    else:
+                        logger.debug(
+                            "MCP version unchanged (%d), skipping re-registration",
+                            current_version,
+                        )
+                        _t_mcp_ms = 0.0
+                else:
+                    _t_mcp_ms = 0.0
+
+                _t_rebuild = time.monotonic()
                 agent.rebuild_sys_prompt()
+                _t_rebuild_ms = (time.monotonic() - _t_rebuild) * 1000
+
                 agent.set_console_output_enabled(enabled=False)
-                logger.debug(
-                    "Reusing cached agent for %s, session %s",
-                    self.agent_id,
-                    session_id,
+                _total_ms = (time.monotonic() - _t_cached) * 1000
+                logger.info(
+                    "[PERF] CACHED agent reused for %s: "
+                    "mcp=%.1fms rebuild=%.1fms total=%.1fms",
+                    self.agent_id, _t_mcp_ms, _t_rebuild_ms, _total_ms,
                 )
                 return agent
 
             # First use: create and cache
+            _t_create = time.monotonic()
             agent = CoPawAgent(
                 agent_config=agent_config,
                 env_context=env_context,
@@ -441,14 +469,43 @@ class AgentRunner(Runner):
                 workspace_dir=self.workspace_dir,
                 task_tracker=self._task_tracker,
             )
+            _t_construct_ms = (time.monotonic() - _t_create) * 1000
+
+            _t_mcp = time.monotonic()
             await agent.register_mcp_clients()
+            _t_mcp_ms = (time.monotonic() - _t_mcp) * 1000
+            # Record MCP version for future cache-hit comparisons
+            if self._mcp_manager is not None:
+                self._last_mcp_version = self._mcp_manager.get_version()
+
             agent.set_console_output_enabled(enabled=False)
             self._cached_agent = agent
+            _total_ms = (time.monotonic() - _t_create) * 1000
             logger.info(
-                "Created and cached new CoPawAgent for agent %s",
-                self.agent_id,
+                "[PERF] NEW CoPawAgent created for %s: "
+                "construct=%.1fms mcp=%.1fms total=%.1fms (cached for reuse)",
+                self.agent_id, _t_construct_ms, _t_mcp_ms, _total_ms,
             )
             return agent
+
+    async def invalidate_cached_agent(self) -> None:
+        """Invalidate the cached CoPawAgent instance.
+
+        Called when agent configuration changes (model, skills, MCPs, etc.)
+        require a fresh agent instance on the next query.
+        """
+        if self._cached_agent_lock is None:
+            self._cached_agent_lock = asyncio.Lock()
+
+        async with self._cached_agent_lock:
+            old = self._cached_agent
+            self._cached_agent = None
+            self._last_mcp_version = 0
+            if old is not None:
+                logger.info(
+                    "Cached agent invalidated for %s",
+                    self.agent_id,
+                )
 
     async def query_handler(
         self,
@@ -459,9 +516,16 @@ class AgentRunner(Runner):
         """
         Handle agent query.
         """
+        _t0 = time.monotonic()
+        _timings: dict[str, float] = {}
+        def _mark(label: str):
+            _timings[label] = (time.monotonic() - _t0) * 1000
+
         # Lazy sandbox init: create container on first query, or recreate
         # after TTL expiry.
+        _t = time.monotonic()
         await self._ensure_sandbox()
+        _mark(f"sandbox({(time.monotonic()-_t)*1000:.1f}ms)")
         self._sandbox_in_use = True
         self._sandbox_last_activity = time.time()
 
@@ -477,11 +541,13 @@ class AgentRunner(Runner):
         query = _get_last_user_text(msgs)
         session_id = getattr(request, "session_id", "") or ""
 
+        _t = time.monotonic()
         (
             approval_response,
             approval_consumed,
             approved_tool_call,
         ) = await self._resolve_pending_approval(session_id, query)
+        _mark(f"approval({(time.monotonic()-_t)*1000:.1f}ms)")
         if approval_response is not None:
             yield approval_response, True
             user_id = getattr(request, "user_id", "") or ""
@@ -539,22 +605,29 @@ class AgentRunner(Runner):
                 else (str(self.workspace_dir) if self.workspace_dir else str(WORKING_DIR))
             )
 
+            _t = time.monotonic()
             env_context = build_env_context(
                 session_id=session_id,
                 user_id=user_id,
                 channel=channel,
                 working_dir=display_working_dir,
             )
+            _mark(f"env_context({(time.monotonic()-_t)*1000:.1f}ms)")
 
             # Get MCP clients from manager (hot-reloadable)
+            _t = time.monotonic()
             mcp_clients = []
             if self._mcp_manager is not None:
                 mcp_clients = await self._mcp_manager.get_clients()
+            _mark(f"mcp_get_clients({(time.monotonic()-_t)*1000:.1f}ms)")
 
             # Load agent-specific configuration
+            _t = time.monotonic()
             agent_config = load_agent_config(self.agent_id)
+            _mark(f"load_agent_config({(time.monotonic()-_t)*1000:.1f}ms)")
 
             # Use cached agent if available, or create and cache a new one
+            _t = time.monotonic()
             agent = await self._get_or_create_agent(
                 request=request,
                 env_context=env_context,
@@ -562,6 +635,7 @@ class AgentRunner(Runner):
                 agent_config=agent_config,
                 approved_tool_call=approved_tool_call,
             )
+            _mark(f"get_or_create_agent({(time.monotonic()-_t)*1000:.1f}ms)")
 
             logger.debug(
                 f"Agent Query msgs {msgs}",
@@ -582,6 +656,7 @@ class AgentRunner(Runner):
                 f"agent_id={self.agent_id}",
             )
 
+            _t = time.monotonic()
             if self._chat_manager is not None:
                 logger.debug(
                     f"Runner: Calling get_or_create_chat for "
@@ -600,6 +675,7 @@ class AgentRunner(Runner):
                     f"ChatManager is None! Cannot auto-register chat for "
                     f"session_id={session_id}",
                 )
+            _mark(f"get_or_create_chat({(time.monotonic()-_t)*1000:.1f}ms)")
 
             # 检查 session 文件是否存在，判断是否会真正恢复旧状态
             session_save_path = self.session._get_save_path(
@@ -607,6 +683,7 @@ class AgentRunner(Runner):
             )
             session_file_exists = os.path.exists(session_save_path)
 
+            _t = time.monotonic()
             try:
                 await self.session.load_session_state(
                     session_id=session_id,
@@ -620,18 +697,42 @@ class AgentRunner(Runner):
                     e,
                 )
             session_state_loaded = True
+            _mark(f"load_session_state({(time.monotonic()-_t)*1000:.1f}ms)")
 
             # 仅当 session 文件存在（旧状态被恢复）时才 rebuild，
             # 因为 load_state_dict 会用保存的旧 sys_prompt 覆盖 memory，
             # 需要从最新的 AGENTS.md / SOUL.md / PROFILE.md 刷新。
             # 新会话（无文件）的 agent 构造函数已构建了最新 prompt，无需重复。
+            _t = time.monotonic()
             if session_file_exists:
                 agent.rebuild_sys_prompt()
+            _mark(f"rebuild_sys_prompt({(time.monotonic()-_t)*1000:.1f}ms)")
 
+            # --- 汇总计时信息 ---
+            _mark(f"TOTAL_before_stream({(time.monotonic()-_t0)*1000:.1f}ms)")
+            _parts = ", ".join(
+                f"{k}" for k in _timings
+            )
+            logger.info(
+                "[PERF] query_handler pre-stream: %s",
+                _parts,
+            )
+
+            _t_first_token_recorded = False
             async for msg, last in stream_printing_messages(
                 agents=[agent],
                 coroutine_task=agent(msgs),
             ):
+                # 记录首 token 到达时间（仅一次）
+                if not _t_first_token_recorded:
+                    _t_first_token_recorded = True
+                    _first_token_ms = (time.monotonic() - _t0) * 1000
+                    _timings[f"first_token({_first_token_ms:.1f}ms)"] = _first_token_ms
+                    _parts2 = ", ".join(f"{k}" for k in _timings)
+                    logger.info(
+                        "[PERF] First token emitted: %s",
+                        _parts2,
+                    )
                 yield msg, last
 
         except asyncio.CancelledError as exc:

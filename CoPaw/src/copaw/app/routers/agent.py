@@ -464,6 +464,24 @@ async def put_agents_running_config(
     return running_config
 
 
+@router.post(
+    "/invalidate-cache",
+    summary="Invalidate cached agent instance",
+    description=(
+        "Clear the cached CoPawAgent so the next query creates a fresh "
+        "instance with updated model, toolkit, skills, and MCP clients. "
+        "Called by backend when workspace configuration changes."
+    ),
+)
+async def invalidate_agent_cache(request: Request) -> dict:
+    """Invalidate cached agent for config changes."""
+    workspace = await get_agent_for_request(request)
+    runner = workspace.runner
+    if runner is not None and hasattr(runner, "invalidate_cached_agent"):
+        await runner.invalidate_cached_agent()
+    return {"status": "ok", "agent_id": workspace.agent_id}
+
+
 @router.get(
     "/system-prompt-files",
     response_model=list[str],

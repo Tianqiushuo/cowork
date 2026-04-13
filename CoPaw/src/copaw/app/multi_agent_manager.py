@@ -96,6 +96,11 @@ class MultiAgentManager:
         """
         has_active = await old_instance.task_tracker.has_active_tasks()
 
+        # Invalidate cached agent before stopping old instance
+        runner = getattr(old_instance, "runner", None)
+        if runner is not None and hasattr(runner, "invalidate_cached_agent"):
+            await runner.invalidate_cached_agent()
+
         if has_active:
             # Active tasks - schedule delayed cleanup in background
             active_tasks = await old_instance.task_tracker.list_active_tasks()

@@ -35,6 +35,7 @@ class MCPClientManager:
         """Initialize an empty MCP client manager."""
         self._clients: Dict[str, Any] = {}
         self._lock = asyncio.Lock()
+        self._version: int = 0  # Incremented on config changes
 
     async def init_from_config(self, config: "MCPConfig") -> None:
         """Initialize clients from configuration.
@@ -75,6 +76,14 @@ class MCPClientManager:
                 if client is not None
             ]
 
+    def get_version(self) -> int:
+        """Return the current configuration version.
+
+        Incremented whenever the client set changes (replace/remove).
+        Callers can use this to skip unnecessary re-registration.
+        """
+        return self._version
+
     async def replace_client(
         self,
         key: str,
@@ -106,6 +115,7 @@ class MCPClientManager:
         async with self._lock:
             old_client = self._clients.get(key)
             self._clients[key] = new_client
+            self._version += 1
 
             if old_client is not None:
                 logger.debug(f"Closing old MCP client: {key}")
@@ -126,6 +136,7 @@ class MCPClientManager:
         """
         async with self._lock:
             old_client = self._clients.pop(key, None)
+            self._version += 1
 
         if old_client is not None:
             logger.debug(f"Removing MCP client: {key}")

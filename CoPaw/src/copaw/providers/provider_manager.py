@@ -4,6 +4,7 @@ It provides a unified interface to manage providers, such as listing available
 providers, adding/removing custom providers, and fetching provider details."""
 
 import asyncio
+import hashlib
 import os
 from typing import Dict, List
 import logging
@@ -697,20 +698,69 @@ class ProviderManager:
             )
             return []
 
+    # Linux filename max is 255 bytes. ".json" = 5 bytes, leave 200 for safety
+    # (UTF-8 chars may be multi-byte).
+    _MAX_PROVIDER_ID_BYTES = 200
+
     def _resolve_custom_provider_id(self, provider_id: str) -> str:
-        """Resolve provider ID conflicts for a custom provider."""
+        """Resolve provider ID conflicts for a custom provider.
+
+        Uses hash-based suffix when the resolved ID would be too long for
+        the filesystem (Linux: 255 bytes max filename).
+        """
         base_id = provider_id
         if base_id in self.builtin_providers:
             base_id = f"{base_id}-custom"
 
-        resolved_id = base_id
-        while (
-            resolved_id in self.builtin_providers
-            or resolved_id in self.custom_providers
+        # If no conflict, use as-is
+        if (
+            base_id not in self.builtin_providers
+            and base_id not in self.custom_providers
+            and len(base_id.encode("utf-8")) <= self._MAX_PROVIDER_ID_BYTES
         ):
-            resolved_id = f"{resolved_id}-new"
+            return base_id
 
-        return resolved_id
+        # Check for simple -new conflict (base name within limits)
+        candidate = f"{base_id}-new"
+        if (
+            len(candidate.encode("utf-8")) <= self._MAX_PROVIDER_ID_BYTES
+            and candidate not in self.builtin_providers
+            and candidate not in self.custom_providers
+        ):
+            return candidate
+
+        # Name too long or conflicts exhausted: use hash-based suffix
+        # Truncate base to leave room for "-{8-char hash}"
+        suffix_len = 9  # "-" + 8 hex chars
+        max_base_bytes = self._MAX_PROVIDER_ID_BYTES - suffix_len
+        safe_id = self._truncate_to_bytes(base_id, max_base_bytes)
+        hash_suffix = hashlib.sha256(
+            f"{provider_id}:{os.urandom(8).hex()}".encode("utf-8")
+        ).hexdigest()[:8]
+        resolved = f"{safe_id}-{hash_suffix}"
+
+        # Final safety: ensure uniqueness
+        while (
+            resolved in self.builtin_providers
+            or resolved in self.custom_providers
+        ):
+            hash_suffix = hashlib.sha256(
+                f"{provider_id}:{os.urandom(8).hex()}".encode("utf-8")
+            ).hexdigest()[:8]
+            resolved = f"{safe_id}-{hash_suffix}"
+
+        return resolved
+
+    @staticmethod
+    def _truncate_to_bytes(text: str, max_bytes: int) -> str:
+        """Truncate a string so its UTF-8 encoding fits within *max_bytes*."""
+        encoded = text.encode("utf-8")
+        if len(encoded) <= max_bytes:
+            return text
+        # Truncate and decode back, dropping partial trailing chars
+        truncated = encoded[:max_bytes]
+        # Decode with 'ignore' to handle partial multi-byte chars at boundary
+        return truncated.decode("utf-8", errors="ignore").rstrip("-_")
 
     async def add_custom_provider(self, provider_data: ProviderInfo):
         # Add a new custom provider with the given data. This will update the

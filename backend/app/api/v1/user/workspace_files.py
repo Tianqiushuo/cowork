@@ -195,7 +195,10 @@ async def write_core_file(
     file_path.write_text(body.get("content", ""), encoding="utf-8")
     # 同时同步到 CoPaw
     copaw = request.app.state.copaw_client
-    return await copaw.put_agent_file(ws.copaw_agent_id, filename, body.get("content", ""))
+    result = await copaw.put_agent_file(ws.copaw_agent_id, filename, body.get("content", ""))
+    # 清除缓存 agent，确保 prompt 文件变更生效
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    return result
 
 
 @router.get("/download")
@@ -352,5 +355,8 @@ async def set_system_prompt_files(
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许修改配置")
     copaw = request.app.state.copaw_client
-    return await copaw.set_system_prompt_files(ws.copaw_agent_id, files)
+    result = await copaw.set_system_prompt_files(ws.copaw_agent_id, files)
+    # 清除缓存 agent，确保下次查询使用新 prompt
+    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    return result
 
