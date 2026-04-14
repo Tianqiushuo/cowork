@@ -231,7 +231,7 @@ class AgentRunner(Runner):
                     "Warming up sandbox for agent %s...",
                     self.agent_id,
                 )
-                # _init_sandbox is thread-safe: it uses _sandbox_init_lock
+                # _init_sandbox is thread-safe: it uses _global_sandbox_init_lock
                 # with double-check, so concurrent calls are serialized.
                 self._init_sandbox()
                 logger.info(
