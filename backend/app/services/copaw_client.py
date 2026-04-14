@@ -13,17 +13,17 @@ class CoPawApiClient:
         self.base_url = base_url.rstrip("/")
         self.service_secret = service_secret
         _api_limits = httpx.Limits(
-            max_connections=100,
-            max_keepalive_connections=50,
+            max_connections=300,
+            max_keepalive_connections=150,
             keepalive_expiry=600,
         )
         _stream_limits = httpx.Limits(
-            max_connections=200,
-            max_keepalive_connections=100,
+            max_connections=500,
+            max_keepalive_connections=200,
         )
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
-            timeout=httpx.Timeout(30.0, connect=10.0),
+            timeout=httpx.Timeout(500.0, connect=10.0),
             headers=self._build_default_headers(),
             limits=_api_limits,
         )
@@ -203,7 +203,7 @@ class CoPawApiClient:
         if self.service_secret:
             headers["Authorization"] = f"Bearer {self.service_secret}"
 
-        async with httpx.AsyncClient(base_url=self.base_url, timeout=httpx.Timeout(60.0), headers=headers) as client:
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=httpx.Timeout(500.0), headers=headers) as client:
             with open(file_path, 'rb') as f:
                 files = {'file': (os.path.basename(file_path), f, 'application/zip')}
                 response = await client.post(

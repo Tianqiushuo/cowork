@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -59,6 +60,12 @@ def _is_approval(text: str) -> bool:
     return normalized in _APPROVE_EXACT
 
 
+# Global lock to serialize sandbox creation across ALL AgentRunner instances.
+# Prevents Docker port allocation conflicts when multiple agents warm up
+# sandboxes concurrently during CoPaw startup.
+_global_sandbox_init_lock = threading.Lock()
+
+
 class AgentRunner(Runner):
     def __init__(
         self,
@@ -80,7 +87,6 @@ class AgentRunner(Runner):
         self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
         self._sandbox_last_activity = 0.0  # Last query timestamp
         self._sandbox_in_use = False  # True while query_handler is running
-        self._sandbox_init_lock = None  # threading.Lock for sandbox init serialization
         self._cached_agent = None  # Reusable CoPawAgent instance
         self._cached_agent_lock = asyncio.Lock()  # asyncio.Lock for cached agent
         self._last_mcp_version: int = 0  # MCP config version at last registration
@@ -118,14 +124,13 @@ class AgentRunner(Runner):
 
         Thread-safe: called from both warmup_sandbox (background thread)
         and _ensure_sandbox (async via to_thread).
+
+        Uses a global lock to serialize sandbox creation across ALL
+        AgentRunner instances, preventing Docker port allocation conflicts
+        during concurrent warmup at startup.
         """
-        import threading
-
-        # Serialize sandbox creation to avoid creating two containers
-        if self._sandbox_init_lock is None:
-            self._sandbox_init_lock = threading.Lock()
-
-        with self._sandbox_init_lock:
+        # Serialize sandbox creation globally to avoid port conflicts
+        with _global_sandbox_init_lock:
             # Double-check after acquiring lock
             if self._sandbox is not None:
                 return
@@ -163,7 +168,7 @@ class AgentRunner(Runner):
         """Background thread: destroy sandbox when idle > TTL."""
         import os as _os
 
-        ttl = int(_os.getenv("COPAW_SANDBOX_TTL", "300"))
+        ttl = int(_os.getenv("COPAW_SANDBOX_TTL", "3000"))
         check_interval = max(ttl // 4, 15)
 
         while self._sandbox is not None:
@@ -204,9 +209,11 @@ class AgentRunner(Runner):
 
         Called after workspace.start() to eliminate Docker startup latency
         on first query. Safely skips if sandbox is disabled or already running.
+
+        Thread-safe: multiple concurrent warmup calls are serialized by the
+        lock inside _init_sandbox, so only one container is ever created.
         """
         import os as _os
-        import threading as _threading
 
         sandbox_enabled = _os.getenv(
             "COPAW_SANDBOX_ENABLED", "",
@@ -217,12 +224,6 @@ class AgentRunner(Runner):
                 self.agent_id,
             )
             return
-        if self._sandbox is not None:
-            logger.debug(
-                "Sandbox already running for agent %s, skipping warmup",
-                self.agent_id,
-            )
-            return
 
         def _warmup_thread():
             try:
@@ -230,6 +231,8 @@ class AgentRunner(Runner):
                     "Warming up sandbox for agent %s...",
                     self.agent_id,
                 )
+                # _init_sandbox is thread-safe: it uses _sandbox_init_lock
+                # with double-check, so concurrent calls are serialized.
                 self._init_sandbox()
                 logger.info(
                     "Sandbox warmup completed for agent %s",
@@ -243,7 +246,7 @@ class AgentRunner(Runner):
                     e,
                 )
 
-        _threading.Thread(
+        threading.Thread(
             target=_warmup_thread,
             daemon=True,
             name=f"sandbox-warmup-{self.agent_id}",

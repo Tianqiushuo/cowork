@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator
 
@@ -290,11 +291,18 @@ class RetryChatModel(ChatModelBase):
             owns_semaphore = True
             try:
                 try:
+                    _t_acquire = time.monotonic()
                     await asyncio.wait_for(
                         limiter.acquire(),
                         timeout=self._rate_limit_config.acquire_timeout,
                     )
+                    _ms_acquire = (time.monotonic() - _t_acquire) * 1000
                     acquired = True
+                    if _ms_acquire > 50:
+                        logger.info(
+                            "[PERF-LLM] rate_limiter_acquire=%.1fms",
+                            _ms_acquire,
+                        )
                 except asyncio.TimeoutError as exc:
                     raise RuntimeError(
                         f"LLM rate limiter: timed out waiting"
@@ -302,13 +310,18 @@ class RetryChatModel(ChatModelBase):
                         "for an execution slot",
                     ) from exc
 
+                _t_llm = time.monotonic()
                 result = await self._inner(*args, **kwargs)
-
+                _ms_llm = (time.monotonic() - _t_llm) * 1000
                 if isinstance(result, AsyncGenerator):
                     # Transfer semaphore ownership to _wrap_stream, which uses
                     # _consume_stream_with_slot internally and handles
                     # retries on stream failure.
                     owns_semaphore = False
+                    logger.info(
+                        "[PERF-LLM] http_call+response_start=%.1fms",
+                        _ms_llm,
+                    )
                     return self._wrap_stream(
                         result,
                         args,

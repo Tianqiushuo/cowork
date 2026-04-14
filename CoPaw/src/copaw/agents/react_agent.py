@@ -8,6 +8,7 @@ with integrated tools, skills, and memory management.
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any, List, Literal, Optional, Type, TYPE_CHECKING
 
@@ -1012,7 +1013,7 @@ See workspace/skills/{name}/SKILL.md"""
             return msg
 
         # Normal message processing
-        logger.info("CoPawAgent.reply: max_iters=%s", self.max_iters)
+        _t_llm = time.monotonic()
 
         if hasattr(self.memory, "_long_term_memory"):
             running = self._agent_config.running
@@ -1048,6 +1049,11 @@ See workspace/skills/{name}/SKILL.md"""
         request_context = getattr(self, "_request_context", {}) or {}
         channel_name = request_context.get("channel", "console")
         workspace_dir = Path(self._workspace_dir or WORKING_DIR)
+        _ms_pre = (time.monotonic() - _t_llm) * 1000
+        logger.info(
+            "[PERF-LLM] pre_reasoning=%.1fms → calling super().reply",
+            _ms_pre,
+        )
         with apply_skill_config_env_overrides(workspace_dir, channel_name):
             return await super().reply(
                 msg=msg,

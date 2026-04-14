@@ -349,9 +349,8 @@ class Workspace:
             self._started = True
             logger.info(f"Workspace started successfully: {self.agent_id}")
 
-            # Trigger sandbox warmup in background (non-blocking)
-            if self.runner is not None:
-                self.runner.warmup_sandbox()
+            # Sandbox lazy-init: only create container on first query,
+            # not at startup, to avoid OOM when loading many agents.
 
         except Exception as e:
             logger.error(
