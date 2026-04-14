@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import shutil
+import uuid
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -355,7 +356,7 @@ class WorkspaceService:
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
-            copaw_agent_id="",
+            copaw_agent_id=str(uuid.uuid4()),
             type="template_direct",
             source_template_id=template_id,
             sync_status="syncing",
@@ -435,7 +436,7 @@ class WorkspaceService:
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
-            copaw_agent_id="",
+            copaw_agent_id=str(uuid.uuid4()),
             type="personal_instance",
             source_template_id=template_id,
             origin_template_id=template_id,
@@ -495,7 +496,7 @@ class WorkspaceService:
         workspace = BusinessWorkspace(
             org_id=org_id,
             user_id=user_id,
-            copaw_agent_id="",
+            copaw_agent_id=str(uuid.uuid4()),
             type="personal_instance",
             source_template_id=None,
             name=data.name,

@@ -143,7 +143,7 @@ class WecomChannel(BaseChannel):
         group_policy: str = "open",
         allow_from: Optional[List[str]] = None,
         deny_message: str = "",
-        max_reconnect_attempts: int = -1,
+        max_reconnect_attempts: int = 3,
         dc_internal_wecom_base: str = "",
         dc_resolve_user_url: str = "",
         dc_service_secret: str = "",
@@ -220,7 +220,7 @@ class WecomChannel(BaseChannel):
             allow_from=allow_from,
             deny_message=os.getenv("WECOM_DENY_MESSAGE", ""),
             max_reconnect_attempts=int(
-                os.getenv("WECOM_MAX_RECONNECT_ATTEMPTS", "-1"),
+                os.getenv("WECOM_MAX_RECONNECT_ATTEMPTS", "3"),
             ),
             dc_internal_wecom_base=os.getenv("WECOM_DC_INTERNAL_BASE", ""),
             dc_resolve_user_url=os.getenv("WECOM_DC_RESOLVE_USER_URL", ""),
@@ -264,7 +264,7 @@ class WecomChannel(BaseChannel):
             deny_message=getattr(config, "deny_message", "") or "",
             max_reconnect_attempts=int(
                 (
-                    -1
+                    3
                     if getattr(config, "max_reconnect_attempts", None) is None
                     else getattr(config, "max_reconnect_attempts")
                 ),

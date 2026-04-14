@@ -15,7 +15,7 @@ class CoPawApiClient:
         _api_limits = httpx.Limits(
             max_connections=100,
             max_keepalive_connections=50,
-            keepalive_expiry=120,
+            keepalive_expiry=600,
         )
         _stream_limits = httpx.Limits(
             max_connections=200,

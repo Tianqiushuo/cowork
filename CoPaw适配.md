@@ -2144,3 +2144,94 @@ CoPaw/
   - 改动：`_build_skill_metadata` 和 `_compute_sync_to_pool` 接受预计算 signature 参数；`reconcile_pool_manifest` 内部传 signature；`reconcile_workspace_manifest` 内部传参消除冗余 + 改为只读 pool manifest
   - 原因：每次安装 skill 触发全量 reconcile，signature 被重复计算 3N 次，O(n²) 累积导致超时
   - 效果：每个 skill 的 signature 从 3 次降为 1 次，workspace reconcile 不再触发 pool 全量重建，安装耗时从 O(n²) 降为 O(n)
+
+---
+
+## 2026-04-14 修复沙盒容器泄漏 — agentscope-runtime create 失败不清理孤儿容器
+
+### 问题描述
+
+`docker ps -a` 出现大量 `Created` 状态的沙盒容器（发现时 141 个），以及若干 `Exited (137)` 的残留容器。这些容器从未启动或已被 kill，但一直占用 Docker 资源。
+
+### 原因分析
+
+**根因**：agentscope-runtime 的 `sandbox_manager.py` 中 `create()` 方法（第 857-884 行）存在逻辑缺陷：
+
+```python
+_id, ports, ip, *rest = self.client.create(...)  # 只 create，不 start
+
+status = self.client.get_status(container_name)
+if status != "running":
+    logger.warning(...)
+    return None  # ← 直接返回，已创建的容器没被删除！
+```
+
+调用链：`runner._init_sandbox()` → `Sandbox.__enter__()` → `manager_api.create()` → `client.create()` 创建容器（状态 `Created`）→ 检查状态非 `running` → `return None` → `Sandbox.__enter__()` 抛出 `RuntimeError("No sandbox available")` → `_init_sandbox()` 的 `except` 只 log error → **孤儿容器永远留在 Docker 里**。
+
+每次 CoPaw 重启、Agent reload、TTL 过期重建、或自定义镜像有 CMD 问题时，都会重复触发。
+
+**次因**：CoPaw 进程被强行终止（kill 信号 137），没走 `__exit__` 清理，留下 `Exited` 容器。
+
+### 修复详情
+
+**修改文件：** `CoPaw/venv/lib/python3.12/site-packages/agentscope_runtime/sandbox/manager/sandbox_manager.py`
+
+**位置：** `create()` 方法，约第 877-884 行
+
+**修改前：**
+```python
+# Check the container status
+status = self.client.get_status(container_name)
+if self.client.get_status(container_name) != "running":
+    logger.warning(
+        f"Container {container_name} is not running. Current "
+        f"status: {status}",
+    )
+    return None
+```
+
+**修改后：**
+```python
+# Check the container status
+status = self.client.get_status(container_name)
+if self.client.get_status(container_name) != "running":
+    logger.warning(
+        f"Container {container_name} is not running. Current "
+        f"status: {status}. Removing orphaned container.",
+    )
+    try:
+        self.client.remove(container_name, force=True)
+    except Exception as e:
+        logger.warning(
+            f"Failed to remove orphaned container "
+            f"{container_name}: {e}",
+        )
+    return None
+```
+
+### 清理残留容器
+
+```bash
+# 清理 Created 状态的孤儿容器
+docker ps -a --filter "status=created" --format '{{.Names}}' | xargs -r docker rm
+
+# 清理 Exited 状态的残留容器
+docker ps -a --filter "status=exited" --format '{{.Names}}' | xargs -r docker rm
+```
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级/更新 agentscope-runtime 时必须重新应用此修改！**
+
+- [ ] 检查 `agentscope_runtime/sandbox/manager/sandbox_manager.py` 的 `create()` 方法
+- [ ] 确认容器状态非 `running` 时有 `self.client.remove(container_name, force=True)` 调用
+- [ ] 确认删除操作有 `try/except` 保护
+- [ ] 验证：使用错误的镜像名启动沙盒，确认 `Created` 状态的容器被自动清理
+- [ ] 定期检查 `docker ps -a --filter "status=created" | wc -l` 是否为 0
+
+### 相关文件
+
+```
+agentscope_runtime (pip 包)
+└── sandbox/manager/sandbox_manager.py    # create() 方法，第 877-891 行
+```

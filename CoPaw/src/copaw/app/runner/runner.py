@@ -522,7 +522,7 @@ class AgentRunner(Runner):
         # after TTL expiry.
         _t = time.monotonic()
         await self._ensure_sandbox()
-        _mark(f"sandbox({(time.monotonic()-_t)*1000:.1f}ms)")
+        _mark("sandbox")
         self._sandbox_in_use = True
         self._sandbox_last_activity = time.time()
 
@@ -544,7 +544,7 @@ class AgentRunner(Runner):
             approval_consumed,
             approved_tool_call,
         ) = await self._resolve_pending_approval(session_id, query)
-        _mark(f"approval({(time.monotonic()-_t)*1000:.1f}ms)")
+        _mark("approval")
         if approval_response is not None:
             yield approval_response, True
             user_id = getattr(request, "user_id", "") or ""
@@ -609,19 +609,19 @@ class AgentRunner(Runner):
                 channel=channel,
                 working_dir=display_working_dir,
             )
-            _mark(f"env_context({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("env_context")
 
             # Get MCP clients from manager (hot-reloadable)
             _t = time.monotonic()
             mcp_clients = []
             if self._mcp_manager is not None:
                 mcp_clients = await self._mcp_manager.get_clients()
-            _mark(f"mcp_get_clients({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("mcp_get_clients")
 
             # Load agent-specific configuration
             _t = time.monotonic()
             agent_config = load_agent_config(self.agent_id)
-            _mark(f"load_agent_config({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("load_agent_config")
 
             # Use cached agent if available, or create and cache a new one
             _t = time.monotonic()
@@ -632,7 +632,7 @@ class AgentRunner(Runner):
                 agent_config=agent_config,
                 approved_tool_call=approved_tool_call,
             )
-            _mark(f"get_or_create_agent({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("get_or_create_agent")
 
             logger.debug(
                 f"Agent Query msgs {msgs}",
@@ -672,7 +672,7 @@ class AgentRunner(Runner):
                     f"ChatManager is None! Cannot auto-register chat for "
                     f"session_id={session_id}",
                 )
-            _mark(f"get_or_create_chat({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("get_or_create_chat")
 
             # 检查 session 文件是否存在，判断是否会真正恢复旧状态
             session_save_path = self.session._get_save_path(
@@ -694,7 +694,7 @@ class AgentRunner(Runner):
                     e,
                 )
             session_state_loaded = True
-            _mark(f"load_session_state({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("load_session_state")
 
             # 仅当 session 文件存在（旧状态被恢复）时才 rebuild，
             # 因为 load_state_dict 会用保存的旧 sys_prompt 覆盖 memory，
@@ -703,12 +703,12 @@ class AgentRunner(Runner):
             _t = time.monotonic()
             if session_file_exists:
                 agent.rebuild_sys_prompt()
-            _mark(f"rebuild_sys_prompt({(time.monotonic()-_t)*1000:.1f}ms)")
+            _mark("rebuild_sys_prompt")
 
             # --- 汇总计时信息 ---
-            _mark(f"TOTAL_before_stream({(time.monotonic()-_t0)*1000:.1f}ms)")
+            _mark("TOTAL_before_stream")
             _parts = ", ".join(
-                f"{k}" for k in _timings
+                f"{k}={v:.1f}" for k, v in _timings.items()
             )
             logger.info(
                 "[PERF] query_handler pre-stream: %s",
@@ -724,8 +724,10 @@ class AgentRunner(Runner):
                 if not _t_first_token_recorded:
                     _t_first_token_recorded = True
                     _first_token_ms = (time.monotonic() - _t0) * 1000
-                    _timings[f"first_token({_first_token_ms:.1f}ms)"] = _first_token_ms
-                    _parts2 = ", ".join(f"{k}" for k in _timings)
+                    _timings["first_token"] = _first_token_ms
+                    _parts2 = ", ".join(
+                        f"{k}={v:.1f}" for k, v in _timings.items()
+                    )
                     logger.info(
                         "[PERF] First token emitted: %s",
                         _parts2,
