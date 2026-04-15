@@ -129,6 +129,13 @@ class TaskTracker:
                 state.queues.remove(queue)
             except ValueError:
                 pass
+            remaining = len(state.queues)
+            producer_done = state.task.done()
+            logger.info(
+                "[TRACKER] subscriber_detached chat_id=%s remaining_subs=%d "
+                "producer_done=%s",
+                run_key, remaining, producer_done,
+            )
 
     async def request_stop(self, run_key: str) -> bool:
         """Cancel the run. Returns ``True`` if it was running."""

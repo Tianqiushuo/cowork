@@ -1,5 +1,6 @@
 import httpx
 import logging
+import time
 from typing import Any
 from app.core.exceptions import CoPawSyncException
 
@@ -66,13 +67,23 @@ class CoPawApiClient:
             merged_headers = {**self._build_default_headers(), **kwargs['headers']}
             kwargs['headers'] = merged_headers
 
+        start = time.time()
         try:
             request = self._stream_client.build_request(method, path, **kwargs)
             response = await self._stream_client.send(request, stream=True)
+            elapsed = time.time() - start
+            logger.info(
+                "[SSE-COPAW] connected path=%s status=%d connect_time=%.1fs",
+                path, response.status_code, elapsed,
+            )
             response.raise_for_status()
             return response
         except Exception as e:
-            logger.error(f"CoPaw stream error: {str(e)}")
+            elapsed = time.time() - start
+            logger.error(
+                "[SSE-COPAW] connect_error path=%s elapsed=%.1fs error=%s: %s",
+                path, elapsed, type(e).__name__, e,
+            )
             raise CoPawSyncException(f"CoPaw 流式请求失败: {str(e)}")
 
     # === Agent 管理 ===

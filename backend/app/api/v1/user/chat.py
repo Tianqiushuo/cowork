@@ -1,4 +1,5 @@
 import logging
+import asyncio
 import httpx
 from fastapi import APIRouter, Depends, Request, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, Response
@@ -93,9 +94,17 @@ async def send_message(
     # 4. 构建流式生成器：先发心跳再连 CoPaw，让前端立即收到响应
     async def event_generator():
         copaw_response = None
+        chunk_count = 0
+        total_bytes = 0
+        import time
+        stream_start = time.time()
         try:
             # 立即发送 SSE 心跳注释，让前端马上收到响应头
             # SSE 规范中以 ":" 开头的行是注释，客户端会忽略内容
+            logger.info(
+                "[SSE] stream_start session_id=%s workspace_id=%s agent_id=%s",
+                body.session_id, body.workspace_id, workspace.copaw_agent_id,
+            )
             yield b": heartbeat\n\n"
 
             # 此时前端已收到 HTTP 200 + 首字节，用户可看到"思考中"
@@ -103,13 +112,32 @@ async def send_message(
                 workspace.copaw_agent_id, copaw_request,
             )
             async for chunk in copaw_response.aiter_bytes():
+                chunk_count += 1
+                total_bytes += len(chunk)
                 yield chunk
+        except asyncio.CancelledError:
+            elapsed = time.time() - stream_start
+            logger.warning(
+                "[SSE] cancelled session_id=%s chunks=%d bytes=%d elapsed=%.1fs",
+                body.session_id, chunk_count, total_bytes, elapsed,
+            )
+            raise
         except Exception as e:
-            logger.error(f"SSE stream error: {e}")
+            elapsed = time.time() - stream_start
+            logger.error(
+                "[SSE] stream_error session_id=%s chunks=%d bytes=%d elapsed=%.1fs error=%s: %s",
+                body.session_id, chunk_count, total_bytes, elapsed,
+                type(e).__name__, e,
+            )
             yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
         finally:
+            elapsed = time.time() - stream_start
             if copaw_response is not None:
                 await copaw_response.aclose()
+            logger.info(
+                "[SSE] stream_end session_id=%s chunks=%d bytes=%d elapsed=%.1fs",
+                body.session_id, chunk_count, total_bytes, elapsed,
+            )
             # 流结束后异步更新标题（不阻塞首次响应）
             if not session.title:
                 try:

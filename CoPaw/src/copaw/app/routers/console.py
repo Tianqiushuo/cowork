@@ -2,6 +2,7 @@
 """Console APIs: push messages, chat, and file upload for chat."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -135,15 +136,37 @@ async def post_console_chat(
     async def event_generator() -> AsyncGenerator[str, None]:
         # Hold iterator so finally can aclose(); guarantees stream_from_queue's
         # finally (detach_subscriber) on client abort / generator teardown.
+        import time as _time
+        _stream_start = _time.time()
+        _event_count = 0
+        _byte_count = 0
         stream_it = tracker.stream_from_queue(queue, chat.id)
         try:
             try:
                 async for event_data in stream_it:
+                    _event_count += 1
+                    _byte_count += len(event_data)
                     yield event_data
+            except asyncio.CancelledError:
+                elapsed = _time.time() - _stream_start
+                logger.warning(
+                    "[SSE-CONSOLE] cancelled chat_id=%s events=%d bytes=%d elapsed=%.1fs",
+                    chat.id, _event_count, _byte_count, elapsed,
+                )
+                raise
             except Exception as e:
-                logger.exception("Console chat stream error")
+                elapsed = _time.time() - _stream_start
+                logger.exception(
+                    "[SSE-CONSOLE] error chat_id=%s events=%d bytes=%d elapsed=%.1fs",
+                    chat.id, _event_count, _byte_count, elapsed,
+                )
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"
         finally:
+            elapsed = _time.time() - _stream_start
+            logger.info(
+                "[SSE-CONSOLE] end chat_id=%s events=%d bytes=%d elapsed=%.1fs",
+                chat.id, _event_count, _byte_count, elapsed,
+            )
             await stream_it.aclose()
 
     return StreamingResponse(
