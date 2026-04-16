@@ -2235,3 +2235,469 @@ docker ps -a --filter "status=exited" --format '{{.Names}}' | xargs -r docker rm
 agentscope_runtime (pip 包)
 └── sandbox/manager/sandbox_manager.py    # create() 方法，第 877-891 行
 ```
+
+---
+
+## 2026-04-15 工具调用异步化 — 解决多用户并发阻塞
+
+### 问题描述
+
+CoPaw 单进程单事件循环（workers=1），`sandbox_tools.py` 中所有工具函数都是同步的（`def`）。AgentScope 的 Toolkit 调用同步工具时直接在事件循环线程上执行。当用户 A 执行重任务（如 `execute_shell_command` 执行长时间 shell 命令）时，事件循环被阻塞，其他用户的请求排队等待。
+
+### 原因分析
+
+`sandbox_tools.py` 中的工具函数全部是 `def`（同步），包含以下阻塞操作：
+
+| 阻塞点 | 阻塞原因 | 最大阻塞时长 |
+|---|---|---|
+| `_call_tool_endpoint` | `httpx.Client.post()` 同步 HTTP | 60s |
+| `read_file` | `open().read()` 同步文件 I/O | 几百ms |
+| `glob_search` | `glob.glob()` 同步文件系统 | 几秒 |
+| `grep_search` | `subprocess.run()` 同步子进程 | 几十秒 |
+| `write_file` / `append_file` | `open().write()` 同步文件 I/O | 几十ms |
+| `browser_use` | `_call_tool_endpoint` 同步 HTTP | 60s |
+| `execute_shell_command`（react_agent.py） | `sandbox.call_tool()` 同步 HTTP | 几十秒 |
+
+另外，项目中存在两套工具系统：
+
+| 工具系统 | 位置 | 同步/异步 | 是否被注册 |
+|---|---|---|---|
+| `sandbox_tools.py` | `tools/sandbox_tools.py` | **全部同步** | **是** — `_create_toolkit()` 注册 |
+| 独立工具文件 | `tools/shell.py`, `tools/file_io.py` 等 | **全部 async** | **否** — 仅 import 未使用 |
+
+`react_agent.py` 第 38-53 行导入了独立 async 工具，但 `_create_toolkit()` 中实际注册的是 `sandbox_tools.py` 的同步版本。
+
+### 关键技术验证
+
+#### 1. SandboxManager 同时提供同步和异步方法
+
+`Sandbox`（同步类）的 `manager_api`（`SandboxManager`）同时有：
+- `manager_api.call_tool(identity, name, args)` — 同步，走 `SandboxHttpClient`（`requests`）
+- `manager_api.call_tool_async(identity, name, args)` — 异步，走 `SandboxHttpAsyncClient`（`httpx.AsyncClient`）
+
+两者共享同一个 `container_mapping`，无需创建额外实例。
+
+#### 2. 不能创建 `BaseSandboxAsync` 实例
+
+`BaseSandboxAsync(sandbox_id=xxx)` 会在 `SandboxBase.__init__` 中创建**新的** `SandboxManager` 实例。embedded mode 下每个 `SandboxManager` 有独立的 `InMemoryMapping`（容器注册表）。新实例的 mapping 为空，`get_info(sandbox_id)` 会抛 `RuntimeError: No container found`。
+
+直接用 `sandbox.manager_api.call_tool_async()` 复用同一个 manager，共享 mapping，是唯一正确的异步调用路径。
+
+#### 3. Toolkit 支持 async 工具函数
+
+`agentscope/tool/_toolkit.py:972`：
+```python
+if inspect.iscoroutinefunction(tool_func.original_func):
+    res = await tool_func.original_func(**kwargs)
+```
+
+#### 4. Toolkit 要求返回 ToolResponse
+
+`_toolkit.py:1029-1033`：返回 dict 会抛 `TypeError`。现有 `sandbox_tool_adapter` 是同步 wrapper（`def wrapper`），包装 async 函数后 `inspect.iscoroutinefunction(wrapper)` 返回 False，Toolkit 会同步调用。必须新建 `async_sandbox_tool_adapter`。
+
+### 修改文件列表
+
+1. `CoPaw/src/copaw/agents/tools/sandbox_tools.py` — **修改** — 新增 async adapter + 所有工具改 async
+2. `CoPaw/src/copaw/agents/react_agent.py` — **修改** — execute_shell_command 改用 manager_api.call_tool_async
+
+**Runtime 不需要修改**（已验证 `SandboxHttpAsyncClient`、`call_tool_async`、`remote_wrapper_async`、`touch_session` 全部就绪）。
+
+---
+
+### 修改 1：sandbox_tools.py — 新增 async adapter + 所有工具改 async
+
+**文件路径：** `CoPaw/src/copaw/agents/tools/sandbox_tools.py`
+
+**改动 1：导入变更**
+
+```python
+# 修改前
+import httpx
+import os
+from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
+
+# 修改后
+import asyncio
+import functools
+import httpx
+import os
+
+from agentscope.message import TextBlock
+from agentscope.tool import ToolResponse
+```
+
+**改动 2：新增 `async_sandbox_tool_adapter`（文件顶部，`create_sandbox_tools` 之前）**
+
+```python
+def async_sandbox_tool_adapter(func):
+    """异步版 sandbox_tool_adapter。
+
+    包装 async 工具函数，将 dict 返回值转为 ToolResponse。
+    保持 async def 签名，让 Toolkit 正确检测并 await。
+    """
+    @functools.wraps(func)
+    async def wrapper(*args, **kwargs):
+        res = await func(*args, **kwargs)
+        if isinstance(res, ToolResponse):
+            return res
+        try:
+            from mcp.types import CallToolResult
+            from agentscope.mcp import MCPClientBase
+            mcp_res = CallToolResult.model_validate(res)
+            as_content = MCPClientBase._convert_mcp_content_to_as_blocks(
+                mcp_res.content,
+            )
+            return ToolResponse(content=as_content, metadata=mcp_res.meta)
+        except Exception:
+            return ToolResponse(content=[TextBlock(text=str(res))])
+    return wrapper
+```
+
+**改动 3：`_call_tool_endpoint` → `_call_tool_endpoint_async`**
+
+```python
+# 修改前
+def _call_tool_endpoint(tool_name: str, args: dict) -> dict:
+    with httpx.Client(timeout=60.0) as client:
+        response = client.post(...)
+        ...
+
+# 修改后
+async def _call_tool_endpoint_async(tool_name: str, args: dict) -> dict:
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        response = await client.post(...)
+        ...
+```
+
+**改动 4：所有工具函数 `def` → `async def`**
+
+| 函数 | 异步化方式 |
+|---|---|
+| `read_file` | `async def` + `asyncio.to_thread(lambda: open(...).read())` |
+| `view_image` | `async def`，内部逻辑不变（无阻塞 I/O），局部 import 保留原位 |
+| `glob_search` | `async def` + `asyncio.to_thread(glob.glob, ...)` |
+| `grep_search` | `async def` + `asyncio.create_subprocess_exec(...)` |
+| `write_file` | `async def` + `asyncio.to_thread(_write)` |
+| `append_file` | `async def` + `asyncio.to_thread(_append)` |
+| `get_current_time` | `async def`，内部不变（`datetime.now()` 纯 CPU） |
+| `send_file_to_user` | `async def` + `asyncio.to_thread(_check)`（NFS 上 `os.path.exists` 可能阻塞） |
+| `browser_use` | `async def` + `await _call_tool_endpoint_async(...)` |
+
+**改动 5：返回字典中 `sandbox_tool_adapter` → `async_sandbox_tool_adapter`**
+
+```python
+# 修改前
+return {
+    'read_file': sandbox_tool_adapter(read_file),
+    ...
+}
+
+# 修改后
+return {
+    'read_file': async_sandbox_tool_adapter(read_file),
+    'write_file': async_sandbox_tool_adapter(write_file),
+    'append_file': async_sandbox_tool_adapter(append_file),
+    'glob_search': async_sandbox_tool_adapter(glob_search),
+    'grep_search': async_sandbox_tool_adapter(grep_search),
+    'view_image': view_image,  # 已返回 ToolResponse，不需要 adapter
+    'get_current_time': async_sandbox_tool_adapter(get_current_time),
+    'send_file_to_user': async_sandbox_tool_adapter(send_file_to_user),
+    'browser_use': async_sandbox_tool_adapter(browser_use),
+}
+```
+
+**`create_host_only_tools` 不变**（`memory_search` 和 `get_token_usage` 已经是 async）。
+
+---
+
+### 修改 2：react_agent.py — execute_shell_command 改用异步
+
+**文件路径：** `CoPaw/src/copaw/agents/react_agent.py`
+
+**位置：** `_create_toolkit()` 方法，约第 261-272 行
+
+**修改前：**
+```python
+if "execute_shell_command" not in disabled_tools:
+    from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
+
+    def execute_shell_command(command: str) -> dict:
+        return sandbox.call_tool("run_shell_command", {"command": command})
+
+    toolkit.register_tool_function(
+        sandbox_tool_adapter(execute_shell_command),
+        namesake_strategy=namesake_strategy
+    )
+```
+
+**修改后：**
+```python
+if "execute_shell_command" not in disabled_tools:
+    from .tools.sandbox_tools import async_sandbox_tool_adapter
+
+    _manager_api = sandbox.manager_api
+    _sandbox_id = sandbox.sandbox_id
+
+    async def execute_shell_command(command: str) -> dict:
+        return await _manager_api.call_tool_async(
+            _sandbox_id, "run_shell_command", {"command": command}
+        )
+
+    toolkit.register_tool_function(
+        async_sandbox_tool_adapter(execute_shell_command),
+        namesake_strategy=namesake_strategy,
+    )
+```
+
+**关键点：**
+- `sandbox.manager_api.call_tool_async` 走 `SandboxHttpAsyncClient`（真正异步 HTTP）
+- 复用同一个 `SandboxManager` 实例，共享 `container_mapping`
+- 闭包捕获 `_manager_api` 和 `_sandbox_id`，避免每次调用时访问 sandbox 属性
+
+---
+
+### 不受影响的模块
+
+| 部分 | 原因 |
+|---|---|
+| 独立工具文件（`tools/shell.py` 等） | 已经是 async，且当前未被 `_create_toolkit` 注册 |
+| `create_host_only_tools()` | 返回的 `memory_search` 和 `get_token_usage` 已经是 async |
+| `tool_guard_mixin.py` | 已经是 async，Toolkit 内部处理 async/sync |
+| `runner.py` | 沙箱生命周期保持同步（线程中运行），不需要改 |
+| `_sandbox_recovery.py` | recovery 后 agent 会重建，新的 `create_sandbox_tools` 拿到新 sandbox |
+| `config/context.py` | `ContextVar[Any]` 类型不变 |
+| `memory/reme_light_memory_manager.py` | 使用独立 async 工具文件（`tools/file_io.py`），不受影响 |
+| AgentScope Runtime 源码 | 不修改，只使用已有的 `call_tool_async` |
+| 前端 / Backend | 不涉及，SSE 流协议不变 |
+
+---
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用此修改！**
+
+- [ ] 检查 `src/copaw/agents/tools/sandbox_tools.py` 是否有 `async_sandbox_tool_adapter` 函数
+- [ ] 检查 `sandbox_tools.py` 中所有工具函数是否为 `async def`
+- [ ] 检查 `sandbox_tools.py` 的 `_call_tool_endpoint_async` 是否使用 `httpx.AsyncClient`
+- [ ] 检查 `sandbox_tools.py` 返回字典是否使用 `async_sandbox_tool_adapter` 而非 `sandbox_tool_adapter`
+- [ ] 检查 `react_agent.py` 的 `execute_shell_command` 是否使用 `manager_api.call_tool_async`
+- [ ] 检查 `react_agent.py` 是否导入 `async_sandbox_tool_adapter` 而非 `sandbox_tool_adapter`
+- [ ] 验证：用户 A 执行 `sleep 10` 期间，用户 B 的请求能立即响应
+
+---
+
+### 相关文件
+
+```
+CoPaw/
+├── src/copaw/agents/tools/sandbox_tools.py    # 全部工具改 async + 新增 adapter
+└── src/copaw/agents/react_agent.py            # execute_shell_command 改用 call_tool_async
+
+agentscope_runtime (pip 包，不修改)
+├── sandbox/box/sandbox.py                     # Sandbox.manager_api 提供 call_tool_async
+├── sandbox/manager/sandbox_manager.py         # SandboxManager.call_tool_async
+├── sandbox/client/async_http_client.py        # SandboxHttpAsyncClient
+└── adapters/agentscope/tool/sandbox_tool.py   # 原 sandbox_tool_adapter（同步，不再使用）
+```
+
+### 历史记录
+
+- **2026-04-15**：工具调用异步化
+  - 修改文件：`sandbox_tools.py`（新增 `async_sandbox_tool_adapter` + 所有工具改 async）、`react_agent.py`（`execute_shell_command` 改用 `manager_api.call_tool_async`）
+  - 原因：同步工具阻塞事件循环，多用户并发时互相等待
+  - 方案：工具函数改 `async def`，HTTP 调用改 `httpx.AsyncClient`，文件 I/O 用 `asyncio.to_thread`，子进程用 `asyncio.create_subprocess_exec`，沙箱调用走 `SandboxManager.call_tool_async`（真正异步 HTTP）
+  - 关键决策：不创建 `BaseSandboxAsync` 实例（会导致 `InMemoryMapping` 不共享），直接用 `sandbox.manager_api.call_tool_async()` 复用同一个 manager
+
+---
+
+## 2026-04-15 修复 Moonshot API 拒绝 MCP 工具 $ref/$defs JSON Schema
+
+### 问题描述
+
+配置了 Moonshot（Kimi）模型的 Agent，在注册了 MCP 工具后发送消息时报 400 错误：
+
+```
+Invalid request: ***.***.parameters is not a valid moonshot flavored json schema,
+details: <At path '***.params.$ref': $defs not found for reference: #/$defs/SearchWebInput>
+```
+
+### 原因分析
+
+MCP 工具的 `inputSchema` 由 Pydantic 生成，复杂参数类型（如 `SearchWebInput`）会产生 `$ref`/`$defs` 格式的 JSON Schema。这是标准 JSON Schema 特性，但 Moonshot API 不支持。
+
+问题有两层：
+
+1. **AgentScope Runtime 的 `_extract_json_schema_from_mcp_tool()`**（`agentscope/_utils/_common.py:216`）只提取了 `properties` 和 `required`，**丢弃了 `$defs`**。导致 `properties` 内部的 `$ref: #/$defs/SearchWebInput` 引用指向了不存在的定义。
+2. **发送给 LLM API 时没有展平 `$ref`**。`OpenAIChatModel._format_tools_json_schemas()` 直接透传 schema，Moonshot 收到含 `$ref` 的 schema 后拒绝。
+
+数据流：
+```
+MCP tool.inputSchema（含 $ref + $defs）
+  → _extract_json_schema_from_mcp_tool()  ← 丢弃 $defs，保留了 $ref
+  → MCPToolFunction.json_schema
+  → Toolkit.get_json_schemas()
+  → OpenAIChatModel._format_tools_json_schemas()  ← 直接透传
+  → Moonshot API  ← 400 错误
+```
+
+### 修改文件列表
+
+1. `CoPaw/venv/.../agentscope/_utils/_common.py` — **修改** — `_extract_json_schema_from_mcp_tool` 保留 `$defs`
+2. `CoPaw/src/copaw/providers/openai_chat_model_compat.py` — **修改** — 覆盖 `_format_tools_json_schemas` 展平 `$ref`
+
+---
+
+### 修改 1：_common.py — 保留 $defs
+
+**文件路径：** `CoPaw/venv/lib/python3.12/site-packages/agentscope/_utils/_common.py`
+
+**位置：** `_extract_json_schema_from_mcp_tool()` 函数，约第 216 行
+
+**修改前：**
+```python
+def _extract_json_schema_from_mcp_tool(tool: Tool) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": {
+                "type": "object",
+                "properties": tool.inputSchema.get("properties", {}),
+                "required": tool.inputSchema.get("required", []),
+            },
+        },
+    }
+```
+
+**修改后：**
+```python
+def _extract_json_schema_from_mcp_tool(tool: Tool) -> dict[str, Any]:
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": tool.inputSchema.get("properties", {}),
+        "required": tool.inputSchema.get("required", []),
+    }
+
+    # Preserve $defs so downstream schema flattening can resolve $ref.
+    if "$defs" in tool.inputSchema:
+        parameters["$defs"] = tool.inputSchema["$defs"]
+
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": parameters,
+        },
+    }
+```
+
+**作用：** 保留 MCP 工具 schema 中的 `$defs`，使下游展平逻辑能找到 `$ref` 引用的定义。
+
+---
+
+### 修改 2：openai_chat_model_compat.py — 展平 $ref/$defs
+
+**文件路径：** `CoPaw/src/copaw/providers/openai_chat_model_compat.py`
+
+**改动 1：新增模块级函数 `_resolve_json_schema_refs`（在 `OpenAIChatModelCompat` 类之前）**
+
+```python
+def _resolve_json_schema_refs(
+    schema: Any,
+    defs: dict | None = None,
+) -> Any:
+    """Recursively inline ``$ref`` / ``$defs`` in a JSON Schema.
+
+    Some LLM APIs (Moonshot/Kimi, etc.) reject schemas that use
+    ``$ref``.  This helper resolves ``#/$defs/<Name>`` references
+    into their full definitions and strips the ``$defs`` key.
+    """
+    if defs is None:
+        defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            ref_path = schema["$ref"]
+            if ref_path.startswith("#/$defs/"):
+                ref_name = ref_path.split("/")[-1]
+                if ref_name in defs:
+                    return _resolve_json_schema_refs(
+                        dict(defs[ref_name]),
+                        defs,
+                    )
+            return schema
+        return {
+            k: _resolve_json_schema_refs(v, defs)
+            for k, v in schema.items()
+            if k != "$defs"
+        }
+    if isinstance(schema, list):
+        return [_resolve_json_schema_refs(item, defs) for item in schema]
+    return schema
+```
+
+**改动 2：`OpenAIChatModelCompat` 类中覆盖 `_format_tools_json_schemas`**
+
+```python
+def _format_tools_json_schemas(
+    self,
+    schemas: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Flatten ``$ref``/``$defs`` so Moonshot and similar APIs
+    that reject JSON Schema references can accept the tools."""
+    result: list[dict[str, Any]] = []
+    for schema in schemas:
+        func = schema.get("function", {})
+        params = func.get("parameters")
+        if params and isinstance(params, dict) and "$defs" in params:
+            schema = dict(schema)
+            schema["function"] = dict(func)
+            schema["function"]["parameters"] = (
+                _resolve_json_schema_refs(params)
+            )
+        result.append(schema)
+    return result
+```
+
+**作用：** 在发送给 LLM API 之前，将 `$ref: #/$defs/SearchWebInput` 替换为 `SearchWebInput` 的完整定义，移除 `$defs`。只对含 `$defs` 的 schema 做处理，普通工具 schema 原样通过。
+
+---
+
+### 不受影响的模块
+
+| 部分 | 原因 |
+|---|---|
+| 非 MCP 工具（sandbox_tools、内置工具） | schema 由 Pydantic `create_model` 生成，简单类型不产生 `$ref` |
+| OpenAI / Anthropic / Gemini 等原生 API | 支持 `$ref`，但展平后语义等价，不影响 |
+| MCP 工具的实际调用逻辑 | 只修改了发给 LLM 的 schema 描述，不影响工具执行 |
+
+---
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级或更新 agentscope pip 包时必须重新应用！**
+
+- [ ] 检查 `agentscope/_utils/_common.py` 的 `_extract_json_schema_from_mcp_tool()` 是否保留 `$defs`
+- [ ] 检查 `src/copaw/providers/openai_chat_model_compat.py` 是否有 `_resolve_json_schema_refs` 函数
+- [ ] 检查 `OpenAIChatModelCompat` 是否覆盖了 `_format_tools_json_schemas`
+- [ ] 验证：配置 Moonshot 模型 + MCP 工具的 Agent 发消息不再报 `$defs not found` 错误
+
+---
+
+### 相关文件
+
+```
+agentscope (pip 包)
+└── _utils/_common.py                              # _extract_json_schema_from_mcp_tool 保留 $defs
+
+CoPaw/
+└── src/copaw/providers/openai_chat_model_compat.py # _resolve_json_schema_refs + _format_tools_json_schemas 覆盖
+```
+
+### 历史记录
+
+- **2026-04-15**：修复 Moonshot API 拒绝 MCP 工具 $ref/$defs JSON Schema
+  - 修改文件：`agentscope/_utils/_common.py`（保留 `$defs`）、`openai_chat_model_compat.py`（展平 `$ref`）
+  - 原因：MCP 工具的 Pydantic schema 含 `$ref`/`$defs`，`_extract_json_schema_from_mcp_tool` 丢弃 `$defs` 后 `$ref` 悬空，Moonshot 不支持 `$ref` 格式
+  - 方案：两层修复 — runtime 侧保留 `$defs`，CoPaw 侧在发送给 API 前递归展平所有 `$ref` 引用

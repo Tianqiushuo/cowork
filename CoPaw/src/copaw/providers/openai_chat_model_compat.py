@@ -219,9 +219,61 @@ class _SanitizedStream:
                     self.extra_contents[tc_id] = extra
 
 
+def _resolve_json_schema_refs(
+    schema: Any,
+    defs: dict | None = None,
+) -> Any:
+    """Recursively inline ``$ref`` / ``$defs`` in a JSON Schema.
+
+    Some LLM APIs (Moonshot/Kimi, etc.) reject schemas that use
+    ``$ref``.  This helper resolves ``#/$defs/<Name>`` references
+    into their full definitions and strips the ``$defs`` key.
+    """
+    if defs is None:
+        defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            ref_path = schema["$ref"]
+            if ref_path.startswith("#/$defs/"):
+                ref_name = ref_path.split("/")[-1]
+                if ref_name in defs:
+                    return _resolve_json_schema_refs(
+                        dict(defs[ref_name]),
+                        defs,
+                    )
+            return schema
+        return {
+            k: _resolve_json_schema_refs(v, defs)
+            for k, v in schema.items()
+            if k != "$defs"
+        }
+    if isinstance(schema, list):
+        return [_resolve_json_schema_refs(item, defs) for item in schema]
+    return schema
+
+
 class OpenAIChatModelCompat(OpenAIChatModel):
     """OpenAIChatModel with robust parsing for malformed tool-call chunks
     and transparent ``extra_content`` (Gemini thought_signature) relay."""
+
+    def _format_tools_json_schemas(
+        self,
+        schemas: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Flatten ``$ref``/``$defs`` so Moonshot and similar APIs
+        that reject JSON Schema references can accept the tools."""
+        result: list[dict[str, Any]] = []
+        for schema in schemas:
+            func = schema.get("function", {})
+            params = func.get("parameters")
+            if params and isinstance(params, dict) and "$defs" in params:
+                schema = dict(schema)
+                schema["function"] = dict(func)
+                schema["function"]["parameters"] = (
+                    _resolve_json_schema_refs(params)
+                )
+            result.append(schema)
+        return result
 
     # pylint: disable=too-many-branches
     async def _parse_openai_stream_response(

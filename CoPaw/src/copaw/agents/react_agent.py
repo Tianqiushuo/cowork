@@ -260,14 +260,21 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
 
         # execute_shell_command 使用 run_shell_command（过滤禁用的）
         if "execute_shell_command" not in disabled_tools:
-            from agentscope_runtime.adapters.agentscope.tool import sandbox_tool_adapter
+            from .tools.sandbox_tools import async_sandbox_tool_adapter
 
-            def execute_shell_command(command: str) -> dict:
-                return sandbox.call_tool("run_shell_command", {"command": command})
+            _manager_api = sandbox.manager_api
+            _sandbox_id = sandbox.sandbox_id
+
+            async def execute_shell_command(command: str) -> dict:
+                return await _manager_api.call_tool_async(
+                    _sandbox_id,
+                    "run_shell_command",
+                    {"command": command},
+                )
 
             toolkit.register_tool_function(
-                sandbox_tool_adapter(execute_shell_command),
-                namesake_strategy=namesake_strategy
+                async_sandbox_tool_adapter(execute_shell_command),
+                namesake_strategy=namesake_strategy,
             )
             logger.debug("Registered execute_shell_command")
         else:
