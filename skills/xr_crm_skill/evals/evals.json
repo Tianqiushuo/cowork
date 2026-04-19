@@ -1,0 +1,41 @@
+{
+  "skill_name": "XR-CRM-SKILL",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我创建一个明天拜访太原理工大学的计划，渠道是百能思公司陪同，计划内容是交流校园网合作",
+      "expected_output": "返回 iframe，URL 包含 Worktype=1&LogType=1&CusOrChaName=太原理工大学&channel_name=百能思公司&WorkItem=交流校园网合作&LogDate=明天日期",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "查一下我最近拜访客户的日报",
+      "expected_output": "调用 agentRiBaoList 接口，LogType=拜访，WorkType=客户，返回 Markdown 表格，不含日报ID列",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "帮我把序号1的日报标记为已完成，结果写上：已完成校园网方案交流",
+      "expected_output": "先展示修改内容让用户确认，确认后调用 agentRiBaoUpdate 接口",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "看看我名下官山机场的项目",
+      "expected_output": "调用 agentProjectList 接口，projectName=官山机场，返回 Markdown 表格",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "帮我写个下周三的渠道公关计划，渠道是贵州百能思信息科技有限公司",
+      "expected_output": "返回 iframe，URL 包含 Worktype=2&LogType=2&CusOrChaName=贵州百能思信息科技有限公司&LogDate=下周三日期",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "创建一个内部会议的日程",
+      "expected_output": "返回 iframe，URL 包含 Worktype=9&LogType=6",
+      "files": []
+    }
+  ]
+}
