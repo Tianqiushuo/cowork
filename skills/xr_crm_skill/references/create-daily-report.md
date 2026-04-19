@@ -51,21 +51,27 @@
 
 当前日期通过系统上下文获取。
 
-## 第四步：拼接 URL
+## 第四步：读取鉴权令牌
+
+拼接 URL 前，从工作区根目录 `.dc_platform_authorization` 文件重新读取完整内容（去掉首尾空白），作为 `token` 参数的值。**每次拼接 URL 前都必须重新读取，禁止复用之前缓存的令牌。**
+
+若文件不存在或为空，向用户说明需先在 Web 对话或已配置 im-auth 的企微链路发一轮消息后再试。
+
+## 第五步：拼接 URL
 
 固定前缀：`https://filebase-sundray.atrust.sangfor.com/agent/add-plan?`
 
 拼接规则：
-1. 始终拼接 `Worktype` 和 `LogType`
+1. 始终拼接 `token`（从上一步读取的鉴权令牌）、`Worktype` 和 `LogType`
 2. 其余字段（CusOrChaName、channel_name、WorkItem、LogDate）仅在识别到内容时拼接，未识别到则不拼接
-3. 参数值需要进行 URL 编码（encodeURIComponent）
+3. 所有参数值需要进行 URL 编码（encodeURIComponent）
 
 示例：
 ```
-https://filebase-sundray.atrust.sangfor.com/agent/add-plan?Worktype=1&LogType=1&CusOrChaName=太原理工大学&channel_name=某渠道公司&WorkItem=拜访交流合作事宜&LogDate=2026-04-17
+https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbGciOi...&Worktype=1&LogType=1&CusOrChaName=太原理工大学&channel_name=某渠道公司&WorkItem=拜访交流合作事宜&LogDate=2026-04-17
 ```
 
-## 第五步：输出
+## 第六步：输出
 
 ```
 [[iframe:{"src":"<完整URL>","height":596}]]
@@ -81,7 +87,7 @@ https://filebase-sundray.atrust.sangfor.com/agent/add-plan?Worktype=1&LogType=1&
 
 回复：
 ```
-[[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/agent/add-plan?Worktype=1&LogType=1&CusOrChaName=%E5%A4%AA%E5%8E%9F%E7%90%86%E5%B7%A5%E5%A4%A7%E5%AD%A6&channel_name=%E7%99%BE%E8%83%BD%E6%80%9D%E5%85%AC%E5%8F%B8&LogDate=2026-04-18","height":596}]]
+[[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbGciOi...&Worktype=1&LogType=1&CusOrChaName=%E5%A4%AA%E5%8E%9F%E7%90%86%E5%B7%A5%E5%A4%A7%E5%AD%A6&channel_name=%E7%99%BE%E8%83%BD%E6%80%9D%E5%85%AC%E5%8F%B8&LogDate=2026-04-18","height":596}]]
 ```
 已为您创建日报填写界面，预填了客户名称（太原理工大学）、陪同渠道（百能思公司）、工作方式（拜访）和日期（2026-04-18），请补充其他信息后提交。
 

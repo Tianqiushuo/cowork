@@ -36,6 +36,12 @@
       "prompt": "创建一个内部会议的日程",
       "expected_output": "返回 iframe，URL 包含 Worktype=9&LogType=6",
       "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "帮我更新一下序号1的项目",
+      "expected_output": "返回 iframe 项目更新界面，同时调用 openUserInfo 接口查询客户详情，在 iframe 下方输出项目总结（含项目概况、客户画像、当前风险、关键发现、建议下一步），总结基于实际数据且不超过15行",
+      "files": []
     }
   ]
 }

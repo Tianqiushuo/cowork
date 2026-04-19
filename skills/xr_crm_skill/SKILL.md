@@ -17,7 +17,7 @@ description: 面向信锐企微内部销售场景的CRM日报与项目管理 ski
 | **查/找/看/搜** + 计划/日报/日程/拜访/公关 | 功能二：日报查询 | [query-daily-report.md](references/query-daily-report.md) |
 | **更新/编辑/修改** + 计划/日报/日程/拜访/公关 | 功能三：更新日报结果 | [update-daily-report.md](references/update-daily-report.md) |
 | **查/找/看/搜** + 项目 | 功能四：项目查询 | [query-project.md](references/query-project.md) |
-| **更新/编辑/修改** + 项目 | 功能五：项目更新 | [update-project.md](references/update-project.md) |
+| **更新/编辑/修改** + 项目 | 功能五：项目更新（含项目总结与下一步建议） | [update-project.md](references/update-project.md) |
 
 识别到意图后，读取对应的 reference 文件，按照其中的步骤执行。如果意图不明确，主动询问用户想要执行哪个操作。
 
@@ -29,7 +29,10 @@ description: 面向信锐企微内部销售场景的CRM日报与项目管理 ski
 ## 通用规则
 
 1. 所有 API 调用使用 `curl` 通过 Bash 工具执行
-2. URL 参数值需要进行 URL 编码
+2. URL 参数值需要进行 URL 编码（encodeURIComponent）
 3. 每次回复末尾都附上功能提示："我还可以帮你：查询日报、创建日报、更新日报结果、查询项目、更新项目进展"
 4. 对话风格简洁专业，像一个熟悉业务的同事
 5. 如果用户意图模糊，优先询问确认，不要猜测执行
+6. **统一鉴权**：所有对外请求（API 调用和 iframe URL）都需要鉴权，令牌统一从工作区根目录 `.dc_platform_authorization` 文件读取（去掉首尾空白）。**每次请求前都必须重新读取，禁止复用缓存的令牌。** 若文件不存在或为空，提示用户先在 Web 对话或已配置 im-auth 的企微链路发一轮消息后再试。
+   - **API 接口**（agentRiBaoList、agentRiBaoUpdate、agentProjectList、openUserInfo）：在请求头中携带 `Authorization`，值为文件内容
+   - **iframe URL**（新建日报、项目更新）：在 URL 参数中携带 `token`，值为文件内容（需 URL 编码）

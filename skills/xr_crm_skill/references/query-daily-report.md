@@ -15,8 +15,12 @@
 
 ## 第二步：调用接口
 
+调用前，从工作区根目录 `.dc_platform_authorization` 文件重新读取完整内容（去掉首尾空白），作为 `Authorization` 请求头的值。每次调用前都必须重新读取，禁止复用缓存的令牌。
+
 ```bash
+AUTH=$(cat .dc_platform_authorization)
 curl --location --request POST 'http://200.200.0.76/sd/index.php/api/api/agentRiBaoList' \
+--header "Authorization: $AUTH" \
 --header 'Content-Type: application/json' \
 --data-raw '{
     "LogType": "",
