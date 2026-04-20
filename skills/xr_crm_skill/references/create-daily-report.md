@@ -2,13 +2,30 @@
 
 通过识别用户消息中的字段信息，拼接 URL 并以 iframe 形式返回日报填写界面。
 
+## 默认值规则
+
+当用户触发创建日报意图，但消息中缺少以下字段时，直接使用默认值，无需向用户确认：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| 类别 Worktype | 1（客户） | 未提及拜访对象类型时默认客户 |
+| 工作方式 LogType | 1（拜访） | 未提及工作方式时默认拜访 |
+| 日期 LogDate | 当天日期 | 未提及时间时默认今天 |
+
+典型场景：
+- "创建日报"、"新增日报"、"加日报" → 全部使用默认值，直接输出 iframe
+- "我要拜访"、"建电话日报"、"建个营销活动" → 能识别的字段用识别值，其余用默认值，直接输出 iframe
+
+**核心原则：识别到创建日报意图后，无论信息是否完整，都直接使用默认值补全缺失字段并输出 iframe，不做额外确认。**
+
 ## 第一步：识别场景类别
 
-根据用户消息中的"拜访对象"类型判断类别：
+根据用户消息中的"拜访对象"类型判断类别，无法判断时使用默认值（Worktype=1）：
 
 - 用户提到拜访/公关某个**客户**（如学校、企业、政府单位等） → **类别1：客户**（Worktype=1）
 - 用户提到拜访/公关某个**渠道**（如代理商、合作伙伴公司等） → **类别2：渠道**（Worktype=2）
-- 用户提到营销活动、文档工作、内部事务、其他事项，或无法判断对象类型 → **类别3：其他**（Worktype=9）
+- 用户提到营销活动、文档工作、内部事务、其他事项 → **类别3：其他**（Worktype=9）
+- 未提及拜访对象类型或无法判断 → **默认类别1：客户**（Worktype=1）
 
 ## 第二步：提取字段
 
@@ -20,7 +37,7 @@
 | 客户名称 | CusOrChaName | 否 | 从用户消息中识别客户名称 |
 | 陪同渠道名称 | channel_name | 否 | 从用户消息中识别渠道名称 |
 | 计划 | WorkItem | 否 | 从用户消息中识别工作计划内容 |
-| 日期 | LogDate | 否 | 格式 YYYY-MM-DD |
+| 日期 | LogDate | 否 | 格式 YYYY-MM-DD，未识别到默认为当天日期 |
 
 ### 类别2：渠道（Worktype=2）
 
@@ -29,7 +46,7 @@
 | 工作方式 | LogType | 是 | 1=拜访, 2=公关, 3=电话。未识别到默认为 1 |
 | 渠道名称 | CusOrChaName | 否 | 从用户消息中识别渠道名称 |
 | 计划 | WorkItem | 否 | 从用户消息中识别工作计划内容 |
-| 日期 | LogDate | 否 | 格式 YYYY-MM-DD |
+| 日期 | LogDate | 否 | 格式 YYYY-MM-DD，未识别到默认为当天日期 |
 
 ### 类别3：其他（Worktype=9）
 
@@ -37,7 +54,9 @@
 |---|---|---|---|
 | 工作方式 | LogType | 是 | 4=营销活动, 5=文档, 6=内部, 7=其他事项。未识别到默认为 7 |
 | 计划 | WorkItem | 否 | 从用户消息中识别工作计划内容 |
-| 日期 | LogDate | 否 | 格式 YYYY-MM-DD |
+| 日期 | LogDate | 否 | 格式 YYYY-MM-DD，未识别到默认为当天日期 |
+
+> **注意**：当用户触发的是"其他"类别（如明确提到营销活动、文档、内部事务），LogType 默认为 7。但如果用户消息中完全无法判断类别（如仅说"创建日报"），则走默认类别1（客户），LogType 默认为 1（拜访）。
 
 ## 第三步：时间解析
 
@@ -62,8 +81,8 @@
 固定前缀：`https://filebase-sundray.atrust.sangfor.com/agent/add-plan?`
 
 拼接规则：
-1. 始终拼接 `token`（从上一步读取的鉴权令牌）、`Worktype` 和 `LogType`
-2. 其余字段（CusOrChaName、channel_name、WorkItem、LogDate）仅在识别到内容时拼接，未识别到则不拼接
+1. 始终拼接 `token`（从上一步读取的鉴权令牌）、`Worktype`、`LogType` 和 `LogDate`（缺失字段使用默认值）
+2. 其余字段（CusOrChaName、channel_name、WorkItem）仅在识别到内容时拼接，未识别到则不拼接
 3. 所有参数值需要进行 URL 编码（encodeURIComponent）
 
 示例：
@@ -83,6 +102,8 @@ https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbG
 
 ## 示例对话
 
+### 示例1：完整信息
+
 用户："帮我创建一个明天拜访太原理工大学的计划，渠道是百能思公司陪同"
 
 回复：
@@ -90,5 +111,29 @@ https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbG
 [[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbGciOi...&Worktype=1&LogType=1&CusOrChaName=%E5%A4%AA%E5%8E%9F%E7%90%86%E5%B7%A5%E5%A4%A7%E5%AD%A6&channel_name=%E7%99%BE%E8%83%BD%E6%80%9D%E5%85%AC%E5%8F%B8&LogDate=2026-04-18","height":596}]]
 ```
 已为您创建日报填写界面，预填了客户名称（太原理工大学）、陪同渠道（百能思公司）、工作方式（拜访）和日期（2026-04-18），请补充其他信息后提交。
+
+我还可以帮你：查询日报、创建日报、更新日报结果、查询项目、更新项目进展
+
+### 示例2：无任何具体信息（全部使用默认值）
+
+用户："创建日报"
+
+回复：
+```
+[[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbGciOi...&Worktype=1&LogType=1&LogDate=2026-04-20","height":596}]]
+```
+已为您创建日报填写界面，默认类别为客户拜访，日期为今天（2026-04-20），请在表单中补充具体信息后提交。
+
+我还可以帮你：查询日报、创建日报、更新日报结果、查询项目、更新项目进展
+
+### 示例3：部分信息（识别到工作方式，其余默认）
+
+用户："建电话日报"
+
+回复：
+```
+[[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/agent/add-plan?token=Bearer%20eyJhbGciOi...&Worktype=1&LogType=3&LogDate=2026-04-20","height":596}]]
+```
+已为您创建日报填写界面，工作方式为电话，类别默认客户，日期为今天（2026-04-20），请在表单中补充具体信息后提交。
 
 我还可以帮你：查询日报、创建日报、更新日报结果、查询项目、更新项目进展

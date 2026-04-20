@@ -41,21 +41,38 @@ curl -g --max-time 60 -H "Authorization: $AUTH" \
 
 固定前缀：`https://filebase-sundray.atrust.sangfor.com/upd-project?`
 
-拼接规则：`token={从.dc_platform_authorization读取的鉴权令牌}&projectId={项目列表中对应的项目ID}`
+拼接规则：
+- 始终拼接：`token={从.dc_platform_authorization读取的鉴权令牌}&projectId={项目列表中对应的项目ID}`
+- 若用户提供了项目说明内容（如下一步计划、进展描述等），额外拼接：`&nextPlanLen={URL编码的用户说明内容}`
 
 **token 取值**：使用第二步中已读取的 `.dc_platform_authorization` 文件内容（若第二步因客户名称无法识别等原因未读取，则在此步骤前重新读取）。token 值需要进行 URL 编码（encodeURIComponent）。
 
-示例：
+### 场景1：用户未提供项目说明内容
+
+用户仅说"帮我更新第X条项目"，无其他描述。
+
+URL 示例：
 ```
 https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527
 ```
 
-输出：
+### 场景2：用户提供了项目说明内容
+
+用户说"帮我更新第X条项目，最近跟渠道老板沟通多次，下次进行技术演示"，完整提取用户对项目的说明内容，拼接到 `nextPlanLen` 参数。
+
+提取规则：将用户消息中除"更新第X条项目"之外的所有描述内容，作为 `nextPlanLen` 的值。
+
+URL 示例：
 ```
-[[iframe:{"src":"https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527","height":596}]]
+https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527&nextPlanLen=%E6%9C%80%E8%BF%91%E8%B7%9F%E6%B8%A0%E9%81%93%E8%80%81%E6%9D%BF%E6%B2%9F%E9%80%9A%E5%A4%9A%E6%AC%A1%EF%BC%8C%E4%B8%8B%E6%AC%A1%E8%BF%9B%E8%A1%8C%E6%8A%80%E6%9C%AF%E6%BC%94%E7%A4%BA
 ```
 
-附上简要说明：已创建项目更新界面，预填了项目ID。
+输出：
+```
+[[iframe:{"src":"<完整URL>","height":596}]]
+```
+
+附上简要说明：已创建项目更新界面，预填了项目ID（场景2时额外说明已预填下一步计划内容）。
 
 ## 第四步：项目总结与下一步建议
 
