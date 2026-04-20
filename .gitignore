@@ -2,6 +2,7 @@
 .claude/
 # Runtime / local logs (never commit)
 logs/
+backend/logs/
 
 # Frontend build output (built on server / CI; do not commit)
 frontend/dist/
