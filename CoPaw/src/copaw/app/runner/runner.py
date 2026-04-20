@@ -265,6 +265,14 @@ class AgentRunner(Runner):
     def _destroy_sandbox(self) -> None:
         """Stop and release the sandbox container."""
         if self._sandbox is not None:
+            # Record container_id before __exit__ clears internal state.
+            container_id = None
+            try:
+                info = self._sandbox.get_info()
+                container_id = info.get("container_id") if info else None
+            except Exception:
+                pass
+
             try:
                 self._sandbox.__exit__(None, None, None)
             except Exception as exc:  # pylint: disable=broad-except
@@ -273,6 +281,44 @@ class AgentRunner(Runner):
                     self.agent_id,
                     exc,
                 )
+
+            # Verify: if container is still alive after __exit__, force-remove.
+            # agentscope_runtime may silently fail to stop/remove the container.
+            if container_id:
+                try:
+                    status = self._sandbox.manager_api.client.get_status(
+                        container_id
+                    )
+                    if status == "running":
+                        logger.warning(
+                            "Container %s still running after __exit__ for "
+                            "agent %s, force-removing.",
+                            container_id,
+                            self.agent_id,
+                        )
+                        import subprocess
+                        result = subprocess.run(
+                            ["docker", "rm", "-f", container_id],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        if result.returncode == 0:
+                            logger.info(
+                                "Force-removed container %s for agent %s",
+                                container_id, self.agent_id,
+                            )
+                        else:
+                            logger.error(
+                                "docker rm -f %s failed: %s",
+                                container_id, result.stderr.strip(),
+                            )
+                except FileNotFoundError:
+                    logger.error("docker command not found")
+                except Exception as exc:
+                    logger.error(
+                        "Failed to force-remove container %s for agent %s: %s",
+                        container_id, self.agent_id, exc,
+                    )
+
             self._sandbox = None
 
     def warmup_sandbox(self) -> None:

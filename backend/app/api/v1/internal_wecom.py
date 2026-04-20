@@ -143,6 +143,12 @@ async def wecom_im_auth(
         if user.org_id != plaza_tpl.org_id:
             return WecomImAuthResponse(status="org_mismatch")
 
+        # 更新企微活跃时间
+        from datetime import datetime
+
+        user.last_login_at = datetime.utcnow()
+        await db.commit()
+
         router_svc = request.app.state.agent_router
         ws_service = WorkspaceService(db, router_svc)
         try:
@@ -212,6 +218,12 @@ async def wecom_im_auth(
         return WecomImAuthResponse(status="user_inactive")
     if user.org_id != workspace.org_id:
         return WecomImAuthResponse(status="org_mismatch")
+
+    # 更新企微活跃时间
+    from datetime import datetime
+
+    user.last_login_at = datetime.utcnow()
+    await db.commit()
 
     role_val = getattr(user.role, "value", user.role)
     token = create_access_token(

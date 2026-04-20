@@ -46,14 +46,16 @@ async def dashboard_overview(
         .where(BusinessWorkspace.org_id == org_id)
     )
 
-    # --- 活跃用户（24h 内登录）---
-    day_ago = datetime.utcnow() - timedelta(hours=24)
+    # --- 活跃用户（北京时间过去 24h 内登录）---
+    # last_login_at 存的是 UTC，比较时用 UTC 减去 (24 - 8)h
+    # 等价于北京时间 now - 24h
+    utc_24h_ago = datetime.utcnow() - timedelta(hours=24)
     recent_users_result = await db.execute(
         select(User.id, User.name)
         .where(
             User.org_id == org_id,
             User.status == 'active',
-            User.last_login_at >= day_ago,
+            User.last_login_at >= utc_24h_ago,
         )
         .order_by(User.last_login_at.desc())
     )
