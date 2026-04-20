@@ -948,12 +948,14 @@ class AgentRouter:
             return
 
         worker_data = await self.redis.hgetall("copaw:pool:workers")
-        empty_count = 0
+        empty_workers = []
         for url_bytes, info_bytes in worker_data.items():
+            url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
             winfo = json.loads(info_bytes)
             if winfo["status"] == "healthy" and winfo["agent_count"] == 0:
-                empty_count += 1
+                empty_workers.append((winfo.get("index", 0), url))
 
+        empty_count = len(empty_workers)
         logger.info(
             f"_check_and_shrink({trigger_url}): empty_count={empty_count}, "
             f"pool_size={self.pool_size}"
@@ -962,11 +964,15 @@ class AgentRouter:
             logger.info(f"_check_and_shrink({trigger_url}): empty_count <= pool_size, skipping")
             return
 
-        logger.info(
-            f"Shrinking: empty_pool={empty_count} > pool_size={self.pool_size}, "
-            f"destroying {trigger_url}"
-        )
-        await self._destroy_worker(trigger_url)
+        # 销毁所有多余的空 worker（优先高 index），不只是 trigger
+        empty_workers.sort(reverse=True)
+        to_destroy = empty_count - self.pool_size
+        for _, destroy_url in empty_workers[:to_destroy]:
+            logger.info(
+                f"Shrinking: empty_pool={empty_count} > pool_size={self.pool_size}, "
+                f"destroying {destroy_url}"
+            )
+            await self._destroy_worker(destroy_url)
 
     # ── Health Check & Failover ────────────────────────────────────────
 
@@ -975,9 +981,6 @@ class AgentRouter:
         while True:
             await asyncio.sleep(self.health_interval)
             for url, worker in list(self.workers.items()):
-                # Skip workers beyond pool_size (stale or over-expanded)
-                if worker.index >= self.pool_size:
-                    continue
                 if worker.status == "draining":
                     continue
                 was_unhealthy = worker.status == "unhealthy"
@@ -994,6 +997,34 @@ class AgentRouter:
                         asyncio.create_task(self._failover_worker(url))
                 worker.last_health_check = time.time()
                 await self._sync_worker_status_to_redis(worker)
+
+            # 兜底：清理 Redis 中多余的空 worker
+            await self._cleanup_excess_empty_workers()
+
+    async def _cleanup_excess_empty_workers(self):
+        """兜底清理：Redis 中空 worker 数 > pool_size 时销毁多余的（优先高 index）。"""
+        try:
+            worker_data = await self.redis.hgetall("copaw:pool:workers")
+            empty_workers = []
+            for url_bytes, info_bytes in worker_data.items():
+                url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
+                info = json.loads(info_bytes)
+                if info["status"] == "healthy" and info["agent_count"] == 0:
+                    empty_workers.append((info.get("index", 0), url))
+
+            excess = len(empty_workers) - self.pool_size
+            if excess <= 0:
+                return
+
+            empty_workers.sort(reverse=True)
+            for _, url in empty_workers[:excess]:
+                logger.info(
+                    f"Cleanup excess empty worker: {url} "
+                    f"(empty={len(empty_workers)}, pool_size={self.pool_size})"
+                )
+                await self._destroy_worker(url)
+        except Exception as e:
+            logger.warning(f"_cleanup_excess_empty_workers failed: {e}")
 
     async def _failover_worker(self, dead_url: str):
         """Worker 不健康时，尝试在原端口重启。"""
