@@ -158,7 +158,13 @@ async def lifespan(
     app: FastAPI,
 ):  # pylint: disable=too-many-statements,too-many-branches
     startup_start_time = time.time()
-    add_copaw_file_handler(WORKING_DIR / "copaw.log")
+
+    # 日志路径：优先使用环境变量 COPAW_LOG_FILE，否则回退到 WORKING_DIR
+    log_file = os.environ.get("COPAW_LOG_FILE")
+    if log_file:
+        add_copaw_file_handler(Path(log_file))
+    else:
+        add_copaw_file_handler(WORKING_DIR / "copaw.log")
 
     # Auto-register admin from env vars (for automated deployments)
     from .auth import auto_register_from_env
@@ -198,6 +204,10 @@ async def lifespan(
 
     # --- Model provider manager (non-reloadable, in-memory) ---
     provider_manager = ProviderManager.get_instance()
+    # Load active_model.json on startup (bugfix: __init__ never called load_active_model)
+    provider_manager.active_model = provider_manager.load_active_model()
+    if provider_manager.active_model:
+        logger.info("Loaded active model: %s/%s", provider_manager.active_model.provider_id, provider_manager.active_model.model)
 
     # --- Local model manager initialization ---
     local_model_manager = LocalModelManager.get_instance()

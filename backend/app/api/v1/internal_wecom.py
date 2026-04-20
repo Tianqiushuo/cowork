@@ -143,8 +143,8 @@ async def wecom_im_auth(
         if user.org_id != plaza_tpl.org_id:
             return WecomImAuthResponse(status="org_mismatch")
 
-        copaw_client = request.app.state.copaw_client
-        ws_service = WorkspaceService(db, copaw_client)
+        router_svc = request.app.state.agent_router
+        ws_service = WorkspaceService(db, router_svc)
         try:
             ut = await ws_service.use_template(
                 user.id,

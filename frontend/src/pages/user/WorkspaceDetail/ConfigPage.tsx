@@ -3,6 +3,7 @@ import { Form, InputNumber, Button, Card, message, Slider, Switch, Input } from 
 import { useEffect, useState } from 'react';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 import { workspaceConfigApi } from '@/api/modules/user/workspaceConfig';
+import { invalidateWarmup } from '@/utils/warmupManager';
 import { useIsMobile } from '@/hooks/useIsMobile';
 
 /**
@@ -85,6 +86,7 @@ export default function ConfigPage() {
       const values = await form.validateFields();
       setSaving(true);
       await workspaceConfigApi.updateConfig(wid, values);
+      invalidateWarmup(wid);
       message.success('保存成功');
     } catch {
       message.error('保存失败');

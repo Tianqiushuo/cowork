@@ -97,10 +97,11 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
         return {"message": "安装成功"}
 
     # Upload to CoPaw
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     if skill.latest_package_path:
         try:
-            await copaw.upload_skill(ws.copaw_agent_id, skill.latest_package_path)
+            await worker.client.upload_skill(ws.copaw_agent_id, skill.latest_package_path)
         except Exception as e:
             raise CoPawSyncException(f"上传 Skill 到 CoPaw 失败: {str(e)}")
 
@@ -113,7 +114,7 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
     db.add(binding)
     await db.commit()
     # 清除缓存 agent，确保下次查询使用新 skill
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}
 
 
@@ -134,28 +135,29 @@ async def upgrade_skill(workspace_id: int, binding_id: int, request: Request,
     if skill.creator_id != principal.user_id and not principal.is_admin:
         raise ForbiddenException("无权升级此 Skill")
 
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     agent_id = ws.copaw_agent_id
 
     # 完整 CoPaw 协议: disable → delete → upload → enable
     try:
-        await copaw.disable_skill(agent_id, skill.name)
+        await worker.client.disable_skill(agent_id, skill.name)
     except Exception:
         pass  # Skill 可能不存在
     try:
-        await copaw.delete_skill(agent_id, skill.name)
+        await worker.client.delete_skill(agent_id, skill.name)
     except Exception:
         pass
 
     if skill.latest_package_path:
-        await copaw.upload_skill(agent_id, skill.latest_package_path)
-        await copaw.enable_skill(agent_id, skill.name)
+        await worker.client.upload_skill(agent_id, skill.latest_package_path)
+        await worker.client.enable_skill(agent_id, skill.name)
 
     binding.installed_version = skill.current_version
     binding.updated_at = datetime.utcnow()
     await db.commit()
     # 清除缓存 agent，确保下次查询使用新 skill
-    await copaw.invalidate_agent_cache(agent_id)
+    await worker.client.invalidate_agent_cache(agent_id)
     return {"message": "升级成功"}
 
 
@@ -171,11 +173,12 @@ async def uninstall_skill(workspace_id: int, binding_id: int, request: Request,
     skill_result = await db.execute(select(Skill).where(Skill.id == binding.skill_id))
     skill = skill_result.scalar_one_or_none()
 
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     if skill:
         try:
-            await copaw.disable_skill(ws.copaw_agent_id, skill.name)
-            await copaw.delete_skill(ws.copaw_agent_id, skill.name)
+            await worker.client.disable_skill(ws.copaw_agent_id, skill.name)
+            await worker.client.delete_skill(ws.copaw_agent_id, skill.name)
         except Exception:
             pass
 
@@ -183,7 +186,7 @@ async def uninstall_skill(workspace_id: int, binding_id: int, request: Request,
     binding.updated_at = datetime.utcnow()
     await db.commit()
     # 清除缓存 agent，确保下次查询不使用已删除 skill
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "卸载成功"}
 
 
@@ -223,10 +226,11 @@ async def upload_skill_to_workspace(
     skill = await skill_svc.create_from_zip(principal.org_id, principal.user_id, 'user', file)
 
     # 上传到 CoPaw
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     if skill.latest_package_path:
-        await copaw.upload_skill(ws.copaw_agent_id, skill.latest_package_path)
-        await copaw.enable_skill(ws.copaw_agent_id, skill.name)
+        await worker.client.upload_skill(ws.copaw_agent_id, skill.latest_package_path)
+        await worker.client.enable_skill(ws.copaw_agent_id, skill.name)
 
     # 创建绑定
     binding = InstanceSkillBinding(
@@ -237,6 +241,6 @@ async def upload_skill_to_workspace(
     db.add(binding)
     await db.commit()
     # 清除缓存 agent，确保下次查询使用新 skill
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
 
     return {"message": "上传成功", "skill": skill}

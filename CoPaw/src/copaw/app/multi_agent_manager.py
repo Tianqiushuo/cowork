@@ -280,6 +280,17 @@ class MultiAgentManager:
             await new_instance.start()
             new_instance.set_manager(self)  # Set manager reference
             logger.info(f"New workspace instance started: {agent_id}")
+
+            # Pre-warm sandbox + agent on the new instance.
+            # warmup() is fire-and-forget (asyncio.create_task inside),
+            # so it returns immediately and won't block the atomic swap.
+            if new_instance.runner is not None:
+                try:
+                    await new_instance.runner.warmup()
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to warmup reloaded agent {agent_id}: {e}",
+                    )
         except Exception as e:
             logger.exception(
                 f"Failed to start new workspace instance for {agent_id}: {e}",
@@ -402,51 +413,92 @@ class MultiAgentManager:
             return False
 
     async def start_all_configured_agents(self) -> dict[str, bool]:
-        """Start all enabled agents defined in configuration concurrently.
+        """Start agents that have active IM channels during startup.
 
-        Only agents with enabled=True will be started.
-        Disabled agents are skipped to save resources.
+        Agents without configured IM channels are skipped and will be
+        lazily loaded on first request via get_agent(). This significantly
+        reduces startup time and memory usage when there are many agents.
+
+        Only agents with enabled=True and at least one active (non-console)
+        IM channel will be preloaded. Disabled agents and pure-web agents
+        are skipped.
 
         Returns:
             dict[str, bool]: Mapping of agent_id to success status
         """
         config = load_config()
-        # Filter only enabled agents
+
+        # Filter enabled agents
         enabled_agents = {
             agent_id: ref
             for agent_id, ref in config.agents.profiles.items()
             if getattr(ref, "enabled", True)
         }
-        agent_ids = list(enabled_agents.keys())
 
-        if not agent_ids:
+        if not enabled_agents:
             logger.warning("No enabled agents configured in config")
             return {}
 
+        # Determine which agents need preloading (have active IM channels)
+        def _has_active_im_channel(agent_id: str) -> bool:
+            """Check if agent has at least one enabled non-console channel."""
+            from ..config.config import load_agent_config
+            try:
+                agent_config = load_agent_config(agent_id)
+            except Exception:
+                return False
+
+            channels = getattr(agent_config, "channels", None)
+            if not channels:
+                return False
+
+            extra = getattr(channels, "__pydantic_extra__", None) or {}
+            for key, ch_cfg in extra.items():
+                if key == "console":
+                    continue
+                if getattr(ch_cfg, "enabled", False):
+                    return True
+            return False
+
+        agents_to_preload = [
+            agent_id for agent_id in enabled_agents
+            if _has_active_im_channel(agent_id)
+        ]
+
         total_agents = len(config.agents.profiles)
-        disabled_count = total_agents - len(agent_ids)
+        disabled_count = total_agents - len(enabled_agents)
+        web_only_count = len(enabled_agents) - len(agents_to_preload)
+
         logger.info(
-            f"Starting {len(agent_ids)} enabled agent(s) "
-            f"({disabled_count} disabled)",
+            f"Agent startup: preloading {len(agents_to_preload)} agent(s) "
+            f"with IM channels, {web_only_count} web-only agent(s) "
+            f"(lazy-loaded), {disabled_count} disabled",
         )
+
+        if not agents_to_preload:
+            logger.info("No agents with IM channels to preload")
+            return {
+                aid: True
+                for aid in enabled_agents
+            }  # Mark all as "logically started"
 
         async def start_single_agent(agent_id: str) -> tuple[str, bool]:
             """Start a single agent with error handling."""
             try:
-                logger.info(f"Starting agent: {agent_id}")
+                logger.info(f"Preloading agent: {agent_id}")
                 await self.preload_agent(agent_id)
-                logger.info(f"Agent started successfully: {agent_id}")
+                logger.info(f"Agent preloaded: {agent_id}")
                 return (agent_id, True)
             except Exception as e:
                 logger.error(
-                    f"Failed to start agent {agent_id}: {e}. "
-                    f"Continuing with other agents...",
+                    f"Failed to preload agent {agent_id}: {e}. "
+                    f"Will lazy-load on first request.",
                 )
                 return (agent_id, False)
 
-        # Start all agents concurrently
+        # Start agents with IM channels concurrently
         results = await asyncio.gather(
-            *[start_single_agent(agent_id) for agent_id in agent_ids],
+            *[start_single_agent(agent_id) for agent_id in agents_to_preload],
             return_exceptions=False,
         )
 
@@ -454,8 +506,10 @@ class MultiAgentManager:
         result_map = dict(results)
         success_count = sum(1 for success in result_map.values() if success)
         logger.info(
-            f"Agent startup complete: {success_count}/{len(agent_ids)} "
-            f"agents started successfully, {disabled_count} disabled",
+            f"Agent startup complete: {success_count}/{len(agents_to_preload)} "
+            f"agents with IM channels preloaded, "
+            f"{web_only_count} web-only agent(s) deferred, "
+            f"{disabled_count} disabled",
         )
 
         return result_map

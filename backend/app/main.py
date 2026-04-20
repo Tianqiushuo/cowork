@@ -19,27 +19,86 @@ async def lifespan(app: FastAPI):
     await redis_client.ping()
     logger.info("Redis connected")
 
-    # Initialize CoPaw client
-    from app.services.copaw_client import CoPawApiClient
+    # Initialize AgentRouter (pool mode, no fallback to single client)
     from app.config import settings
-    app.state.copaw_client = CoPawApiClient(settings.COPAW_BASE_URL, settings.COPAW_SERVICE_SECRET)
-    logger.info(f"CoPaw client initialized: {settings.COPAW_BASE_URL}")
+    from app.services.agent_router import AgentRouter
+    from app.database import async_session_maker
+    import asyncio
 
-    # Sync all providers and models to CoPaw
-    try:
-        from app.services.model_sync import sync_all_models_to_copaw
-        from app.database import async_session_maker
-        async with async_session_maker() as db:
-            await sync_all_models_to_copaw(db, app.state.copaw_client)
-        logger.info("Models synced to CoPaw")
-    except Exception as e:
-        logger.error(f"Failed to sync models to CoPaw: {e}")
+    router = AgentRouter(settings.COPAW_SERVICE_SECRET, redis_client)
+
+    # SETNX startup lock: only one uvicorn worker starts the CoPaw cluster
+    STARTUP_LOCK_KEY = "copaw:pool:startup_lock"
+    STARTUP_LOCK_TTL = 600
+    acquired = await redis_client.set(STARTUP_LOCK_KEY, "1", nx=True, ex=STARTUP_LOCK_TTL)
+
+    if acquired:
+        logger.info("Acquired startup lock, starting CoPaw cluster...")
+        # Clear stale state
+        await redis_client.delete("copaw:pool:ready")
+        await redis_client.delete("copaw:pool:workers")
+        await redis_client.delete("copaw:pool:fill_target")
+        await redis_client.delete("copaw:pool:agent_map")
+
+        async def _start_and_register(idx: int):
+            port = router.base_port + idx
+            worker = await router._start_worker(port, idx)
+            router.workers[worker.url] = worker
+            await router._register_worker_in_redis(worker)
+
+        await asyncio.gather(
+            *[_start_and_register(i) for i in range(router.pool_size)]
+        )
+
+        await redis_client.set("copaw:pool:ready", "1")
+        await redis_client.delete(STARTUP_LOCK_KEY)
+        logger.info(f"CoPaw cluster ready with {router.pool_size} workers")
+    else:
+        logger.info("Waiting for CoPaw cluster to be ready...")
+        for _ in range(300):
+            ready = await redis_client.get("copaw:pool:ready")
+            if ready:
+                break
+            await asyncio.sleep(1)
+        else:
+            raise RuntimeError("CoPaw cluster startup timeout")
+
+        worker_data = await redis_client.hgetall("copaw:pool:workers")
+        for wurl, info_json in worker_data.items():
+            wurl = wurl.decode() if isinstance(wurl, bytes) else wurl
+            info = __import__("json").loads(info_json)
+            from app.services.copaw_client import CoPawApiClient
+            client = CoPawApiClient(wurl, router.service_secret)
+            from app.services.agent_router import WorkerState
+            w = WorkerState(
+                url=wurl, client=client,
+                index=info["index"], started_at=__import__("time").time(),
+            )
+            router.workers[wurl] = w
+
+    # All workers: only leader handles pool management
+    if acquired:
+        await router._recalculate_fill_target()
+        await router._ensure_pool_size()
+
+    app.state.agent_router = router
+
+    # Model sync: once only, by the startup lock holder
+    if acquired:
+        await router._sync_models_to_all_workers()
+
+    # All workers start leader election loop
+    asyncio.create_task(router._bg_leader_loop())
 
     yield
 
     # Shutdown
     logger.info("Shutting down...")
-    await app.state.copaw_client.close()
+    for worker in router.workers.values():
+        try:
+            await worker.client.close()
+        except Exception:
+            pass
     await close_redis()
 
 

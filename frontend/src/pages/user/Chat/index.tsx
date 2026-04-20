@@ -343,15 +343,7 @@ export default function ChatPage() {
 
     if (!response.ok || !response.body) return response;
 
-    // tee 流：uiStream → 组件渲染，cacheStream → persistStreamSession 缓存
-    const [uiStream, cacheStream] = response.body.tee();
-    persistStreamSession(uiSessionId, cacheStream);
-
-    return new Response(uiStream, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
+    return response;
   }, [workspaceId, sessionApi, persistStreamSession]);
 
   const copyResponse = useCallback(

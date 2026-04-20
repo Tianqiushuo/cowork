@@ -150,6 +150,8 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
   private sessionListRequest: Promise<IAgentScopeRuntimeWebUISession[]> | null = null;
   private sessionRequests = new Map<string, Promise<IAgentScopeRuntimeWebUISession>>();
   private pendingBackendSessions = new Map<string, Promise<number | null>>();
+  /** 独立于 sessionList 的 tempId → realId 映射，防止 sessionList 被替换后丢失 */
+  private resolvedRealIds = new Map<string, string>();
 
   onSessionIdResolved: ((tempId: string, realId: string) => void) | null = null;
   onSessionRemoved: ((removedId: string) => void) | null = null;
@@ -456,8 +458,11 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
     const tempId = session.id;
     const promise = workspacesApi.createSession(this.workspaceId)
       .then((newSession) => {
-        this.syncRealId(tempId, String(newSession.id));
-        this.onSessionIdResolved?.(tempId, String(newSession.id));
+        const realId = String(newSession.id);
+        // 独立存储 realId，不依赖 sessionList（防止 sessionList 被替换后丢失）
+        this.resolvedRealIds.set(tempId, realId);
+        this.syncRealId(tempId, realId);
+        this.onSessionIdResolved?.(tempId, realId);
         return newSession.id as number;
       })
       .catch(() => null)
@@ -471,11 +476,21 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
   async awaitBackendSessionId(tempId: string): Promise<number | null> {
     const pending = this.pendingBackendSessions.get(tempId);
     if (pending) return pending;
+
+    // .finally() 可能已清理 pendingBackendSessions，但 .then() 中已存入 resolvedRealIds
+    const realId = this.resolvedRealIds.get(tempId);
+    if (realId) {
+      this.resolvedRealIds.delete(tempId);
+      return Number(realId);
+    }
+
     // 兜底：预创建未命中时直接创建
     try {
       const newSession = await workspacesApi.createSession(this.workspaceId);
-      this.syncRealId(tempId, String(newSession.id));
-      this.onSessionIdResolved?.(tempId, String(newSession.id));
+      const newRealId = String(newSession.id);
+      this.resolvedRealIds.set(tempId, newRealId);
+      this.syncRealId(tempId, newRealId);
+      this.onSessionIdResolved?.(tempId, newRealId);
       return newSession.id;
     } catch {
       return null;

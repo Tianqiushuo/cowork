@@ -5,16 +5,16 @@ import uuid
 import logging
 from app.models import BusinessWorkspace, Session
 from app.schemas.chat import SessionResponse, ChatHistoryResponse
-from app.services.copaw_client import CoPawApiClient
+from app.services.agent_router import AgentRouter
 from app.core.exceptions import NotFoundException, ForbiddenException
 
 logger = logging.getLogger(__name__)
 
 
 class ChatService:
-    def __init__(self, db: AsyncSession, copaw_client: CoPawApiClient):
+    def __init__(self, db: AsyncSession, agent_router: AgentRouter):
         self.db = db
-        self.copaw = copaw_client
+        self.router = agent_router
 
     async def create_session(self, workspace_id: int, user_id: int) -> SessionResponse:
         """创建新会话（先 CoPaw 后平台）"""
@@ -34,7 +34,8 @@ class ChatService:
         copaw_user_id = f"platform_user_{user_id}"
 
         # 3. 先调用 CoPaw 创建 Chat
-        chat_result = await self.copaw.create_chat(
+        worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+        chat_result = await worker.client.create_chat(
             workspace.copaw_agent_id,
             copaw_session_id,
             copaw_user_id
@@ -49,6 +50,7 @@ class ChatService:
             copaw_user_id=copaw_user_id,
             is_channel_fixed=False,
             status="active",
+            title="New Chat",
             created_at=datetime.utcnow(),
         )
         self.db.add(session)
@@ -74,7 +76,8 @@ class ChatService:
         enabled_channels = set()
         if workspace.copaw_agent_id:
             try:
-                agent_config = await self.copaw.get_agent(workspace.copaw_agent_id)
+                worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+                agent_config = await worker.client.get_agent(workspace.copaw_agent_id)
                 if agent_config.get("channels"):
                     for ch_name, ch_config in agent_config["channels"].items():
                         if ch_config.get("enabled", False):
@@ -85,7 +88,8 @@ class ChatService:
         # 3. 从 CoPaw 拉取所有 chats（包括 IM 渠道）
         if workspace.copaw_agent_id:
             try:
-                copaw_chats = await self.copaw.list_chats(workspace.copaw_agent_id)
+                worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+                copaw_chats = await worker.client.list_chats(workspace.copaw_agent_id)
             except Exception:
                 copaw_chats = []
         else:
@@ -165,7 +169,8 @@ class ChatService:
             raise ForbiddenException(message="无权访问此会话")
 
         # 透传 CoPaw
-        history = await self.copaw.get_chat_history(workspace.copaw_agent_id, session.copaw_chat_id)
+        worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+        history = await worker.client.get_chat_history(workspace.copaw_agent_id, session.copaw_chat_id)
         return ChatHistoryResponse(messages=history.get("messages", []), status=history.get("status", "idle"))
 
     async def delete_session(self, session_id: int, user_id: int):
@@ -192,7 +197,8 @@ class ChatService:
 
         # CoPaw 删除（忽略 404 错误，chat 可能已经不存在）
         try:
-            await self.copaw.delete_chat(workspace.copaw_agent_id, session.copaw_chat_id)
+            worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+            await worker.client.delete_chat(workspace.copaw_agent_id, session.copaw_chat_id)
         except Exception as e:
             if "404" in str(e) or "not found" in str(e).lower():
                 logger.warning(f"Chat not found in CoPaw, continuing deletion: {e}")

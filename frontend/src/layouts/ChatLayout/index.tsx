@@ -12,6 +12,7 @@ import {
   RobotOutlined, DeleteOutlined, ShopOutlined, SettingOutlined, MessageOutlined,
 } from '@ant-design/icons';
 import { workspacesApi } from '@/api/modules/user/workspaces';
+import { tryWarmup } from '@/utils/warmupManager';
 import { workspaceModelsApi } from '@/api/modules/user/workspaceModels';
 import { workspaceSkillsApi } from '@/api/modules/user/workspaceSkills';
 import { workspaceMcpsApi } from '@/api/modules/user/workspaceMcps';
@@ -418,6 +419,8 @@ export default function ChatLayout() {
         if (cancelled) return;
         setWorkspace(ws);
         setBootstrapping(false);
+        // 触发预热（带去重，fire-and-forget）
+        tryWarmup(wid, workspacesApi.warmup);
       })
       .catch((err) => {
         if (cancelled) return;

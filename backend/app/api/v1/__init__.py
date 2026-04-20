@@ -21,6 +21,7 @@ from app.api.v1.admin import (
     reviews as admin_reviews,
     sandbox,
     permissions as admin_permissions,
+    pool_status,
 )
 from app.api.v1.user import plaza, workspaces, chat, sessions, workspace_models, workspace_memory, notifications, user_skills, user_mcps, workspace_skills, workspace_mcps, workspace_files, workspace_config, reviews as user_reviews, workspace_channels, workspace_crons
 
@@ -47,6 +48,7 @@ admin_router.include_router(admin_mcps.router)
 admin_router.include_router(admin_reviews.router)
 admin_router.include_router(sandbox.router)
 admin_router.include_router(admin_permissions.router)
+admin_router.include_router(pool_status.router)
 api_router.include_router(admin_router)
 
 # User routes

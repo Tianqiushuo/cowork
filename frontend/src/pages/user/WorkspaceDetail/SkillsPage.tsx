@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Button, message, Spin, Drawer } from 'antd';
 import { ShopOutlined, UploadOutlined } from '@ant-design/icons';
 import { workspaceSkillsApi } from '@/api/modules/user/workspaceSkills';
+import { invalidateWarmup } from '@/utils/warmupManager';
 import SkillCard from '@/components/SkillCard';
 import SkillDetailDrawer from '@/components/SkillDetailDrawer';
 import SkillEmptyState from '@/components/SkillEmptyState';
@@ -53,6 +54,7 @@ export default function SkillsPage() {
     try {
       await workspaceSkillsApi.install(wid, skillId);
       message.success('安装成功');
+      invalidateWarmup(wid);
       load();
       setMarket((prev) => prev.map((m) => (m.skill_id === skillId ? { ...m, installed: true } : m)));
     } catch {
@@ -64,6 +66,7 @@ export default function SkillsPage() {
     try {
       await workspaceSkillsApi.upgrade(wid, bindingId);
       message.success('升级成功');
+      invalidateWarmup(wid);
       load();
     } catch {
       message.error('升级失败');
@@ -75,6 +78,7 @@ export default function SkillsPage() {
     try {
       await workspaceSkillsApi.uninstall(wid, bindingId);
       message.success('已卸载');
+      invalidateWarmup(wid);
       await load();
     } catch {
       message.error('卸载失败');

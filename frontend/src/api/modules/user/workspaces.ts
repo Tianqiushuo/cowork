@@ -27,4 +27,6 @@ export const workspacesApi = {
     await refreshAuthTokens();
     return post<Session>(`/user/workspaces/${workspaceId}/sessions`);
   },
+  warmup: (workspaceId: number) =>
+    post<void>(`/user/workspaces/${workspaceId}/warmup`),
 };

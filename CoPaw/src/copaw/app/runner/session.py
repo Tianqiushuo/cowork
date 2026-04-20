@@ -9,6 +9,7 @@ are sanitized before being used as filenames.
 import os
 import re
 import json
+import asyncio
 import logging
 
 from typing import Union, Sequence
@@ -80,12 +81,17 @@ class SafeJSONSession(SessionBase):
             for name, state_module in state_modules_mapping.items()
         }
         session_save_path = self._get_save_path(session_id, user_id=user_id)
-        with open(
-            session_save_path,
-            "w",
-            encoding="utf-8",
-        ) as f:
-            f.write(json.dumps(state_dicts, ensure_ascii=False))
+
+        # Serialize + write in a thread to avoid blocking the event loop
+        def _sync_write():
+            with open(
+                session_save_path,
+                "w",
+                encoding="utf-8",
+            ) as f:
+                f.write(json.dumps(state_dicts, ensure_ascii=False))
+
+        await asyncio.to_thread(_sync_write)
 
         logger.info(
             "Saved session state to %s successfully.",
@@ -170,12 +176,16 @@ class SafeJSONSession(SessionBase):
 
         cur[path[-1]] = value
 
-        with open(
-            session_save_path,
-            "w",
-            encoding="utf-8",
-        ) as f:
-            f.write(json.dumps(states, ensure_ascii=False))
+        # Write in a thread to avoid blocking the event loop
+        def _sync_write():
+            with open(
+                session_save_path,
+                "w",
+                encoding="utf-8",
+            ) as f:
+                f.write(json.dumps(states, ensure_ascii=False))
+
+        await asyncio.to_thread(_sync_write)
 
         logger.info(
             "Updated session state key '%s' in %s successfully.",

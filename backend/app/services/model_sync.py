@@ -69,15 +69,7 @@ async def sync_provider_to_copaw(db: AsyncSession, copaw: CoPawApiClient,
                 await copaw.set_provider_config(provider.provider_key, config_payload)
             logger.info(f"Synced builtin provider: {provider.provider_key}")
         else:
-            # 自定义 provider：若已存在则先删除再重建（确保模型列表最新）
-            if existing and existing.get("is_custom", False):
-                try:
-                    await copaw._request(
-                        "DELETE", f"/api/models/custom-providers/{provider.provider_key}"
-                    )
-                except Exception:
-                    pass
-
+            # 自定义 provider：POST 为 upsert 语义（存在则覆盖），无需先 DELETE
             custom_provider_payload: dict = {
                 "id": provider.provider_key,
                 "name": provider.display_name,

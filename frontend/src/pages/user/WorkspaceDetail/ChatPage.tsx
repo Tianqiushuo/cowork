@@ -244,16 +244,15 @@ export default function WorkspaceChatPage() {
         sessionIdMap.current.set(uiSessionId, num);
       }
     }
+    // 如果是 timestamp（本地临时 session），使用 sessionApi 等待预创建的后端 session
     if (!platformId) {
-      try {
-        const newSession = await workspacesApi.createSession(workspaceId);
-        platformId = newSession.id;
-        sessionIdMap.current.set(uiSessionId, platformId);
-        sessionIdMap.current.set(String(platformId), platformId);
-        sessionApi.onSessionIdResolved?.(uiSessionId, String(platformId));
-      } catch {
+      const resolvedId = await sessionApi.awaitBackendSessionId(uiSessionId);
+      if (!resolvedId) {
         return new Response(JSON.stringify({ error: '创建会话失败' }), { status: 500 });
       }
+      platformId = resolvedId;
+      sessionIdMap.current.set(uiSessionId, platformId);
+      sessionIdMap.current.set(String(platformId), platformId);
     }
     currentPlatformIdRef.current = platformId;
 

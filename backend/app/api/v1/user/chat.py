@@ -25,7 +25,7 @@ async def send_message(
     db: AsyncSession = Depends(get_db),
 ):
     """发送消息（SSE 流式响应）"""
-    copaw_client = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
 
     # 1. 校验 workspace 归属
     ws_result = await db.execute(
@@ -91,6 +91,37 @@ async def send_message(
         log_payload["meta"] = log_meta
     logger.info("Sending to CoPaw: %s", log_payload)
 
+    # 3b. 设置会话标题（从首条用户消息提取，在正常请求流中执行，确保 commit 生效）
+    if not session.title or session.title == "New Chat":
+        try:
+            first_input = body.input[0] if body.input else None
+            if first_input:
+                content = first_input.get("content", "")
+                if isinstance(content, list):
+                    text_parts = [
+                        p.get("text", "")
+                        for p in content
+                        if p.get("type") == "text"
+                    ]
+                    text = " ".join(text_parts).strip()
+                elif isinstance(content, str):
+                    text = content.strip()
+                else:
+                    text = str(content).strip()
+                if text:
+                    session.title = text[:50]
+                    await db.commit()
+                    logger.info(
+                        "[Chat] session title set: session_id=%s title=%r",
+                        body.session_id, session.title,
+                    )
+        except Exception as e:
+            logger.warning(
+                "[Chat] failed to set session title: session_id=%s error=%s: %s",
+                body.session_id, type(e).__name__, e,
+            )
+            await db.rollback()
+
     # 4. 构建流式生成器：先发心跳再连 CoPaw，让前端立即收到响应
     async def event_generator():
         copaw_response = None
@@ -108,8 +139,11 @@ async def send_message(
             yield b": heartbeat\n\n"
 
             # 此时前端已收到 HTTP 200 + 首字节，用户可看到"思考中"
-            copaw_response = await copaw_client.chat_stream(
-                workspace.copaw_agent_id, copaw_request,
+            worker, actual_agent_id = await router_svc.route_by_workspace(
+                body.workspace_id, workspace.copaw_agent_id,
+            )
+            copaw_response = await worker.client.chat_stream(
+                actual_agent_id, copaw_request,
             )
             async for chunk in copaw_response.aiter_bytes():
                 chunk_count += 1
@@ -138,22 +172,6 @@ async def send_message(
                 "[SSE] stream_end session_id=%s chunks=%d bytes=%d elapsed=%.1fs",
                 body.session_id, chunk_count, total_bytes, elapsed,
             )
-            # 流结束后异步更新标题（不阻塞首次响应）
-            if not session.title:
-                try:
-                    first_input = body.input[0] if body.input else None
-                    if first_input:
-                        content = first_input.get("content", "")
-                        if isinstance(content, list):
-                            text_parts = [p.get("text", "") for p in content if p.get("type") == "text"]
-                            text = " ".join(text_parts)
-                        else:
-                            text = str(content)
-                        if text:
-                            session.title = text[:50]
-                            await db.commit()
-                except Exception:
-                    pass
 
     return StreamingResponse(
         event_generator(),
@@ -174,7 +192,7 @@ async def stop_chat(
     db: AsyncSession = Depends(get_db),
 ):
     """中断回复"""
-    copaw_client = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
 
     # 校验 workspace 归属
     ws_result = await db.execute(
@@ -199,7 +217,10 @@ async def stop_chat(
         raise NotFoundException("会话不存在")
 
     # 转发到 CoPaw
-    result = await copaw_client.stop_chat(workspace.copaw_agent_id, session.copaw_chat_id)
+    worker, _ = await router_svc.route_by_workspace(
+        body.workspace_id, workspace.copaw_agent_id,
+    )
+    result = await worker.client.stop_chat(workspace.copaw_agent_id, session.copaw_chat_id)
     return result
 
 
@@ -212,7 +233,7 @@ async def upload_file(
     db: AsyncSession = Depends(get_db),
 ):
     """上传附件文件，转发给 CoPaw 的 console/upload 接口"""
-    copaw_client = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
 
     ws_result = await db.execute(
         select(BusinessWorkspace).where(
@@ -224,12 +245,15 @@ async def upload_file(
     if not workspace:
         raise NotFoundException("工作区不存在")
 
+    worker, _ = await router_svc.route_by_workspace(
+        workspace_id, workspace.copaw_agent_id,
+    )
     file_content = await file.read()
     headers = {}
-    if copaw_client.service_secret:
-        headers["Authorization"] = f"Bearer {copaw_client.service_secret}"
+    if worker.client.service_secret:
+        headers["Authorization"] = f"Bearer {worker.client.service_secret}"
 
-    async with httpx.AsyncClient(base_url=copaw_client.base_url, timeout=30.0) as client:
+    async with httpx.AsyncClient(base_url=worker.client.base_url, timeout=30.0) as client:
         response = await client.post(
             f"/api/agents/{workspace.copaw_agent_id}/console/upload",
             files={"file": (file.filename, file_content, file.content_type)},
@@ -247,7 +271,7 @@ async def get_file(
     db: AsyncSession = Depends(get_db),
 ):
     """代理访问 CoPaw 存储的附件文件"""
-    copaw_client = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
 
     ws_result = await db.execute(
         select(BusinessWorkspace).where(
@@ -259,11 +283,14 @@ async def get_file(
     if not workspace:
         raise NotFoundException("工作区不存在")
 
+    worker, _ = await router_svc.route_by_workspace(
+        workspace_id, workspace.copaw_agent_id,
+    )
     headers = {}
-    if copaw_client.service_secret:
-        headers["Authorization"] = f"Bearer {copaw_client.service_secret}"
+    if worker.client.service_secret:
+        headers["Authorization"] = f"Bearer {worker.client.service_secret}"
 
-    async with httpx.AsyncClient(base_url=copaw_client.base_url, timeout=30.0) as client:
+    async with httpx.AsyncClient(base_url=worker.client.base_url, timeout=30.0) as client:
         response = await client.get(
             f"/api/agents/{workspace.copaw_agent_id}/console/files/{filename}",
             headers=headers,

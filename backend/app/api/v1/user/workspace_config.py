@@ -44,8 +44,9 @@ async def get_config(
     ws = await _get_workspace(workspace_id, principal, db)
     if not ws.copaw_agent_id:
         return {}
-    copaw = request.app.state.copaw_client
-    agent_config = await copaw.get_agent_config(ws.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    agent_config = await worker.client.get_agent_config(ws.copaw_agent_id)
     return agent_config.get("running", {})
 
 
@@ -61,12 +62,13 @@ async def update_config(
     ws = await _get_workspace(workspace_id, principal, db)
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许编辑配置")
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     # 先获取完整配置
-    agent_config = await copaw.get_agent_config(ws.copaw_agent_id)
+    agent_config = await worker.client.get_agent_config(ws.copaw_agent_id)
     # 深度合并前端数据到现有 running config，避免丢失未暴露的字段
     existing_running = agent_config.get("running", {})
     _deep_merge(existing_running, config)
     agent_config["running"] = existing_running
     # 发送完整配置
-    return await copaw.update_agent_config(ws.copaw_agent_id, agent_config)
+    return await worker.client.update_agent_config(ws.copaw_agent_id, agent_config)

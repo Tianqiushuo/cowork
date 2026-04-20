@@ -54,11 +54,13 @@ if [ "$1" = "-d" ]; then
         exit 1
     fi
 else
-    # 前台模式（日志直接打屏幕，Ctrl+C 停止）
+    # 前台模式（日志同时打屏幕和写文件，Ctrl+C 停止）
     echo "启动后端服务（前台模式，端口: $PORT，Ctrl+C 停止）..."
+    echo "  日志: tail -f $PROJECT_DIR/backend/logs/app.log"
     echo "---"
     python -m uvicorn app.main:app --host 0.0.0.0 --port "$PORT" \
         --workers 6 \
         --limit-concurrency 300 \
-        --timeout-keep-alive 30
+        --timeout-keep-alive 30 \
+        2>&1 | tee -a "$PROJECT_DIR/backend/logs/app.log"
 fi

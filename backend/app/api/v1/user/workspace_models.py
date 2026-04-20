@@ -21,7 +21,7 @@ async def list_available_models(workspace_id: int, principal: Principal = Depend
 async def switch_active_model(workspace_id: int, data: ActiveModelRequest, request: Request,
                               principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """切换当前使用的模型"""
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
     # 验证 workspace 归属
     ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == workspace_id, BusinessWorkspace.user_id == principal.user_id))
     ws = ws_result.scalar_one_or_none()
@@ -42,7 +42,8 @@ async def switch_active_model(workspace_id: int, data: ActiveModelRequest, reque
     ws.default_model_id = data.model_entry_id
     await db.commit()
     # 同步 CoPaw
-    await copaw.set_active_model(ws.copaw_agent_id, provider.provider_key, entry.model_key)
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    await worker.client.set_active_model(ws.copaw_agent_id, provider.provider_key, entry.model_key)
     # 清除缓存 agent，确保下次查询使用新模型
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "ok", "model": entry.display_name}

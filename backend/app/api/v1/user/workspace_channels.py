@@ -63,8 +63,9 @@ async def get_channels(
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     if not workspace.copaw_agent_id:
         return {}
-    copaw_client = request.app.state.copaw_client
-    raw = await copaw_client.get_agent_channels(workspace.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    raw = await worker.client.get_agent_channels(workspace.copaw_agent_id)
     return _filter_channel_payload(raw, principal)
 
 
@@ -79,8 +80,9 @@ async def get_channel_types(
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     if not workspace.copaw_agent_id:
         return []
-    copaw_client = request.app.state.copaw_client
-    raw = await copaw_client.get_channel_types(workspace.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    raw = await worker.client.get_channel_types(workspace.copaw_agent_id)
     return _filter_channel_types(raw, principal)
 
 
@@ -95,8 +97,9 @@ async def get_channel(
     """获取单个渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     _require_channel_for_role(channel_name, principal)
-    copaw_client = request.app.state.copaw_client
-    return await copaw_client.get_agent_channel(workspace.copaw_agent_id, channel_name)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    return await worker.client.get_agent_channel(workspace.copaw_agent_id, channel_name)
 
 
 @router.put("/{workspace_id}/channels/{channel_name}")
@@ -111,8 +114,9 @@ async def update_channel(
     """更新单个渠道配置"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     _require_channel_for_role(channel_name, principal)
-    copaw_client = request.app.state.copaw_client
-    return await copaw_client.update_agent_channel(
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    return await worker.client.update_agent_channel(
         workspace.copaw_agent_id, channel_name, config
     )
 
@@ -127,8 +131,9 @@ async def get_weixin_qrcode(
     """获取微信登录二维码"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     _require_channel_for_role("weixin", principal)
-    copaw_client = request.app.state.copaw_client
-    return await copaw_client.get_weixin_qrcode(workspace.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    return await worker.client.get_weixin_qrcode(workspace.copaw_agent_id)
 
 
 @router.get("/{workspace_id}/channels/weixin/qrcode/status")
@@ -142,7 +147,8 @@ async def get_weixin_qrcode_status(
     """查询微信扫码状态"""
     workspace = await verify_workspace_owner(workspace_id, principal.user_id, db)
     _require_channel_for_role("weixin", principal)
-    copaw_client = request.app.state.copaw_client
-    return await copaw_client.get_weixin_qrcode_status(workspace.copaw_agent_id, qrcode)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    return await worker.client.get_weixin_qrcode_status(workspace.copaw_agent_id, qrcode)
 
 

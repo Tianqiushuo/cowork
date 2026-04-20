@@ -262,12 +262,22 @@ class CoPawAgent(ToolGuardMixin, ReActAgent):
         if "execute_shell_command" not in disabled_tools:
             from .tools.sandbox_tools import async_sandbox_tool_adapter
 
-            _manager_api = sandbox.manager_api
-            _sandbox_id = sandbox.sandbox_id
-
             async def execute_shell_command(command: str) -> dict:
-                return await _manager_api.call_tool_async(
-                    _sandbox_id,
+                from ..config.context import get_current_sandbox
+
+                current = get_current_sandbox()
+                if current is None:
+                    return {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Sandbox is not available. "
+                                "Shell execution is disabled for security.",
+                            },
+                        ],
+                    }
+                return await current.manager_api.call_tool_async(
+                    current.sandbox_id,
                     "run_shell_command",
                     {"command": command},
                 )
@@ -992,6 +1002,12 @@ See workspace/skills/{name}/SKILL.md"""
         Returns:
             Response message
         """
+        _t0 = time.monotonic()
+        _timings: dict[str, float] = {}
+
+        def _mark(label: str) -> None:
+            _timings[label] = (time.monotonic() - _t0) * 1000
+
         # Set workspace_dir and recent_max_bytes in context for tool functions
         from ..config.context import (
             set_current_workspace_dir,
@@ -1006,6 +1022,7 @@ See workspace/skills/{name}/SKILL.md"""
         # Process file and media blocks in messages
         if msg is not None:
             await process_file_and_media_blocks_in_message(msg)
+        _mark("process_media")
 
         # Check if message is a system command
         last_msg = msg[-1] if isinstance(msg, list) else msg
@@ -1051,6 +1068,11 @@ See workspace/skills/{name}/SKILL.md"""
                     self.memory._long_term_memory = ""
             else:
                 self.memory._long_term_memory = ""
+        _mark("memory_search")
+
+        _mark("pre_super_reply")
+        _parts = ", ".join(f"{k}={v:.1f}" for k, v in _timings.items())
+        logger.info("[PERF] reply local stages: %s", _parts)
 
         request_context = getattr(self, "_request_context", {}) or {}
         channel_name = request_context.get("channel", "console")

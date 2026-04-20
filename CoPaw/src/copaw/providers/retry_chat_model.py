@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator
 
@@ -268,6 +269,7 @@ class RetryChatModel(ChatModelBase):
         *args: Any,
         **kwargs: Any,
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
+        _t0 = time.monotonic()
         limiter = await get_rate_limiter(
             max_concurrent=self._rate_limit_config.max_concurrent,
             max_qpm=self._rate_limit_config.max_qpm,
@@ -302,7 +304,9 @@ class RetryChatModel(ChatModelBase):
                         "for an execution slot",
                     ) from exc
 
+                _t_acquired = (time.monotonic() - _t0) * 1000
                 result = await self._inner(*args, **kwargs)
+                _t_inner = (time.monotonic() - _t0) * 1000
                 if isinstance(result, AsyncGenerator):
                     owns_semaphore = False
                     return self._wrap_stream(
@@ -312,8 +316,17 @@ class RetryChatModel(ChatModelBase):
                         attempt,
                         attempts,
                         limiter,
+                        _t0,
+                        _t_acquired,
+                        _t_inner,
                     )
 
+                logger.info(
+                    "[PERF] LLM non-stream: "
+                    "rate_limiter=%.1fms, inner_call=%.1fms",
+                    _t_acquired,
+                    _t_inner - _t_acquired,
+                )
                 return result
 
             except Exception as exc:
@@ -351,11 +364,29 @@ class RetryChatModel(ChatModelBase):
         current_attempt: int,
         max_attempts: int,
         limiter: LLMRateLimiter,
+        _t0: float = 0,
+        _t_acquired: float = 0,
+        _t_inner: float = 0,
     ) -> AsyncGenerator[ChatResponse, None]:
         """Yield chunks from *stream*; on transient failure, retry the full
         request and yield from the new stream instead."""
+        _first_chunk_logged = False
         try:
             async for chunk in self._consume_stream_with_slot(stream, limiter):
+                if not _first_chunk_logged:
+                    _first_chunk_logged = True
+                    _t_first = (time.monotonic() - _t0) * 1000
+                    logger.info(
+                        "[PERF] LLM stream first-chunk: "
+                        "rate_limiter=%.1fms, "
+                        "inner_call=%.1fms, "
+                        "first_chunk=%.1fms "
+                        "(llm_net=%.1fms)",
+                        _t_acquired,
+                        _t_inner - _t_acquired,
+                        _t_first,
+                        _t_first - _t_acquired,
+                    )
                 yield chunk
             return  # stream completed without error
         except Exception as failed_exc:

@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     # CoPaw
     COPAW_BASE_URL: str = "http://copaw:8088"
     COPAW_SERVICE_SECRET: str = ""
+    PORT_BACKEND: int = 8000
+
+    # CoPaw Pool (multi-worker architecture)
+    COPAW_POOL_SIZE: int = 5
+    COPAW_MAX_AGENTS_PER_WORKER: int = 10
+    COPAW_WORKER_IDLE_TIMEOUT: int = 1800
+    COPAW_BASE_PORT: int = 8088
+    COPAW_LLM_MAX_CONCURRENT_PER_WORKER: int = 3
 
     # Storage
     STORAGE_ROOT: str = "/data/digital-colleague/storage"

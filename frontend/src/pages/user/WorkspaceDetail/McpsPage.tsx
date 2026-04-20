@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Row, Col, Card, Button, Empty, Spin, message, Tag, Space, Typography, Popconfirm, Tabs } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { workspaceMcpsApi } from '@/api/modules/user/workspaceMcps';
+import { invalidateWarmup } from '@/utils/warmupManager';
 import type { McpBinding } from '@/api/types';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 import styles from './McpsPage.module.less';
@@ -30,13 +31,13 @@ export default function McpsPage() {
   useEffect(() => { load(); }, [load]);
 
   const handleUninstall = async (bindingId: number) => {
-    try { await workspaceMcpsApi.uninstall(wid, bindingId); message.success('已卸载'); load(); }
+    try { await workspaceMcpsApi.uninstall(wid, bindingId); message.success('已卸载'); invalidateWarmup(wid); load(); }
     catch { message.error('卸载失败'); }
   };
 
   const handleInstall = async (mcpId: number) => {
     setInstalling(mcpId);
-    try { await workspaceMcpsApi.install(wid, mcpId); message.success('已安装'); load(); }
+    try { await workspaceMcpsApi.install(wid, mcpId); message.success('已安装'); invalidateWarmup(wid); load(); }
     catch { message.error('安装失败'); }
     finally { setInstalling(null); }
   };

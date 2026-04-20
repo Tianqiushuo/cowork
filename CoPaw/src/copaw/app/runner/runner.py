@@ -165,7 +165,12 @@ class AgentRunner(Runner):
                 )
 
     def _sandbox_ttl_monitor(self) -> None:
-        """Background thread: destroy sandbox when idle > TTL."""
+        """Background thread: destroy sandbox when idle > TTL.
+
+        Also removes the agent from MultiAgentManager + config.json
+        after sandbox destruction, so the worker slot is freed.
+        After deletion, notifies the backend to clean up Redis state.
+        """
         import os as _os
 
         ttl = int(_os.getenv("COPAW_SANDBOX_TTL", "3000"))
@@ -180,6 +185,18 @@ class AgentRunner(Runner):
                 self._sandbox_last_activity = time.time()
                 continue
 
+            # Detect externally killed container (OOM, docker kill, manual).
+            # Trigger cleanup immediately regardless of idle time.
+            if not self._is_container_alive():
+                logger.warning(
+                    "Sandbox container dead for agent %s, "
+                    "triggering TTL cleanup (externally killed).",
+                    self.agent_id,
+                )
+                self._destroy_sandbox()
+                self._cleanup_agent_on_ttl_expire()
+                break
+
             idle = time.time() - self._sandbox_last_activity
             if idle >= ttl:
                 logger.info(
@@ -189,7 +206,61 @@ class AgentRunner(Runner):
                     idle,
                 )
                 self._destroy_sandbox()
+                self._cleanup_agent_on_ttl_expire()
                 break
+
+    def _cleanup_agent_on_ttl_expire(self) -> None:
+        """Remove agent from MultiAgentManager + config.json after sandbox TTL.
+
+        Called from a threading.Thread (sync context), so we use urllib
+        to call the local CoPaw DELETE /agents/{agent_id} endpoint,
+        then notify the backend to clean up Redis state.
+        """
+        import os as _os
+        import urllib.request as _ur
+
+        agent_id = self.agent_id
+        if agent_id == "default":
+            logger.info("Skipping TTL cleanup for default agent")
+            return
+
+        # Step 1: Delete agent from CoPaw worker (MultiAgentManager + config.json)
+        port = _os.getenv("COPAW_PORT", "8088")
+        url = f"http://127.0.0.1:{port}/api/agents/{agent_id}"
+        try:
+            req = _ur.Request(url, method="DELETE")
+            resp = _ur.urlopen(req, timeout=30)
+            resp.read()
+            logger.info(
+                "Agent %s removed from worker via TTL cleanup",
+                agent_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to delete agent %s via local API (TTL cleanup): %s",
+                agent_id,
+                exc,
+            )
+            # CoPaw may have crashed; still clean up Redis mapping
+
+        # Step 2: Always notify backend to clean up Redis (best-effort).
+        # Even if CoPaw DELETE failed, Redis slot must be released.
+        backend_port = _os.getenv("BACKEND_PORT", "8001")
+        notify_url = f"http://127.0.0.1:{backend_port}/api/v1/internal/copaw-agent-ttl-cleanup/{agent_id}"
+        try:
+            req = _ur.Request(notify_url, method="POST")
+            resp = _ur.urlopen(req, timeout=10)
+            resp.read()
+            logger.info(
+                "Backend notified for agent %s TTL cleanup",
+                agent_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to notify backend for agent %s TTL cleanup: %s",
+                agent_id,
+                exc,
+            )
 
     def _destroy_sandbox(self) -> None:
         """Stop and release the sandbox container."""
@@ -251,6 +322,131 @@ class AgentRunner(Runner):
             daemon=True,
             name=f"sandbox-warmup-{self.agent_id}",
         ).start()
+
+    async def warmup(self) -> None:
+        """Pre-warm sandbox and CoPawAgent to eliminate first-query latency.
+
+        Called from the warmup endpoint or after reload_agent().
+        Fire-and-forget: failure is logged but does not affect normal
+        query handling.
+        """
+        import types
+        import os as _os
+
+        async def _warmup_agent():
+            # Ensure sandbox is ready (creates container if needed).
+            # _ensure_sandbox → _init_sandbox uses _global_sandbox_init_lock,
+            # so concurrent calls are safely serialized.
+            await self._ensure_sandbox()
+
+            if self._sandbox is None:
+                logger.debug(
+                    "Sandbox not available for %s, skipping agent warmup",
+                    self.agent_id,
+                )
+                return
+
+            # Early return if agent already cached
+            if self._cached_agent is not None:
+                logger.debug(
+                    "Agent already cached for %s, skipping warmup",
+                    self.agent_id,
+                )
+                return
+
+            # Set sandbox in context (required by CoPawAgent._create_toolkit)
+            from ...config.context import (
+                set_current_sandbox,
+                set_current_workspace_dir,
+            )
+            set_current_sandbox(self._sandbox)
+            set_current_workspace_dir(self.workspace_dir)
+
+            # Load agent config
+            agent_config = load_agent_config(self.agent_id)
+
+            # Get MCP clients
+            mcp_clients = []
+            if self._mcp_manager is not None:
+                try:
+                    mcp_clients = await self._mcp_manager.get_clients()
+                    self._last_mcp_version = (
+                        self._mcp_manager.get_version()
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "MCP warmup skipped for %s: %s",
+                        self.agent_id,
+                        e,
+                    )
+
+            # Build a minimal request object
+            warmup_request = types.SimpleNamespace(
+                session_id=f"_warmup_{self.agent_id}",
+                user_id="_warmup",
+                channel="console",
+            )
+
+            # Build env_context with real static info (OS, working dir,
+            # date, hints).  session_id/user_id use placeholders — they
+            # are only informational in the system prompt; actual request
+            # context is reset via reset_per_request_state on each real
+            # query.
+            sandbox_enabled = _os.getenv(
+                "COPAW_SANDBOX_ENABLED", "",
+            ).lower() in ("1", "true")
+            display_working_dir = (
+                "/workspace"
+                if sandbox_enabled
+                else (
+                    str(self.workspace_dir)
+                    if self.workspace_dir
+                    else str(WORKING_DIR)
+                )
+            )
+            env_context = build_env_context(
+                session_id=warmup_request.session_id,
+                user_id=warmup_request.user_id,
+                channel=warmup_request.channel,
+                working_dir=display_working_dir,
+            )
+
+            # Create and cache the CoPawAgent instance
+            try:
+                await self._get_or_create_agent(
+                    request=warmup_request,
+                    env_context=env_context,
+                    mcp_clients=mcp_clients,
+                    agent_config=agent_config,
+                    approved_tool_call=None,
+                )
+                logger.info(
+                    "[PERF] Agent pre-warmed for %s "
+                    "(sandbox + cached agent ready)",
+                    self.agent_id,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Agent warmup failed for %s: %s "
+                    "(first query will fall back to cold start)",
+                    self.agent_id,
+                    e,
+                )
+
+        # Fire-and-forget background task
+        task = asyncio.create_task(_warmup_agent())
+        task.add_done_callback(
+            lambda t: (
+                logger.warning(
+                    "Agent warmup background task failed for "
+                    "%s: %s",
+                    self.agent_id,
+                    t.exception(),
+                )
+                if t.exception()
+                else None
+            )
+        )
 
     async def _ensure_sandbox(self) -> None:
         """Lazily init sandbox on first query, or recreate after TTL/kill."""
@@ -705,7 +901,7 @@ class AgentRunner(Runner):
             # 新会话（无文件）的 agent 构造函数已构建了最新 prompt，无需重复。
             _t = time.monotonic()
             if session_file_exists:
-                agent.rebuild_sys_prompt()
+                await asyncio.to_thread(agent.rebuild_sys_prompt)
             _mark("rebuild_sys_prompt")
 
             # --- 汇总计时信息 ---
@@ -806,77 +1002,88 @@ class AgentRunner(Runner):
             return
 
         try:
-            with open(
-                path,
-                "r",
-                encoding="utf-8",
-                errors="surrogatepass",
-            ) as f:
-                states = json.load(f)
-
-            agent_state = states.get("agent", {})
-            memory_state = agent_state.get("memory", {})
-            content = memory_state.get("content", [])
-
-            if not content:
-                return
-
-            def _is_marked(entry):
-                return (
-                    isinstance(entry, list)
-                    and len(entry) >= 2
-                    and isinstance(entry[1], list)
-                    and TOOL_GUARD_DENIED_MARK in entry[1]
-                )
-
-            last_marked_idx = -1
-            for i, entry in enumerate(content):
-                if _is_marked(entry):
-                    last_marked_idx = i
-
-            modified = False
-
-            if last_marked_idx >= 0 and last_marked_idx + 1 < len(content):
-                next_entry = content[last_marked_idx + 1]
-                if (
-                    isinstance(next_entry, list)
-                    and len(next_entry) >= 1
-                    and isinstance(next_entry[0], dict)
-                    and next_entry[0].get("role") == "assistant"
-                ):
-                    del content[last_marked_idx + 1]
-                    modified = True
-
-            for entry in content:
-                if _is_marked(entry):
-                    entry[1].remove(TOOL_GUARD_DENIED_MARK)
-                    modified = True
-
-            if denial_response is not None:
-                ts = getattr(denial_response, "timestamp", None)
-                msg_dict = {
-                    "id": getattr(denial_response, "id", ""),
-                    "name": getattr(denial_response, "name", "Friday"),
-                    "role": getattr(denial_response, "role", "assistant"),
-                    "content": denial_response.content,
-                    "metadata": getattr(
-                        denial_response,
-                        "metadata",
-                        None,
-                    ),
-                    "timestamp": str(ts) if ts is not None else "",
-                }
-                content.append([msg_dict, []])
-                modified = True
-
-            if modified:
+            def _sync_cleanup():
                 with open(
                     path,
-                    "w",
+                    "r",
                     encoding="utf-8",
                     errors="surrogatepass",
                 ) as f:
-                    json.dump(states, f, ensure_ascii=False)
+                    states = json.load(f)
+
+                agent_state = states.get("agent", {})
+                memory_state = agent_state.get("memory", {})
+                content = memory_state.get("content", [])
+
+                if not content:
+                    return False
+
+                def _is_marked(entry):
+                    return (
+                        isinstance(entry, list)
+                        and len(entry) >= 2
+                        and isinstance(entry[1], list)
+                        and TOOL_GUARD_DENIED_MARK in entry[1]
+                    )
+
+                last_marked_idx = -1
+                for i, entry in enumerate(content):
+                    if _is_marked(entry):
+                        last_marked_idx = i
+
+                modified = False
+
+                if last_marked_idx >= 0 and last_marked_idx + 1 < len(content):
+                    next_entry = content[last_marked_idx + 1]
+                    if (
+                        isinstance(next_entry, list)
+                        and len(next_entry) >= 1
+                        and isinstance(next_entry[0], dict)
+                        and next_entry[0].get("role") == "assistant"
+                    ):
+                        del content[last_marked_idx + 1]
+                        modified = True
+
+                for entry in content:
+                    if _is_marked(entry):
+                        entry[1].remove(TOOL_GUARD_DENIED_MARK)
+                        modified = True
+
+                if denial_response is not None:
+                    ts = getattr(denial_response, "timestamp", None)
+                    msg_dict = {
+                        "id": getattr(denial_response, "id", ""),
+                        "name": getattr(
+                            denial_response, "name", "Friday",
+                        ),
+                        "role": getattr(
+                            denial_response, "role", "assistant",
+                        ),
+                        "content": denial_response.content,
+                        "metadata": getattr(
+                            denial_response,
+                            "metadata",
+                            None,
+                        ),
+                        "timestamp": (
+                            str(ts) if ts is not None else ""
+                        ),
+                    }
+                    content.append([msg_dict, []])
+                    modified = True
+
+                if modified:
+                    with open(
+                        path,
+                        "w",
+                        encoding="utf-8",
+                        errors="surrogatepass",
+                    ) as f:
+                        json.dump(states, f, ensure_ascii=False)
+                return modified
+
+            cleaned = await asyncio.to_thread(_sync_cleanup)
+            if cleaned:
                 logger.info(
                     "Tool guard: cleaned up denied session memory in %s",
                     path,

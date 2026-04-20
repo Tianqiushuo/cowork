@@ -174,14 +174,15 @@ async def resume_cron(workspace_id: int, task_id: int, principal: Principal = De
 async def trigger_cron(workspace_id: int, task_id: int, request: Request, principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """立即执行任务（测试）"""
     from app.services.cron_service import trigger_task_execution
-    await _get_workspace(db, workspace_id, principal.user_id)
+    ws = await _get_workspace(db, workspace_id, principal.user_id)
     result = await db.execute(select(ScheduledTask).where(ScheduledTask.id == task_id, ScheduledTask.workspace_id == workspace_id))
     task = result.scalar_one_or_none()
     if not task:
         raise NotFoundException("任务不存在")
 
-    copaw_client = request.app.state.copaw_client
-    await trigger_task_execution(task, db, copaw_client, is_test=True)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    await trigger_task_execution(task, db, worker.client, is_test=True)
     return {"message": "ok"}
 
 

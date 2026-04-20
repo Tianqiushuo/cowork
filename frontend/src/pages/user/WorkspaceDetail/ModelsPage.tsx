@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { Select, Spin, Typography, Tag, Space, message } from 'antd';
 import { workspaceModelsApi } from '@/api/modules/user/workspaceModels';
+import { invalidateWarmup } from '@/utils/warmupManager';
 import type { ModelEntry } from '@/api/types';
 import type { WorkspaceContext } from '@/layouts/WorkspaceLayout';
 
@@ -24,6 +25,7 @@ export default function ModelsPage() {
     try {
       await workspaceModelsApi.switchActive(wid, modelId);
       setActiveModelId(modelId);
+      invalidateWarmup(wid);
       message.success('模型已切换');
     } catch { message.error('切换失败'); }
     setSwitching(false);

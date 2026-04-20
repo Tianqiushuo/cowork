@@ -18,12 +18,13 @@ from app.core.security import encrypt_aes, decrypt_aes
 from app.core.exceptions import NotFoundException
 from app.services.copaw_client import CoPawApiClient
 from app.services.model_sync import sync_provider_to_copaw
+from app.services.agent_router import AgentRouter
 
 
 class ModelService:
-    def __init__(self, db: AsyncSession, copaw_client: CoPawApiClient = None):
+    def __init__(self, db: AsyncSession, agent_router: AgentRouter = None):
         self.db = db
-        self.copaw = copaw_client
+        self.router = agent_router
 
     @staticmethod
     def _entry_visibility_sql(principal: Principal):
@@ -96,10 +97,11 @@ class ModelService:
         await self.db.commit()
         await self.db.refresh(provider)
 
-        # 同步到 CoPaw
-        if self.copaw:
+        # 同步到 CoPaw（广播到所有 worker）
+        if self.router:
             try:
-                await sync_provider_to_copaw(self.db, self.copaw, provider)
+                for worker in self.router.healthy_workers():
+                    await sync_provider_to_copaw(self.db, worker.client, provider)
             except Exception as e:
                 pass
 
@@ -123,10 +125,11 @@ class ModelService:
         await self.db.commit()
         await self.db.refresh(provider)
 
-        # 同步到 CoPaw
-        if self.copaw:
+        # 同步到 CoPaw（广播到所有 worker）
+        if self.router:
             try:
-                await sync_provider_to_copaw(self.db, self.copaw, provider)
+                for worker in self.router.healthy_workers():
+                    await sync_provider_to_copaw(self.db, worker.client, provider)
             except Exception:
                 pass
 
@@ -145,16 +148,20 @@ class ModelService:
         provider = result.scalar_one_or_none()
         if not provider:
             raise NotFoundException("供应商不存在")
-        if not self.copaw:
+        if not self.router:
             return {"success": False, "message": "CoPaw 未连接"}
-        try:
-            # 通过 CoPaw 测试连通性
-            await self.copaw.set_provider_config(provider.provider_key, {
-                "base_url": provider.api_endpoint or ""
-            })
-            return {"success": True, "message": "连接成功"}
-        except Exception as e:
-            return {"success": False, "message": str(e)}
+        # 广播测试到所有 worker
+        errors = []
+        for worker in self.router.healthy_workers():
+            try:
+                await worker.client.set_provider_config(provider.provider_key, {
+                    "base_url": provider.api_endpoint or ""
+                })
+            except Exception as e:
+                errors.append(f"{worker.url}: {e}")
+        if errors:
+            return {"success": False, "message": "; ".join(errors)}
+        return {"success": True, "message": "连接成功"}
 
     async def list_entries(self, provider_id: int) -> list[ModelEntryResponse]:
         result = await self.db.execute(select(ModelEntry).where(ModelEntry.provider_id == provider_id, ModelEntry.status == 'active'))
@@ -170,13 +177,14 @@ class ModelService:
         await self.db.commit()
         await self.db.refresh(entry)
 
-        # 同步到 CoPaw：重新同步整个 provider（包含所有模型）
-        if self.copaw:
+        # 同步到 CoPaw：重新同步整个 provider（广播到所有 worker）
+        if self.router:
             try:
                 provider_result = await self.db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
                 provider = provider_result.scalar_one_or_none()
                 if provider:
-                    await sync_provider_to_copaw(self.db, self.copaw, provider)
+                    for worker in self.router.healthy_workers():
+                        await sync_provider_to_copaw(self.db, worker.client, provider)
             except Exception:
                 pass
 

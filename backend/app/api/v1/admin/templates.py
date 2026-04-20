@@ -157,10 +157,11 @@ async def put_template_wecom(
     tpl.wecom_filter_tool_messages = body.filter_tool_messages
     tpl.wecom_filter_thinking = body.filter_thinking
 
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.pick_worker()
     await ensure_gateway_and_sync_wecom(
         db,
-        copaw,
+        worker.client,
         tpl,
         principal.org_id,
         bot_id,

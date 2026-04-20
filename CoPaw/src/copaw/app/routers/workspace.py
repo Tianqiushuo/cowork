@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import shutil
 import tempfile
 import zipfile
@@ -16,6 +17,8 @@ from fastapi.responses import StreamingResponse
 
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
+
+logger = logging.getLogger(__name__)
 
 
 def _dir_stats(root: Path) -> tuple[int, int]:
@@ -212,12 +215,19 @@ async def upload_workspace(
     ),
 )
 async def warmup_workspace(request: Request) -> dict:
-    """Pre-warm sandbox for low-latency first query."""
+    """Pre-warm sandbox + agent for low-latency first query."""
     from ..agent_context import get_agent_for_request
 
     workspace = await get_agent_for_request(request)
     if workspace.runner is not None:
-        workspace.runner.warmup_sandbox()
+        try:
+            await workspace.runner.warmup()
+        except Exception as e:
+            logger.warning(
+                "Agent warmup failed for %s: %s",
+                workspace.agent_id,
+                e,
+            )
 
     return {
         "status": "warmup_initiated",

@@ -12,24 +12,26 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/memory", tags=["user-works
 @router.get("/{md_name}")
 async def read_memory(workspace_id: int, md_name: str, request: Request,
                       principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
     ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == workspace_id, BusinessWorkspace.user_id == principal.user_id))
     ws = ws_result.scalar_one_or_none()
     if not ws:
         raise NotFoundException("工作区不存在")
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许编辑记忆")
-    return await copaw.get_memory_file(ws.copaw_agent_id, md_name)
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    return await worker.client.get_memory_file(ws.copaw_agent_id, md_name)
 
 
 @router.put("/{md_name}")
 async def write_memory(workspace_id: int, md_name: str, body: dict, request: Request,
                        principal: Principal = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
     ws_result = await db.execute(select(BusinessWorkspace).where(BusinessWorkspace.id == workspace_id, BusinessWorkspace.user_id == principal.user_id))
     ws = ws_result.scalar_one_or_none()
     if not ws:
         raise NotFoundException("工作区不存在")
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许编辑记忆")
-    return await copaw.put_memory_file(ws.copaw_agent_id, md_name, body.get("content", ""))
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    return await worker.client.put_memory_file(ws.copaw_agent_id, md_name, body.get("content", ""))

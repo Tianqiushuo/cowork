@@ -194,10 +194,11 @@ async def write_core_file(
     file_path = workspace_dir / filename
     file_path.write_text(body.get("content", ""), encoding="utf-8")
     # 同时同步到 CoPaw
-    copaw = request.app.state.copaw_client
-    result = await copaw.put_agent_file(ws.copaw_agent_id, filename, body.get("content", ""))
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    result = await worker.client.put_agent_file(ws.copaw_agent_id, filename, body.get("content", ""))
     # 清除缓存 agent，确保 prompt 文件变更生效
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return result
 
 
@@ -338,8 +339,9 @@ async def get_system_prompt_files(
 ):
     """获取启用的 System Prompt 文件列表"""
     ws = await _get_workspace(workspace_id, principal, db)
-    copaw = request.app.state.copaw_client
-    return await copaw.get_system_prompt_files(ws.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    return await worker.client.get_system_prompt_files(ws.copaw_agent_id)
 
 
 @router.put("/system-prompt-files")
@@ -354,9 +356,10 @@ async def set_system_prompt_files(
     ws = await _get_workspace(workspace_id, principal, db)
     if ws.type == 'template_direct':
         raise ForbiddenException(message="模板直用不允许修改配置")
-    copaw = request.app.state.copaw_client
-    result = await copaw.set_system_prompt_files(ws.copaw_agent_id, files)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
+    result = await worker.client.set_system_prompt_files(ws.copaw_agent_id, files)
     # 清除缓存 agent，确保下次查询使用新 prompt
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return result
 

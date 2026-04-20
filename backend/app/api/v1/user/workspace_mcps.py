@@ -66,7 +66,8 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
     mcp = mcp_result.scalar_one_or_none()
     if not mcp:
         raise NotFoundException("MCP 不存在")
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     if mcp.config:
         # 提取正确的 MCP 配置格式
         raw_config = mcp.config
@@ -90,7 +91,7 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
         if "enabled" not in client_config:
             client_config["enabled"] = True
 
-        await copaw.create_mcp(ws.copaw_agent_id, mcp.name, client_config)
+        await worker.client.create_mcp(ws.copaw_agent_id, mcp.name, client_config)
 
     binding = InstanceMcpBinding(
         workspace_id=workspace_id, mcp_id=mcp_id,
@@ -101,7 +102,7 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
     db.add(binding)
     await db.commit()
     # 清除缓存 agent，确保下次查询使用新 MCP
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}
 
 
@@ -117,10 +118,11 @@ async def uninstall_mcp(workspace_id: int, binding_id: int, request: Request,
     mcp_result = await db.execute(select(Mcp).where(Mcp.id == binding.mcp_id))
     mcp = mcp_result.scalar_one_or_none()
 
-    copaw = request.app.state.copaw_client
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
     if mcp:
         try:
-            await copaw.delete_mcp(ws.copaw_agent_id, mcp.name)
+            await worker.client.delete_mcp(ws.copaw_agent_id, mcp.name)
         except Exception:
             pass
 
@@ -128,5 +130,5 @@ async def uninstall_mcp(workspace_id: int, binding_id: int, request: Request,
     binding.updated_at = datetime.utcnow()
     await db.commit()
     # 清除缓存 agent，确保下次查询不使用已删除 MCP
-    await copaw.invalidate_agent_cache(ws.copaw_agent_id)
+    await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "卸载成功"}

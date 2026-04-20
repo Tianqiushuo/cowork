@@ -2435,12 +2435,24 @@ if "execute_shell_command" not in disabled_tools:
 if "execute_shell_command" not in disabled_tools:
     from .tools.sandbox_tools import async_sandbox_tool_adapter
 
-    _manager_api = sandbox.manager_api
-    _sandbox_id = sandbox.sandbox_id
-
     async def execute_shell_command(command: str) -> dict:
-        return await _manager_api.call_tool_async(
-            _sandbox_id, "run_shell_command", {"command": command}
+        from ..config.context import get_current_sandbox
+
+        current = get_current_sandbox()
+        if current is None:
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Sandbox is not available. "
+                        "Shell execution is disabled for security.",
+                    },
+                ],
+            }
+        return await current.manager_api.call_tool_async(
+            current.sandbox_id,
+            "run_shell_command",
+            {"command": command},
         )
 
     toolkit.register_tool_function(
@@ -2450,9 +2462,9 @@ if "execute_shell_command" not in disabled_tools:
 ```
 
 **关键点：**
-- `sandbox.manager_api.call_tool_async` 走 `SandboxHttpAsyncClient`（真正异步 HTTP）
-- 复用同一个 `SandboxManager` 实例，共享 `container_mapping`
-- 闭包捕获 `_manager_api` 和 `_sandbox_id`，避免每次调用时访问 sandbox 属性
+- 不再闭包捕获 `_manager_api` 和 `_sandbox_id`，每次调用从 context 获取最新 sandbox
+- sandbox recovery 后自动使用新容器的 `manager_api`，token 始终匹配
+- sandbox 不可用时返回错误而非崩溃
 
 ---
 
@@ -2480,7 +2492,7 @@ if "execute_shell_command" not in disabled_tools:
 - [ ] 检查 `sandbox_tools.py` 中所有工具函数是否为 `async def`
 - [ ] 检查 `sandbox_tools.py` 的 `_call_tool_endpoint_async` 是否使用 `httpx.AsyncClient`
 - [ ] 检查 `sandbox_tools.py` 返回字典是否使用 `async_sandbox_tool_adapter` 而非 `sandbox_tool_adapter`
-- [ ] 检查 `react_agent.py` 的 `execute_shell_command` 是否使用 `manager_api.call_tool_async`
+- [ ] 检查 `react_agent.py` 的 `execute_shell_command` 是否通过 `get_current_sandbox()` 动态获取 sandbox（不能闭包捕获 `_manager_api`）
 - [ ] 检查 `react_agent.py` 是否导入 `async_sandbox_tool_adapter` 而非 `sandbox_tool_adapter`
 - [ ] 验证：用户 A 执行 `sleep 10` 期间，用户 B 的请求能立即响应
 
@@ -2507,6 +2519,11 @@ agentscope_runtime (pip 包，不修改)
   - 原因：同步工具阻塞事件循环，多用户并发时互相等待
   - 方案：工具函数改 `async def`，HTTP 调用改 `httpx.AsyncClient`，文件 I/O 用 `asyncio.to_thread`，子进程用 `asyncio.create_subprocess_exec`，沙箱调用走 `SandboxManager.call_tool_async`（真正异步 HTTP）
   - 关键决策：不创建 `BaseSandboxAsync` 实例（会导致 `InMemoryMapping` 不共享），直接用 `sandbox.manager_api.call_tool_async()` 复用同一个 manager
+
+- **2026-04-16**：修复 execute_shell_command 闭包引用过期 sandbox 导致 60 秒超时
+  - 修改文件：`react_agent.py`（`execute_shell_command` 不再闭包捕获 `_manager_api`）
+  - 原因：`execute_shell_command` 在 Agent 创建时闭包捕获了 `sandbox.manager_api`，sandbox recovery（容器销毁重建）后 context 中的 sandbox 已更新，但闭包仍持有旧 manager 引用。旧 manager 的 `container_mapping` 中 `runtime_token` 与新容器的 `SECRET_TOKEN` 不匹配，健康检查返回 403，`wait_until_healthy()` 白等 60 秒后超时
+  - 修复：每次调用时通过 `get_current_sandbox()` 从 context 获取最新 sandbox 实例，用其 `manager_api` 和 `sandbox_id`
 
 ---
 
@@ -2701,3 +2718,186 @@ CoPaw/
   - 修改文件：`agentscope/_utils/_common.py`（保留 `$defs`）、`openai_chat_model_compat.py`（展平 `$ref`）
   - 原因：MCP 工具的 Pydantic schema 含 `$ref`/`$defs`，`_extract_json_schema_from_mcp_tool` 丢弃 `$defs` 后 `$ref` 悬空，Moonshot 不支持 `$ref` 格式
   - 方案：两层修复 — runtime 侧保留 `$defs`，CoPaw 侧在发送给 API 前递归展平所有 `$ref` 引用
+
+---
+
+## 2026-04-16 Agent 预热机制 + 事件循环阻塞修复 + inotify 泄漏修复
+
+### 一、Agent 预热机制
+
+#### 问题描述
+
+用户进入 Agent 发送第一条消息时响应明显变慢（sandbox 创建 + CoPawAgent 构造 + MCP 注册），后续消息正常。
+
+#### 修改文件
+
+| 文件 | 改动 |
+|---|---|
+| `CoPaw/src/copaw/app/runner/runner.py` | 新增 `warmup()` 方法（sandbox + agent 预热） |
+| `CoPaw/src/copaw/app/routers/workspace.py` | warmup 端点改为调用 `warmup()` |
+| `CoPaw/src/copaw/app/multi_agent_manager.py` | `reload_agent` 完成后调用 `warmup()` |
+
+#### 修改详情
+
+**runner.py — 新增 `warmup()` 方法**
+
+在 `warmup_sandbox()` 方法之后新增。通过 `_ensure_sandbox()` 创建容器，然后构建 `env_context`、加载 `agent_config`、获取 MCP clients，调用 `_get_or_create_agent()` 预创建并缓存 `CoPawAgent` 实例。整个过程通过 `asyncio.create_task` fire-and-forget 执行，不阻塞调用方。
+
+**workspace.py — warmup 端点改调 `warmup()`**
+
+```python
+# 修改前
+workspace.runner.warmup_sandbox()
+
+# 修改后
+await workspace.runner.warmup()
+```
+
+同时新增 `import logging` 和 `logger = logging.getLogger(__name__)`，在 warmup 失败时记录 warning。
+
+**multi_agent_manager.py — `reload_agent` 后自动预热**
+
+在 `await new_instance.start()` + `new_instance.set_manager(self)` 之后、atomic swap 之前，调用 `await new_instance.runner.warmup()`。warmup 内部是 fire-and-forget，不阻塞 swap。
+
+---
+
+### 二、事件循环阻塞修复
+
+#### 问题描述
+
+CoPaw 单进程单事件循环，多个同步文件 I/O 操作阻塞事件循环，导致多用户并发时 LLM 响应延迟异常增大。
+
+#### 修改文件
+
+| 文件 | 改动 |
+|---|---|
+| `CoPaw/src/copaw/app/runner/session.py` | `save_session_state` 和 `update_session_state` 同步写文件改为 `asyncio.to_thread` |
+| `CoPaw/src/copaw/app/runner/runner.py` | `_cleanup_denied_session_memory` 同步读写改为 `asyncio.to_thread`；`rebuild_sys_prompt` 调用改为 `asyncio.to_thread` |
+
+#### 修改详情
+
+**session.py — `save_session_state`**
+
+```python
+# 修改前（阻塞事件循环）
+with open(path, "w", encoding="utf-8") as f:
+    f.write(json.dumps(state_dicts, ensure_ascii=False))
+
+# 修改后（非阻塞）
+def _sync_write():
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(state_dicts, ensure_ascii=False))
+await asyncio.to_thread(_sync_write)
+```
+
+`update_session_state` 同理。新增 `import asyncio`。
+
+**runner.py — `_cleanup_denied_session_memory`**
+
+将整个 `json.load` + 内存操作 + `json.dump` 包装到 `_sync_cleanup()` 函数中，通过 `await asyncio.to_thread(_sync_cleanup)` 执行。
+
+**runner.py — `rebuild_sys_prompt` 调用**
+
+```python
+# 修改前
+if session_file_exists:
+    agent.rebuild_sys_prompt()
+
+# 修改后
+if session_file_exists:
+    await asyncio.to_thread(agent.rebuild_sys_prompt)
+```
+
+---
+
+### 三、inotify 实例泄漏修复
+
+#### 问题描述
+
+CoPaw 启动时加载 176 个 agent，每个 agent 的 ReMeLight 记忆管理器创建一个 inotify file watcher。系统 `fs.inotify.max_user_instances` 默认 128，176 > 128 直接超限，产生大量 `Too many open files (os error 24)` 错误。
+
+#### 修改文件
+
+| 文件 | 改动 |
+|---|---|
+| `CoPaw/src/copaw/agents/memory/reme_light_memory_manager.py` | 默认禁用 file watcher |
+
+#### 修改详情
+
+```python
+# 修改前（总是创建 watcher）
+self._reme = ReMeLight(
+    ...
+    default_file_watcher_config={
+        "rebuild_index_on_start": rebuild_on_start,
+    },
+)
+
+# 修改后（默认不创建，通过环境变量启用）
+file_watcher_enabled = os.getenv(
+    "COPAW_FILE_WATCHER_ENABLED", "",
+).lower() in ("1", "true")
+file_watcher_config = (
+    {"rebuild_index_on_start": rebuild_on_start}
+    if file_watcher_enabled
+    else None
+)
+self._reme = ReMeLight(
+    ...
+    default_file_watcher_config=file_watcher_config,
+)
+```
+
+平台模式下 memory 写入都通过 API，不需要 inotify 监控文件变化。传 `None` 时 reme 不创建 watcher。
+
+同时将系统 `fs.inotify.max_user_instances` 从 128 提高到 1024 作为兜底：
+
+```bash
+sysctl -w fs.inotify.max_user_instances=1024
+echo 'fs.inotify.max_user_instances=1024' >> /etc/sysctl.conf
+```
+
+---
+
+### CoPaw 升级检查清单
+
+⚠️ **CoPaw 升级时必须重新应用以下修改！**
+
+- [ ] `runner.py` 是否有 `warmup()` 方法
+- [ ] `workspace.py` warmup 端点是否调用 `await workspace.runner.warmup()`
+- [ ] `multi_agent_manager.py` `reload_agent` 是否在 start 后调用 `warmup()`
+- [ ] `session.py` 的 `save_session_state` 和 `update_session_state` 是否用 `asyncio.to_thread`
+- [ ] `runner.py` 的 `_cleanup_denied_session_memory` 是否用 `asyncio.to_thread`
+- [ ] `runner.py` 的 `rebuild_sys_prompt` 调用是否用 `asyncio.to_thread`
+- [ ] `reme_light_memory_manager.py` 的 `default_file_watcher_config` 是否默认为 `None`
+- [ ] 系统 `fs.inotify.max_user_instances` 是否 >= 1024
+
+### 相关文件
+
+```
+CoPaw/
+├── src/copaw/app/runner/runner.py                    # warmup + async 修复
+├── src/copaw/app/runner/session.py                   # async 写文件
+├── src/copaw/app/routers/workspace.py                # warmup 端点
+├── src/copaw/app/multi_agent_manager.py              # reload 后 warmup
+└── src/copaw/agents/memory/reme_light_memory_manager.py  # 禁用 file watcher
+```
+
+### 历史记录
+
+- **2026-04-16**：Agent 预热机制
+  - 新增 `runner.py` `warmup()` 方法，预热 sandbox + CoPawAgent
+  - `workspace.py` warmup 端点改调 `warmup()`
+  - `multi_agent_manager.py` reload 后自动 warmup
+  - 效果：首条消息 sandbox 从 ~300ms 降到 ~3ms，agent 创建从 ~200ms 降到 0ms（缓存命中）
+
+- **2026-04-16**：事件循环阻塞修复
+  - `session.py` 同步写文件改为 `asyncio.to_thread`
+  - `runner.py` `_cleanup_denied_session_memory` 同步读写改为 `asyncio.to_thread`
+  - `runner.py` `rebuild_sys_prompt` 调用改为 `asyncio.to_thread`
+  - 原因：同步文件 I/O 阻塞事件循环，多用户并发时 LLM 响应被其他用户的文件操作卡住
+
+- **2026-04-16**：inotify 实例泄漏修复
+  - `reme_light_memory_manager.py` 默认禁用 file watcher（通过 `COPAW_FILE_WATCHER_ENABLED` 环境变量控制）
+  - 系统 `fs.inotify.max_user_instances` 从 128 提高到 1024
+  - 原因：176 个 agent 每个创建 inotify watcher，超过系统限制 128，产生大量 `Too many open files` 错误

@@ -9,6 +9,7 @@ import {
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useTranslation } from 'react-i18next';
 import { workspacesApi } from '@/api/modules/user/workspaces';
+import { tryWarmup } from '@/utils/warmupManager';
 import type { Workspace } from '@/api/types';
 import {
   isWorkspaceNotFoundError,
@@ -72,6 +73,8 @@ export default function WorkspaceLayout() {
       .then((ws) => {
         if (cancelled) return;
         setWorkspace(ws);
+        // 触发预热（带去重，fire-and-forget）
+        tryWarmup(wid, workspacesApi.warmup);
       })
       .catch((err) => {
         if (cancelled) return;

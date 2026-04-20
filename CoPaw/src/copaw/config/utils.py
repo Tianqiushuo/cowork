@@ -53,8 +53,13 @@ def _normalize_working_dir_bound_paths(data: object) -> object:
             return v
         if v.startswith(legacy_root_tilde):
             return new_root_abs + v[len(legacy_root_tilde) :]
-        if v.startswith(legacy_root_abs):
+        # Match only exact directory boundary — prevents "/root/.copaw"
+        # from falsely matching "/root/.copaw_instance_1" etc.
+        if v == legacy_root_abs or v.startswith(legacy_root_abs + "/"):
             return new_root_abs + v[len(legacy_root_abs) :]
+        # Idempotency guard: already under new root, skip.
+        if v == new_root_abs or v.startswith(new_root_abs + "/"):
+            return v
         return v
 
     def _walk(obj: object, key: str | None = None) -> object:

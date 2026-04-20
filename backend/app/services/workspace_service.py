@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
+from app.services.agent_router import AgentRouter
 from app.services.model_service import ModelService
 from app.services.hrm_sys_user_service import HrmSysUserService
 from app.deps import Principal
@@ -62,14 +63,16 @@ async def _sync_workspace_async(
     template_name: str,
     template_description: str,
     instance_config: dict | None,
-    copaw_base_url: str,
-    copaw_service_secret: str,
+    agent_router: AgentRouter,
 ):
     """后台同步：创建 CoPaw Agent、写文件到本地磁盘、触发 reload。
 
-    此函数在 HTTP 响应返回后独立运行，自建 DB session 和 CoPaw client。
+    此函数在 HTTP 响应返回后独立运行，自建 DB session。
+    通过 agent_router.pick_worker() 选择目标 worker。
     """
-    copaw = CoPawApiClient(copaw_base_url, copaw_service_secret)
+    # 原子选择一个有空位的 worker
+    worker = await agent_router.pick_worker()
+    copaw = worker.client
     try:
         async with async_session_maker() as db:
             ws = await db.get(BusinessWorkspace, workspace_id)
@@ -89,6 +92,7 @@ async def _sync_workspace_async(
             )
             copaw_agent_id = agent_result["id"]
             ws.copaw_agent_id = copaw_agent_id
+            ws.copaw_instance_url = worker.url
             await db.flush()
 
             # 3. 获取模板配置
@@ -127,7 +131,6 @@ async def _sync_workspace_async(
             for src_key, dst_path in _AGENT_CONFIG_KEYS:
                 if src_key in config:
                     if isinstance(dst_path, tuple):
-                        # nested: agent_cfg["mcp"]["clients"] = ...
                         parent = agent_cfg
                         for k in dst_path[:-1]:
                             parent = parent.setdefault(k, {})
@@ -154,16 +157,13 @@ async def _sync_workspace_async(
                     try:
                         skills_dir = workspace_dir / "skills"
                         skills_dir.mkdir(exist_ok=True)
-                        # 解压 zip 到 skills 目录（CoPaw 扫描的是目录，不是 zip）
                         with zipfile.ZipFile(skill.latest_package_path, "r") as zf:
-                            # 检查 zip 内是否包含单一的 skill 根目录
                             top_entries = set()
                             for name in zf.namelist():
                                 part = name.split("/")[0]
                                 if part:
                                     top_entries.add(part)
                             if len(top_entries) == 1:
-                                # zip 内有单一根目录 → 解压后重命名为 skill 名
                                 skill_name = skill.name or top_entries.pop()
                                 extract_tmp = skills_dir / f"_tmp_{skill_id}"
                                 zf.extractall(extract_tmp)
@@ -175,9 +175,7 @@ async def _sync_workspace_async(
                                 shutil.rmtree(extract_tmp)
                                 extracted_skill_names.append(skill_name)
                             else:
-                                # 扁平结构或多个顶层 → 直接解压
                                 zf.extractall(skills_dir)
-                                # 记录解压出的目录名
                                 for entry in zf.namelist():
                                     part = entry.split("/")[0]
                                     if part and part not in extracted_skill_names:
@@ -252,6 +250,7 @@ async def _sync_workspace_async(
                     dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm_row)
                     dept_id = (hrm_row.dept_id or "").strip() or None if hrm_row else None
                     dept_name = (hrm_row.dept_name or "").strip() or None if hrm_row else None
+                    from app.deps import Principal
                     principal = Principal(
                         user_id=user.id,
                         org_id=org_id,
@@ -267,7 +266,6 @@ async def _sync_workspace_async(
                             copaw_agent_id, provider.provider_key, entry.model_key
                         )
                         ws.default_model_id = entry.id
-                        # 同步更新 agent.json 中的 active_model
                         agent_cfg["active_model"] = {
                             "provider_id": provider.provider_key,
                             "model": entry.model_key,
@@ -293,8 +291,16 @@ async def _sync_workspace_async(
             ws.last_sync_error = None
             await db.commit()
 
+            # 11. agent 创建成功，注册到 router
+            await agent_router.register_agent(copaw_agent_id, worker.url)
+
     except Exception as e:
         logger.exception(f"后台同步失败 workspace={workspace_id}")
+        # 回退预留位置
+        try:
+            await agent_router.release_reservation(worker.url)
+        except Exception:
+            pass
         try:
             async with async_session_maker() as db:
                 ws = await db.get(BusinessWorkspace, workspace_id)
@@ -305,14 +311,12 @@ async def _sync_workspace_async(
                     await db.commit()
         except Exception:
             logger.exception(f"记录同步失败失败 workspace={workspace_id}")
-    finally:
-        await copaw.close()
 
 
 class WorkspaceService:
-    def __init__(self, db: AsyncSession, copaw_client: CoPawApiClient):
+    def __init__(self, db: AsyncSession, agent_router: AgentRouter):
         self.db = db
-        self.copaw = copaw_client
+        self.router = agent_router
 
     async def use_template(
         self,
@@ -382,8 +386,7 @@ class WorkspaceService:
                 template_name=template.name,
                 template_description=template.description or "",
                 instance_config=None,
-                copaw_base_url=self.copaw.base_url,
-                copaw_service_secret=self.copaw.service_secret,
+                agent_router=self.router,
             )
 
         return UseTemplateResponse(
@@ -467,8 +470,7 @@ class WorkspaceService:
                 template_name=template.name,
                 template_description=template.description or "",
                 instance_config=instance_config,
-                copaw_base_url=self.copaw.base_url,
-                copaw_service_secret=self.copaw.service_secret,
+                agent_router=self.router,
             )
 
         return UseTemplateResponse(
@@ -525,8 +527,7 @@ class WorkspaceService:
                 template_name=data.name,
                 template_description=data.description or "",
                 instance_config=instance_config,
-                copaw_base_url=self.copaw.base_url,
-                copaw_service_secret=self.copaw.service_secret,
+                agent_router=self.router,
             )
 
         return UseTemplateResponse(
@@ -675,11 +676,12 @@ class WorkspaceService:
         workspace.updated_at = datetime.utcnow()
 
         try:
-            agent_cfg = await self.copaw.get_agent(workspace.copaw_agent_id)
+            worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+            agent_cfg = await worker.client.get_agent(workspace.copaw_agent_id)
             if isinstance(agent_cfg, dict):
                 agent_cfg["name"] = data.name
                 agent_cfg["description"] = data.description or ""
-                await self.copaw.update_agent(workspace.copaw_agent_id, agent_cfg)
+                await worker.client.update_agent(workspace.copaw_agent_id, agent_cfg)
         except Exception:
             pass
 

@@ -104,8 +104,9 @@ async def submit_review(
             config_snapshot[key] = file_path.read_text(encoding="utf-8")
 
     # 3.2 读取 Agent 完整配置
-    copaw_client = request.app.state.copaw_client
-    agent_config = await copaw_client.get_agent(workspace.copaw_agent_id)
+    router_svc = request.app.state.agent_router
+    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+    agent_config = await worker.client.get_agent(workspace.copaw_agent_id)
 
     config_snapshot["agent_running_config"] = agent_config.get("running", {})
     config_snapshot["agent_channels"] = agent_config.get("channels", {})

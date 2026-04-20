@@ -102,6 +102,18 @@ class ReMeLightMemoryManager(BaseMemoryManager):
             agent_config.running.memory_summary.rebuild_memory_index_on_start
         )
 
+        # Disable file watcher in platform mode to avoid exhausting
+        # inotify instances (one per agent).  Memory writes go through
+        # the API, so inotify monitoring is unnecessary.
+        file_watcher_enabled = os.getenv(
+            "COPAW_FILE_WATCHER_ENABLED", "",
+        ).lower() in ("1", "true")
+        file_watcher_config = (
+            {"rebuild_index_on_start": rebuild_on_start}
+            if file_watcher_enabled
+            else None
+        )
+
         self._reme = ReMeLight(
             working_dir=working_dir,
             default_embedding_model_config=emb_config,
@@ -111,9 +123,7 @@ class ReMeLightMemoryManager(BaseMemoryManager):
                 "vector_enabled": vector_enabled,
                 "fts_enabled": fts_enabled,
             },
-            default_file_watcher_config={
-                "rebuild_index_on_start": rebuild_on_start,
-            },
+            default_file_watcher_config=file_watcher_config,
         )
 
         self.summary_toolkit = Toolkit()

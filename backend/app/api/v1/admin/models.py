@@ -16,15 +16,15 @@ async def list_providers(principal: Principal = Depends(require_admin), db: Asyn
 @router.post("", response_model=ModelProviderResponse)
 async def create_provider(data: ModelProviderCreateRequest, request: Request,
                           principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
-    return await ModelService(db, copaw).create_provider(principal.org_id, data)
+    router_svc = request.app.state.agent_router
+    return await ModelService(db, router_svc).create_provider(principal.org_id, data)
 
 
 @router.put("/{provider_id}", response_model=ModelProviderResponse)
 async def update_provider(provider_id: int, data: ModelProviderUpdateRequest, request: Request,
                           principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
-    return await ModelService(db, copaw).update_provider(provider_id, data)
+    router_svc = request.app.state.agent_router
+    return await ModelService(db, router_svc).update_provider(provider_id, data)
 
 
 @router.delete("/{provider_id}")
@@ -36,8 +36,8 @@ async def delete_provider(provider_id: int, principal: Principal = Depends(requi
 @router.post("/{provider_id}/test")
 async def test_provider(provider_id: int, request: Request,
                         principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
-    return await ModelService(db, copaw).test_provider(provider_id)
+    router_svc = request.app.state.agent_router
+    return await ModelService(db, router_svc).test_provider(provider_id)
 
 
 # Model entries
@@ -52,8 +52,8 @@ async def list_entries(provider_id: int, principal: Principal = Depends(require_
 @model_entries_router.post("", response_model=ModelEntryResponse)
 async def create_entry(provider_id: int, data: ModelEntryCreateRequest, request: Request,
                        principal: Principal = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    copaw = request.app.state.copaw_client
-    return await ModelService(db, copaw).create_entry(provider_id, data)
+    router_svc = request.app.state.agent_router
+    return await ModelService(db, router_svc).create_entry(provider_id, data)
 
 
 @model_entries_router.delete("/{entry_id}")

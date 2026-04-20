@@ -18,8 +18,8 @@ async def list_workspaces(
     request: Request = None,
 ):
     """我的 Workspace 列表"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.list_user_workspaces(principal.user_id, principal.org_id)
 
 
@@ -32,8 +32,8 @@ async def create_workspace(
     request: Request = None,
 ):
     """自建 Agent → 创建空白 personal_instance"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.create_custom_workspace(
         principal.user_id, principal.org_id, data, background_tasks.add_task
     )
@@ -48,8 +48,8 @@ async def use_template(
     request: Request = None,
 ):
     """模板直用"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.use_template(
         principal.user_id, principal.org_id, template_id, background_tasks.add_task
     )
@@ -64,8 +64,8 @@ async def collect_template(
     request: Request = None,
 ):
     """收藏模板 → 创建 personal_instance"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.collect_template(
         principal.user_id, principal.org_id, template_id, background_tasks.add_task
     )
@@ -79,8 +79,8 @@ async def get_workspace(
     request: Request = None,
 ):
     """Workspace 详情"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.get_workspace(workspace_id, principal.user_id)
 
 
@@ -93,8 +93,8 @@ async def update_workspace(
     request: Request = None,
 ):
     """更新个人数字人基本信息（与创建 Agent 表单字段一致）"""
-    copaw_client = request.app.state.copaw_client
-    service = WorkspaceService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = WorkspaceService(db, router_svc)
     return await service.update_workspace(
         workspace_id, principal.user_id, data
     )
@@ -108,8 +108,8 @@ async def list_sessions(
     request: Request = None,
 ):
     """会话列表"""
-    copaw_client = request.app.state.copaw_client
-    service = ChatService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = ChatService(db, router_svc)
     return await service.list_sessions(workspace_id, principal.user_id)
 
 
@@ -121,8 +121,8 @@ async def create_session(
     request: Request = None,
 ):
     """创建新会话"""
-    copaw_client = request.app.state.copaw_client
-    service = ChatService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = ChatService(db, router_svc)
     return await service.create_session(workspace_id, principal.user_id)
 
 
@@ -151,8 +151,9 @@ async def delete_workspace(
     # 1. 删除 CoPaw Agent（忽略失败，可能已不存在）
     if workspace.copaw_agent_id:
         try:
-            copaw_client = request.app.state.copaw_client
-            await copaw_client.delete_agent(workspace.copaw_agent_id)
+            router_svc = request.app.state.agent_router
+            worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
+            await worker.client.delete_agent(workspace.copaw_agent_id)
         except Exception:
             pass
 
@@ -170,3 +171,34 @@ async def delete_workspace(
     await db.commit()
 
     return {"message": "已删除"}
+
+
+@router.post("/{workspace_id}/warmup")
+async def warmup_workspace(
+    workspace_id: int,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """触发工作区预热（沙箱 + agent），fire-and-forget，不阻塞响应"""
+    from sqlalchemy import select
+    from app.models import BusinessWorkspace
+
+    ws = await db.scalar(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == workspace_id,
+            BusinessWorkspace.user_id == principal.user_id,
+        )
+    )
+    if not ws or not ws.copaw_agent_id:
+        raise NotFoundException("工作区不存在")
+
+    router_svc = request.app.state.agent_router
+    try:
+        worker, actual_agent_id = await router_svc.route_by_workspace(workspace_id)
+        await worker.client.warmup_agent(actual_agent_id)
+    except Exception:
+        # 预热失败不影响正常使用，查询时仍会冷启动
+        pass
+
+    return {"status": "warmup_initiated"}

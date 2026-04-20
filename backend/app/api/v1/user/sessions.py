@@ -16,8 +16,8 @@ async def delete_session(
     request: Request = None,
 ):
     """删除会话"""
-    copaw_client = request.app.state.copaw_client
-    service = ChatService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = ChatService(db, router_svc)
     await service.delete_session(session_id, principal.user_id)
     return {"message": "ok"}
 
@@ -30,6 +30,6 @@ async def get_session_history(
     request: Request = None,
 ):
     """对话历史"""
-    copaw_client = request.app.state.copaw_client
-    service = ChatService(db, copaw_client)
+    router_svc = request.app.state.agent_router
+    service = ChatService(db, router_svc)
     return await service.get_chat_history(session_id, principal.user_id)
