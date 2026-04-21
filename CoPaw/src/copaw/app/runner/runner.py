@@ -672,6 +672,7 @@ class AgentRunner(Runner):
                 _t_cached = time.monotonic()
                 agent = self._cached_agent
                 agent.reset_per_request_state(request_ctx, mcp_clients)
+                agent._env_context = env_context
 
                 # Optimization: skip MCP re-registration if config unchanged
                 if self._mcp_manager is not None:

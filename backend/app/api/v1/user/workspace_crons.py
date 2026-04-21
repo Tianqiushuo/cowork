@@ -181,8 +181,8 @@ async def trigger_cron(workspace_id: int, task_id: int, request: Request, princi
         raise NotFoundException("任务不存在")
 
     router_svc = request.app.state.agent_router
-    worker = await router_svc.route(ws.copaw_agent_id, ws.copaw_instance_url)
-    await trigger_task_execution(task, db, worker.client, is_test=True)
+    worker, actual_agent_id = await router_svc.route_by_workspace(ws.id, ws.copaw_agent_id)
+    await trigger_task_execution(task, db, worker.client, actual_agent_id, is_test=True)
     return {"message": "ok"}
 
 

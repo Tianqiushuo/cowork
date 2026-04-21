@@ -132,7 +132,7 @@ async def upgrade_skill(workspace_id: int, binding_id: int, request: Request,
     if not skill:
         raise NotFoundException("Skill 不存在")
 
-    if skill.creator_id != principal.user_id and not principal.is_admin:
+    if skill.creator_id != principal.user_id and principal.role != "admin":
         raise ForbiddenException("无权升级此 Skill")
 
     router_svc = request.app.state.agent_router

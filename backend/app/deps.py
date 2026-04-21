@@ -1,5 +1,6 @@
 from dataclasses import dataclass, asdict
 import json
+from datetime import datetime
 from typing import AsyncGenerator
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,6 +78,10 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if not user:
         raise UnauthorizedException("用户不存在或已禁用")
+
+    # 更新最后活跃时间（缓存未命中时写，按 AUTH_CACHE_TTL 节流，约每 5 分钟一次）
+    user.last_login_at = datetime.utcnow()
+    await db.commit()
 
     hrm_svc = HrmSysUserService(db)
     hrm = await hrm_svc.get_by_code(user.user_code or "")

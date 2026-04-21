@@ -1,7 +1,7 @@
 import secrets
 import subprocess
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -9,6 +9,8 @@ from app.models import ScheduledTask, ScheduledTaskLog, BusinessWorkspace, Sessi
 from app.core.exceptions import NotFoundException
 
 logger = logging.getLogger(__name__)
+
+CST = timezone(timedelta(hours=8))
 
 
 def generate_trigger_token() -> str:
@@ -19,8 +21,10 @@ def generate_trigger_token() -> str:
 def generate_cron_expr(schedule_type: str, schedule_config: dict) -> str:
     """从调度配置生成 cron 表达式"""
     if schedule_type == 'once':
-        # 单次任务：解析 datetime，转换为 cron
+        # 单次任务：解析 datetime（UTC），转为本地时间后生成 cron
         dt = datetime.fromisoformat(schedule_config['datetime'])
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(CST).replace(tzinfo=None)
         return f"{dt.minute} {dt.hour} {dt.day} {dt.month} *"
 
     elif schedule_type == 'daily':
@@ -47,9 +51,9 @@ def calculate_next_run(schedule_type: str, schedule_config: dict) -> Optional[da
 
     if schedule_type == 'once':
         dt = datetime.fromisoformat(schedule_config['datetime'])
-        # 去掉时区信息，转为 naive datetime
+        # UTC → 本地时间（naive），与 datetime.now() 比较
         if dt.tzinfo is not None:
-            dt = dt.replace(tzinfo=None)
+            dt = dt.astimezone(CST).replace(tzinfo=None)
         return dt if dt > now else None
 
     elif schedule_type == 'daily':
@@ -130,8 +134,12 @@ async def sync_host_crontab(db: AsyncSession, backend_port: int = 8001):
         raise
 
 
-async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_client, is_test: bool = False):
-    """执行定时任务：发送消息到目标 session"""
+async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_client, agent_id: str, is_test: bool = False):
+    """执行定时任务：发送消息到目标 session。
+
+    copaw_client 和 agent_id 由调用方通过 route_by_workspace() 获取，
+    确保即使 agent 被 TTL 销毁或 worker 被缩容，也能拿到正确的值。
+    """
     from app.models import Session, BusinessWorkspace
     from datetime import datetime
     from app.core.security import decrypt_aes
@@ -191,7 +199,7 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
         if meta:
             copaw_request["meta"] = meta
 
-        response = await copaw_client.chat_stream(workspace.copaw_agent_id, copaw_request)
+        response = await copaw_client.chat_stream(agent_id, copaw_request)
         try:
             async for _ in response.aiter_bytes():
                 pass

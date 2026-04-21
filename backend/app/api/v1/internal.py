@@ -35,8 +35,10 @@ async def trigger_task(
     workspace = await db.get(BusinessWorkspace, task.workspace_id)
     if not workspace:
         raise NotFoundException("Workspace 不存在")
-    worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
-    await trigger_task_execution(task, db, worker.client)
+    worker, actual_agent_id = await router_svc.route_by_workspace(
+        workspace.id, workspace.copaw_agent_id
+    )
+    await trigger_task_execution(task, db, worker.client, actual_agent_id)
 
     return {"message": "ok", "task_id": task_id}
 

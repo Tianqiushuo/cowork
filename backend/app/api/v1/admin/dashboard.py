@@ -51,7 +51,7 @@ async def dashboard_overview(
     # 等价于北京时间 now - 24h
     utc_24h_ago = datetime.utcnow() - timedelta(hours=24)
     recent_users_result = await db.execute(
-        select(User.id, User.name)
+        select(User.id, User.user_code, User.name)
         .where(
             User.org_id == org_id,
             User.status == 'active',
@@ -60,7 +60,8 @@ async def dashboard_overview(
         .order_by(User.last_login_at.desc())
     )
     recent_user_list = [
-        {"id": uid, "name": uname} for uid, uname in recent_users_result.all()
+        {"id": uid, "user_code": ucode, "name": uname}
+        for uid, ucode, uname in recent_users_result.all()
     ]
 
     # --- CoPaw pool 状态 ---
@@ -140,25 +141,30 @@ async def dashboard_overview(
         # 在线用户详情（有 agent 在任一 worker 上的用户）
         if online_user_ids:
             online_users_result = await db.execute(
-                select(User.id, User.name)
+                select(User.id, User.user_code, User.name)
                 .where(User.id.in_(online_user_ids))
             )
             online_user_list = [
-                {"id": uid, "name": uname} for uid, uname in online_users_result.all()
+                {"id": uid, "user_code": ucode, "name": uname}
+                for uid, ucode, uname in online_users_result.all()
             ]
         else:
             online_user_list = []
 
     # --- 用户 → 工作区分布 ---
     ws_dist_result = await db.execute(
-        select(BusinessWorkspace.user_id, func.count())
+        select(BusinessWorkspace.user_id, User.user_code, User.name, func.count())
+        .join(User, BusinessWorkspace.user_id == User.id)
         .where(
             BusinessWorkspace.org_id == org_id,
             BusinessWorkspace.status == 'active',
         )
-        .group_by(BusinessWorkspace.user_id)
+        .group_by(BusinessWorkspace.user_id, User.user_code, User.name)
     )
-    user_workspace_map = {uid: cnt for uid, cnt in ws_dist_result.all()}
+    user_workspace_list = [
+        {"user_id": uid, "user_code": ucode, "name": uname, "count": cnt}
+        for uid, ucode, uname, cnt in ws_dist_result.all()
+    ]
 
     # --- 按渠道统计会话 ---
     session_ch_result = await db.execute(
@@ -184,6 +190,6 @@ async def dashboard_overview(
         "pool_size": pool_size,
         "workers": workers,
         "worker_agent_details": worker_agent_details,
-        "user_workspace_count": user_workspace_map,
+        "user_workspace_list": user_workspace_list,
         "session_by_channel": session_by_channel,
     }

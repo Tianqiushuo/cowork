@@ -121,7 +121,7 @@ export default function DashboardPage() {
               dataSource={data.online_user_list}
               renderItem={u => (
                 <List.Item>
-                  <Tag color="green">{u.id}</Tag> {u.name}
+                  <Tag color="green">{u.user_code ?? '-'}</Tag> {u.name}
                 </List.Item>
               )}
             />
@@ -139,7 +139,7 @@ export default function DashboardPage() {
               dataSource={data.recent_users}
               renderItem={u => (
                 <List.Item>
-                  <Tag color="cyan">{u.id}</Tag> {u.name}
+                  <Tag color="cyan">{u.user_code ?? '-'}</Tag> {u.name}
                 </List.Item>
               )}
             />
@@ -199,18 +199,16 @@ export default function DashboardPage() {
       )}
 
       {/* 用户工作区分布 */}
-      {data?.user_workspace_count && Object.keys(data.user_workspace_count).length > 0 && (
+      {data?.user_workspace_list && data.user_workspace_list.length > 0 && (
         <Card title="用户工作区分布">
           <List
             size="small"
             dataSource={
-              Object.entries(data.user_workspace_count)
-                .sort((a, b) => b[1] - a[1])
-                .map(([uid, cnt]) => ({ userId: uid, count: cnt }))
+              [...data.user_workspace_list].sort((a, b) => b.count - a.count)
             }
             renderItem={item => (
               <List.Item>
-                <Tag color="purple">用户 {item.userId}</Tag> {item.count} 个工作区
+                <Tag color="purple">{item.user_code ?? '-'}</Tag> {item.name} — {item.count} 个工作区
               </List.Item>
             )}
           />

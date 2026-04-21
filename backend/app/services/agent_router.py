@@ -556,6 +556,8 @@ class AgentRouter:
         for a in agents_list:
             if a.get("workspace_dir") == workspace_dir:
                 logger.info(f"  -> found existing agent: {a['id']}")
+                if lua_assigned:
+                    await self._release_reservation(worker.url)
                 return a["id"]
 
         logger.info(f"  -> not found, creating new agent")

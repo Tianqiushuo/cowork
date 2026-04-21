@@ -136,6 +136,8 @@ class IdentityService:
         user = result.scalar_one_or_none()
         if not user:
             raise UnauthorizedException("用户不存在或已禁用")
+        user.last_login_at = datetime.utcnow()
+        await self.db.commit()
         return self._issue_tokens(user)
 
     async def complete_idt_login(self, user_info: dict) -> TokenResponse:
