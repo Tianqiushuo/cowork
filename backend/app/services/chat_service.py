@@ -91,16 +91,19 @@ class ChatService:
                 Session.status == 'active'
             )
         )
-        existing_sessions = {s.copaw_chat_id: s for s in result.scalars().all()}
+        all_sessions = list(result.scalars().all())
+        existing_sessions = {s.copaw_chat_id: s for s in all_sessions}
+        existing_copaw_sids = {s.copaw_session_id for s in all_sessions if s.copaw_session_id}
 
         # 同步 CoPaw chats 到平台（仅 console 类型，IM session 由 im-auth 直接创建）
         for chat in copaw_chats:
             channel = chat.get("channel", "console")
             if chat["id"] not in existing_sessions:
-                if channel not in ("feishu", "wecom", "dingtalk"):
+                copaw_sid = chat.get("session_id", "")
+                if channel not in ("feishu", "wecom", "dingtalk") and copaw_sid not in existing_copaw_sids:
                     session = Session(
                         workspace_id=workspace_id,
-                        copaw_session_id=chat.get("session_id", ""),
+                        copaw_session_id=copaw_sid,
                         copaw_chat_id=chat["id"],
                         session_source_type=channel if channel != "console" else "web",
                         copaw_user_id=chat.get("user_id", ""),
@@ -110,6 +113,13 @@ class ChatService:
                         created_at=datetime.utcnow(),
                     )
                     self.db.add(session)
+                    existing_copaw_sids.add(copaw_sid)
+                elif copaw_sid in existing_copaw_sids:
+                    # 企微 session 已由 im-auth 创建，补填 copaw_chat_id
+                    for s in all_sessions:
+                        if s.copaw_session_id == copaw_sid and not s.copaw_chat_id:
+                            s.copaw_chat_id = chat["id"]
+                            break
             else:
                 session = existing_sessions[chat["id"]]
                 chat_name = chat.get("name")

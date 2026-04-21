@@ -109,7 +109,6 @@ class BotConnection:
             heartbeat_interval=30000,
         )
         self._client = WSClient(options)
-        self._patch_heartbeat()
         self._patch_upload_ack()
 
         self._client.on("message", self._on_message)
@@ -149,32 +148,6 @@ class BotConnection:
             logger.exception("bot %s ws loop error", self.bot_id[:12])
         finally:
             loop.close()
-
-    def _patch_heartbeat(self) -> None:
-        """修复 SDK missed_pong 不触发重连的 bug。"""
-        ws_mgr = self._client._ws_manager
-        original = ws_mgr._send_heartbeat
-
-        async def _patched() -> None:
-            if ws_mgr._missed_pong_count >= ws_mgr._max_missed_pong:
-                ws_mgr._stop_heartbeat()
-                if ws_mgr._ws:
-                    try:
-                        await ws_mgr._ws.close()
-                    except Exception:
-                        pass
-                await ws_mgr._schedule_reconnect()
-                return
-            ws_mgr._missed_pong_count += 1
-            try:
-                await ws_mgr.send({
-                    "cmd": "heartbeat",
-                    "headers": {"req_id": generate_req_id("heartbeat")},
-                })
-            except Exception as e:
-                logger.error("bot %s heartbeat send failed: %s", self.bot_id[:12], e)
-
-        ws_mgr._send_heartbeat = _patched
 
     def _patch_upload_ack(self) -> None:
         """拦截 SDK on_message，将 upload ack 帧路由到等待中的 Future。"""

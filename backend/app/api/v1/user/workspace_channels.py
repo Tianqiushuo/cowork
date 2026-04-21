@@ -68,6 +68,7 @@ async def verify_workspace_owner(
 def _build_wecom_response(workspace: BusinessWorkspace) -> dict:
     """从平台 DB 构建企微频道配置响应。"""
     return {
+        "isBuiltin": True,
         "enabled": workspace.wecom_enabled,
         "bot_id": workspace.wecom_bot_id or "",
         "has_secret": bool(workspace.wecom_secret_encrypted),

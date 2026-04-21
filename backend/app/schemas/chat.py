@@ -16,16 +16,16 @@ class ChatStopRequest(BaseModel):
 class SessionResponse(BaseModel):
     id: int
     workspace_id: int
-    copaw_session_id: str
-    copaw_chat_id: str
-    copaw_user_id: str
+    copaw_session_id: str | None = None
+    copaw_chat_id: str | None = None
+    copaw_user_id: str | None = None
     session_source_type: str
     is_channel_fixed: bool
     channel_enabled: bool
-    title: str | None
+    title: str | None = None
     status: str
     created_at: datetime
-    last_active_at: datetime | None
+    last_active_at: datetime | None = None
 
     class Config:
         from_attributes = True

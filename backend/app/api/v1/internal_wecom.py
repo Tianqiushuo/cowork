@@ -139,6 +139,7 @@ async def _ensure_wecom_session(
     session = Session(
         workspace_id=workspace.id,
         copaw_session_id=copaw_session_id,
+        copaw_user_id="default",
         session_source_type="wecom",
         is_channel_fixed=True,
         channel_enabled=True,
