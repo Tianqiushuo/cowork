@@ -20,7 +20,7 @@
 ```bash
 AUTH=$(cat .dc_platform_authorization)
 curl -g --max-time 60 -H "Authorization: $AUTH" \
-  "http://200.200.0.76/sd/index.php/api/api/openUserInfo?customerName={URL编码的客户名称}"
+  "http://200.200.0.76/sd/index.php/api/api/getAgentProjectInfo?projectId={项目列表中对应的项目ID}"
 ```
 
 ### 提取关键字段
@@ -35,7 +35,7 @@ curl -g --max-time 60 -H "Authorization: $AUTH" \
 - **信锐成交**（`xr_order`）：最近成交金额、时间、渠道
 - **深信服协同**（`sxf_order`）：协同订单档位、渠道
 
-若接口调用失败或客户名称无法识别，跳过第四步，仅输出 iframe 和基础说明。
+若接口调用失败或信息不足以进行分析，跳过第四步，仅输出 iframe 和基础说明。
 
 ## 第三步：拼接 URL 并输出 iframe
 
