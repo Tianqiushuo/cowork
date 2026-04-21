@@ -3,6 +3,9 @@
 # Runtime / local logs (never commit)
 logs/
 backend/logs/
+wecom_gateway/logs/
+wecom_gateway/.env
+wecom_gateway/.pid
 
 # Frontend build output (built on server / CI; do not commit)
 frontend/dist/

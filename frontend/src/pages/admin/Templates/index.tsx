@@ -237,8 +237,7 @@ export default function TemplatesList() {
         }
       >
         <p style={{ marginBottom: 16, color: 'rgba(0,0,0,0.55)', fontSize: 13 }}>
-          每个广场模板对应独立企微机器人。保存后将创建/更新 CoPaw 网关 Agent 并下发企微渠道（需平台
-          PLATFORM_PUBLIC_BASE 或 IDT_PUBLIC_API_BASE 可被 CoPaw 访问以完成鉴权）。
+          每个广场模板对应独立企微机器人。保存后配置将同步到企微网关服务。
         </p>
         <Form form={wecomForm} layout="vertical">
           <Form.Item

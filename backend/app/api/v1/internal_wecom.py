@@ -1,5 +1,7 @@
-"""Internal APIs for WeCom ↔ 数字同事平台用户映射与 IM JWT（CoPaw 调用）."""
+"""Internal APIs for WeCom ↔ 数字同事平台用户映射与 IM JWT（wecom_gateway / CoPaw 调用）."""
 
+import logging
+from datetime import datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -13,13 +15,15 @@ from app.core.security import create_access_token
 from app.database import get_db
 from app.models.template import PlazaTemplate
 from app.models.user import User
-from app.models.workspace import BusinessWorkspace
+from app.models.workspace import BusinessWorkspace, Session
 from app.services.dc_platform_auth_file import (
     remove_dc_platform_authorization_file,
     write_dc_platform_authorization_file,
 )
 from app.services.plaza_wecom_service import get_template_by_wecom_gateway_agent
 from app.services.workspace_service import WorkspaceService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/internal/wecom", tags=["internal-wecom"])
 
@@ -64,6 +68,14 @@ class WecomImAuthResponse(BaseModel):
         None,
         description="广场企微：对话应路由到的用户 CoPaw agent id（网关模式）",
     )
+    session_id: Optional[int] = Field(
+        None,
+        description="自动创建/获取的 session ID，仅 status=ok 时返回",
+    )
+    workspace_id: Optional[int] = Field(
+        None,
+        description="workspace ID，仅 status=ok 时返回",
+    )
 
 
 def _check_service_secret(x_service_secret: str) -> None:
@@ -104,22 +116,125 @@ async def _workspace_by_copaw_agent_id(
     return result.scalar_one_or_none()
 
 
+async def _ensure_wecom_session(
+    db: AsyncSession,
+    workspace: BusinessWorkspace,
+    wecom_userid: str,
+) -> Session:
+    """获取或创建企微 session，利用唯一约束防并发。"""
+    copaw_session_id = f"wecom:{wecom_userid}"
+    result = await db.execute(
+        select(Session).where(
+            Session.workspace_id == workspace.id,
+            Session.copaw_session_id == copaw_session_id,
+            Session.status == "active",
+        ),
+    )
+    session = result.scalar_one_or_none()
+    if session:
+        session.last_active_at = datetime.utcnow()
+        await db.commit()
+        return session
+
+    session = Session(
+        workspace_id=workspace.id,
+        copaw_session_id=copaw_session_id,
+        session_source_type="wecom",
+        is_channel_fixed=True,
+        channel_enabled=True,
+        title=f"企微会话",
+        status="active",
+        created_at=datetime.utcnow(),
+        last_active_at=datetime.utcnow(),
+    )
+    db.add(session)
+    try:
+        await db.commit()
+        await db.refresh(session)
+    except Exception:
+        await db.rollback()
+        # 唯一约束冲突，并发创建，重新查询
+        result = await db.execute(
+            select(Session).where(
+                Session.workspace_id == workspace.id,
+                Session.copaw_session_id == copaw_session_id,
+                Session.status == "active",
+            ),
+        )
+        session = result.scalar_one_or_none()
+        if session:
+            session.last_active_at = datetime.utcnow()
+            await db.commit()
+    return session
+
+
+async def _resolve_plaza_template(
+    db: AsyncSession,
+    x_bot_id: Optional[str],
+    x_agent_id: Optional[str],
+) -> Optional[PlazaTemplate]:
+    """通过 bot_id 或 agent_id（兼容旧版）查找广场模板。"""
+    bot_id = (x_bot_id or "").strip()
+    if bot_id:
+        result = await db.execute(
+            select(PlazaTemplate).where(
+                PlazaTemplate.wecom_bot_id == bot_id,
+                PlazaTemplate.status == "published",
+            ),
+        )
+        return result.scalar_one_or_none()
+
+    # 兼容旧版 X-Agent-Id
+    agent_id = (x_agent_id or "").strip()
+    if agent_id:
+        return await get_template_by_wecom_gateway_agent(db, agent_id)
+
+    return None
+
+
+async def _resolve_personal_workspace(
+    db: AsyncSession,
+    x_bot_id: Optional[str],
+    x_agent_id: Optional[str],
+) -> Optional[BusinessWorkspace]:
+    """通过 bot_id 或 agent_id（兼容旧版）查找个人模式 workspace。"""
+    bot_id = (x_bot_id or "").strip()
+    if bot_id:
+        result = await db.execute(
+            select(BusinessWorkspace).where(
+                BusinessWorkspace.wecom_bot_id == bot_id,
+                BusinessWorkspace.wecom_enabled == True,
+                BusinessWorkspace.status == "active",
+            ),
+        )
+        return result.scalar_one_or_none()
+
+    # 兼容旧版 X-Agent-Id
+    return await _workspace_by_agent(db, x_agent_id or "")
+
+
 @router.post("/im-auth", response_model=WecomImAuthResponse)
 async def wecom_im_auth(
     body: WecomUserResolveRequest,
     request: Request,
     x_service_secret: str = Header(..., alias="X-Service-Secret"),
-    x_agent_id: str = Header(..., alias="X-Agent-Id"),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+    x_bot_id: Optional[str] = Header(None, alias="X-Bot-Id"),
     db: AsyncSession = Depends(get_db),
 ) -> WecomImAuthResponse:
-    """企微 userid → user_code；广场网关则懒创建 template_direct 并路由到用户 agent。"""
+    """企微 userid → user_code；广场网关则懒创建 template_direct 并路由到用户 agent。
+    支持新版 X-Bot-Id（wecom_gateway）和旧版 X-Agent-Id（CoPaw）。
+    """
     _check_service_secret(x_service_secret)
 
     uid = (body.wecom_userid or "").strip()
     if not uid:
-        return WecomImAuthResponse(status="not_found", user_message=USER_NOT_SYNCED_MSG)
+        return WecomImAuthResponse(
+            status="not_found", user_message=USER_NOT_SYNCED_MSG,
+        )
 
-    plaza_tpl = await get_template_by_wecom_gateway_agent(db, x_agent_id)
+    # --- 广场模式判断 ---
+    plaza_tpl = await _resolve_plaza_template(db, x_bot_id, x_agent_id)
     if plaza_tpl is not None:
         if plaza_tpl.status != "published":
             return WecomImAuthResponse(
@@ -142,9 +257,6 @@ async def wecom_im_auth(
             return WecomImAuthResponse(status="user_inactive")
         if user.org_id != plaza_tpl.org_id:
             return WecomImAuthResponse(status="org_mismatch")
-
-        # 更新企微活跃时间
-        from datetime import datetime
 
         user.last_login_at = datetime.utcnow()
         await db.commit()
@@ -190,14 +302,18 @@ async def wecom_im_auth(
             ws_row.id,
             auth_header,
         )
+
+        session = await _ensure_wecom_session(db, ws_row, uid)
         return WecomImAuthResponse(
             status="ok",
             authorization=auth_header,
             target_agent_id=(ut.copaw_agent_id or "").strip() or None,
+            session_id=session.id if session else None,
+            workspace_id=ws_row.id,
         )
 
-    # 非广场网关：原逻辑（单工作区绑定该 copaw_agent_id）
-    workspace = await _workspace_by_agent(db, x_agent_id)
+    # --- 个人模式 ---
+    workspace = await _resolve_personal_workspace(db, x_bot_id, x_agent_id)
     if not workspace:
         return WecomImAuthResponse(status="workspace_not_found")
 
@@ -219,9 +335,6 @@ async def wecom_im_auth(
     if user.org_id != workspace.org_id:
         return WecomImAuthResponse(status="org_mismatch")
 
-    # 更新企微活跃时间
-    from datetime import datetime
-
     user.last_login_at = datetime.utcnow()
     await db.commit()
 
@@ -240,27 +353,104 @@ async def wecom_im_auth(
         workspace.id,
         auth_header,
     )
-    return WecomImAuthResponse(status="ok", authorization=auth_header)
+
+    session = await _ensure_wecom_session(db, workspace, uid)
+    return WecomImAuthResponse(
+        status="ok",
+        authorization=auth_header,
+        session_id=session.id if session else None,
+        workspace_id=workspace.id,
+    )
 
 
 @router.post("/clear-im-auth")
 async def wecom_clear_im_auth(
     x_service_secret: str = Header(..., alias="X-Service-Secret"),
-    x_agent_id: str = Header(..., alias="X-Agent-Id"),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
     x_target_agent_id: Optional[str] = Header(None, alias="X-Target-Agent-Id"),
+    x_workspace_id: Optional[int] = Header(None, alias="X-Workspace-Id"),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """删除 .dc_platform_authorization。广场模式用 X-Target-Agent-Id 指向用户 workspace agent。"""
+    """删除 .dc_platform_authorization。
+    新版：X-Workspace-Id 直接定位。
+    旧版兼容：X-Agent-Id / X-Target-Agent-Id。
+    """
     _check_service_secret(x_service_secret)
-    target = (x_target_agent_id or "").strip()
-    if target:
-        workspace = await _workspace_by_copaw_agent_id(db, target)
+
+    workspace = None
+    if x_workspace_id:
+        workspace = await db.get(BusinessWorkspace, x_workspace_id)
+        if workspace and workspace.status != "active":
+            workspace = None
     else:
-        workspace = await _workspace_by_agent(db, x_agent_id)
+        target = (x_target_agent_id or "").strip()
+        if target:
+            workspace = await _workspace_by_copaw_agent_id(db, target)
+        else:
+            workspace = await _workspace_by_agent(db, x_agent_id or "")
+
     if not workspace:
         return {"ok": False, "reason": "workspace_not_found"}
     remove_dc_platform_authorization_file(workspace.org_id, workspace.id)
     return {"ok": True}
+
+
+@router.get("/agents")
+async def list_wecom_agents(
+    x_service_secret: str = Header(..., alias="X-Service-Secret"),
+    db: AsyncSession = Depends(get_db),
+) -> list:
+    """返回所有启用企微的连接配置，供 wecom_gateway 拉取。"""
+    _check_service_secret(x_service_secret)
+
+    from app.services.plaza_wecom_service import decrypt_wecom_secret
+
+    agents: list[dict] = []
+
+    # 广场模板
+    tpl_result = await db.execute(
+        select(PlazaTemplate).where(
+            PlazaTemplate.wecom_bot_id.isnot(None),
+            PlazaTemplate.status == "published",
+        ),
+    )
+    for tpl in tpl_result.scalars().all():
+        secret = decrypt_wecom_secret(tpl.wecom_secret_encrypted)
+        if not secret:
+            continue
+        agents.append({
+            "bot_id": tpl.wecom_bot_id,
+            "secret": secret,
+            "mode": "plaza",
+            "agent_id": tpl.wecom_gateway_copaw_agent_id or "",
+            "template_id": tpl.id,
+            "filter_tool_messages": bool(getattr(tpl, "wecom_filter_tool_messages", True)),
+            "filter_thinking": bool(getattr(tpl, "wecom_filter_thinking", True)),
+        })
+
+    # 个人模式 workspace
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.wecom_enabled == True,
+            BusinessWorkspace.wecom_bot_id.isnot(None),
+            BusinessWorkspace.status == "active",
+        ),
+    )
+    for ws in ws_result.scalars().all():
+        secret = decrypt_wecom_secret(ws.wecom_secret_encrypted)
+        if not secret:
+            continue
+        agents.append({
+            "bot_id": ws.wecom_bot_id,
+            "secret": secret,
+            "mode": "personal",
+            "agent_id": ws.copaw_agent_id or "",
+            "workspace_id": ws.id,
+            "filter_tool_messages": bool(ws.wecom_filter_tool_messages),
+            "filter_thinking": bool(ws.wecom_filter_thinking),
+        })
+
+    return agents
 
 
 @router.post("/resolve-user", response_model=WecomUserResolveResponse)

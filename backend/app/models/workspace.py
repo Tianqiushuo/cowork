@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, Integer, JSON, Boolean
+from sqlalchemy import Column, BigInteger, String, Text, DateTime, Enum, Integer, JSON, Boolean, UniqueConstraint
 from datetime import datetime
 from app.database import Base
 
@@ -24,12 +24,20 @@ class BusinessWorkspace(Base):
     sync_retry_count = Column(Integer, nullable=False, default=0)
     last_sync_error = Column(Text)
     status = Column(Enum('active', 'suspended', 'deleted'), nullable=False, default='active')
+    wecom_bot_id = Column(String(128), nullable=True)
+    wecom_secret_encrypted = Column(Text, nullable=True)
+    wecom_enabled = Column(Boolean, nullable=False, default=False)
+    wecom_filter_tool_messages = Column(Boolean, nullable=False, default=True)
+    wecom_filter_thinking = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class Session(Base):
     __tablename__ = "session"
+    __table_args__ = (
+        UniqueConstraint('workspace_id', 'copaw_session_id', name='uq_ws_copaw_session'),
+    )
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     workspace_id = Column(BigInteger, nullable=False, index=True)

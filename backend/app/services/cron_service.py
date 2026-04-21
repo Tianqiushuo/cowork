@@ -162,13 +162,10 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
         if not workspace:
             raise Exception("工作区不存在")
 
-        # 根据 session 类型确定 channel
-        channel = "console" if session.session_source_type == "web" else session.session_source_type
+        # 投递目标：web 直接 drain SSE，wecom 需要解析 SSE 后通过 gateway 投递
+        delivery_target = session.session_source_type  # "web" or "wecom"
 
         meta: dict = {}
-        if channel != "console":
-            chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
-            meta["wecom_chatid"] = chatid
 
         snapshot_auth = ""
         if task.platform_auth_encrypted:
@@ -201,8 +198,37 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
 
         response = await copaw_client.chat_stream(agent_id, copaw_request)
         try:
-            async for _ in response.aiter_bytes():
-                pass
+            if delivery_target == "web":
+                async for _ in response.aiter_bytes():
+                    pass
+            else:
+                # 企微 session：解析 SSE 流，收集结果，投递到企微
+                final_text_parts = []
+                import json as _json
+                buffer = ""
+                async for chunk in response.aiter_bytes():
+                    buffer += chunk.decode("utf-8", errors="replace")
+                    while "\n" in buffer:
+                        line, buffer = buffer.split("\n", 1)
+                        line = line.strip()
+                        if not line or not line.startswith("data: "):
+                            continue
+                        try:
+                            event = _json.loads(line[6:])
+                        except Exception:
+                            continue
+                        evt_type = event.get("type", "")
+                        if evt_type in ("tool_call", "tool_output", "reasoning"):
+                            continue
+                        if event.get("object") == "message" and event.get("status") == "completed":
+                            for part in event.get("content", []):
+                                if part.get("type") == "text":
+                                    final_text_parts.append(part["text"])
+
+                # 投递到企微
+                final_text = "\n".join(final_text_parts).strip()
+                if final_text:
+                    await _deliver_to_wecom(db, workspace, session, final_text)
         finally:
             await response.aclose()
 
@@ -237,4 +263,51 @@ async def trigger_task_execution(task: ScheduledTask, db: AsyncSession, copaw_cl
             remove_dc_platform_authorization_file(workspace.org_id, workspace.id)
 
 
+async def _resolve_wecom_bot_id(db: AsyncSession, workspace) -> str:
+    """从 workspace 的企微配置中获取 bot_id。"""
+    if workspace.wecom_bot_id:
+        return workspace.wecom_bot_id
+
+    if workspace.source_template_id:
+        from app.models.template import PlazaTemplate
+        tpl = await db.get(PlazaTemplate, workspace.source_template_id)
+        if tpl and tpl.wecom_bot_id:
+            return tpl.wecom_bot_id
+
+    raise Exception(f"Workspace {workspace.id} 未配置企微 bot_id")
+
+
+async def _deliver_to_wecom(
+    db: AsyncSession,
+    workspace,
+    session,
+    text: str,
+) -> None:
+    """通过 wecom_gateway 将定时任务结果投递到企微。"""
+    try:
+        import httpx
+
+        bot_id = await _resolve_wecom_bot_id(db, workspace)
+        target_chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
+
+        from app.config import settings
+        gateway_url = settings.WECOM_GATEWAY_URL.rstrip("/")
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{gateway_url}/messages/send",
+                json={
+                    "bot_id": bot_id,
+                    "target_chatid": target_chatid,
+                    "content": text,
+                    "msg_type": "markdown",
+                },
+            )
+            if resp.status_code != 200:
+                logger.error(
+                    "Deliver to wecom failed: status=%s body=%s",
+                    resp.status_code,
+                    resp.text,
+                )
+    except Exception:
+        logger.error("Failed to deliver cron result to wecom", exc_info=True)
 

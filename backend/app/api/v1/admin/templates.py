@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,9 +20,10 @@ from app.schemas.common import PaginatedData
 from app.services.plaza_wecom_service import (
     decrypt_wecom_secret,
     encrypt_wecom_secret,
-    ensure_gateway_and_sync_wecom,
 )
 from app.services.template_service import TemplateService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/templates", tags=["admin-templates"])
 
@@ -113,7 +116,7 @@ async def get_template_wecom(
     return PlazaTemplateWecomResponse(
         bot_id=tpl.wecom_bot_id,
         secret_configured=bool(tpl.wecom_secret_encrypted),
-        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,  # 兼容前端，Phase 6 移除
         filter_tool_messages=bool(getattr(tpl, "wecom_filter_tool_messages", True)),
         filter_thinking=bool(getattr(tpl, "wecom_filter_thinking", True)),
     )
@@ -157,23 +160,28 @@ async def put_template_wecom(
     tpl.wecom_filter_tool_messages = body.filter_tool_messages
     tpl.wecom_filter_thinking = body.filter_thinking
 
-    router_svc = request.app.state.agent_router
-    worker = await router_svc.pick_worker()
-    await ensure_gateway_and_sync_wecom(
-        db,
-        worker.client,
-        tpl,
-        principal.org_id,
-        bot_id,
-        secret_plain,
-    )
     await db.commit()
     await db.refresh(tpl)
+
+    # 通知 wecom_gateway reload（fire-and-forget）
+    await _notify_gateway_reload(request)
 
     return PlazaTemplateWecomResponse(
         bot_id=tpl.wecom_bot_id,
         secret_configured=bool(tpl.wecom_secret_encrypted),
-        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,
+        gateway_copaw_agent_id=tpl.wecom_gateway_copaw_agent_id,  # 兼容前端，Phase 6 移除
         filter_tool_messages=bool(tpl.wecom_filter_tool_messages),
         filter_thinking=bool(tpl.wecom_filter_thinking),
     )
+
+
+async def _notify_gateway_reload(request: Request) -> None:
+    """异步通知 wecom_gateway 重载配置，失败不阻塞主流程。"""
+    try:
+        import httpx
+        from app.config import settings
+        gateway_url = settings.WECOM_GATEWAY_URL.rstrip("/")
+        async with httpx.AsyncClient(timeout=5) as client:
+            await client.post(f"{gateway_url}/connections/reload")
+    except Exception:
+        logger.warning("通知 wecom_gateway reload 失败，配置将在下次 reload 时生效")

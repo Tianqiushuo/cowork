@@ -61,7 +61,6 @@ class ChatService:
 
     async def list_sessions(self, workspace_id: int, user_id: int) -> list[SessionResponse]:
         """列出 Workspace 下的所有会话（包括 IM 会话）"""
-        # 1. 查询 workspace 确认归属
         ws_result = await self.db.execute(
             select(BusinessWorkspace).where(
                 BusinessWorkspace.id == workspace_id,
@@ -72,20 +71,10 @@ class ChatService:
         if not workspace:
             raise NotFoundException("工作区不存在")
 
-        # 2. 获取 workspace 的 channel 配置（判断哪些渠道已启用）
-        enabled_channels = set()
-        if workspace.copaw_agent_id:
-            try:
-                worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
-                agent_config = await worker.client.get_agent(workspace.copaw_agent_id)
-                if agent_config.get("channels"):
-                    for ch_name, ch_config in agent_config["channels"].items():
-                        if ch_config.get("enabled", False):
-                            enabled_channels.add(ch_name)
-            except Exception:
-                pass  # 如果获取失败，继续执行
+        # 企微 enabled 状态从平台 DB 读取
+        wecom_enabled = workspace.wecom_enabled
 
-        # 3. 从 CoPaw 拉取所有 chats（包括 IM 渠道）
+        # 从 CoPaw 拉取所有 chats
         if workspace.copaw_agent_id:
             try:
                 worker = await self.router.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
@@ -95,7 +84,7 @@ class ChatService:
         else:
             copaw_chats = []
 
-        # 4. 查询平台已有的 sessions
+        # 查询平台已有的 sessions
         result = await self.db.execute(
             select(Session).where(
                 Session.workspace_id == workspace_id,
@@ -104,44 +93,37 @@ class ChatService:
         )
         existing_sessions = {s.copaw_chat_id: s for s in result.scalars().all()}
 
-        # 5. 同步会话到平台数据库
+        # 同步 CoPaw chats 到平台（仅 console 类型，IM session 由 im-auth 直接创建）
         for chat in copaw_chats:
             channel = chat.get("channel", "console")
-
             if chat["id"] not in existing_sessions:
-                # 新会话：检测 IM 渠道并创建记录
-                if channel in ["feishu", "wecom", "dingtalk"]:
+                if channel not in ("feishu", "wecom", "dingtalk"):
                     session = Session(
                         workspace_id=workspace_id,
                         copaw_session_id=chat.get("session_id", ""),
                         copaw_chat_id=chat["id"],
-                        session_source_type=channel,
+                        session_source_type=channel if channel != "console" else "web",
                         copaw_user_id=chat.get("user_id", ""),
-                        is_channel_fixed=True,
-                        channel_enabled=(channel in enabled_channels),
-                        title=chat.get("name") or f"{channel.upper()} 会话",
+                        is_channel_fixed=False,
+                        title=chat.get("name") or "New Chat",
                         status="active",
                         created_at=datetime.utcnow(),
                     )
                     self.db.add(session)
             else:
-                # 已有会话：更新状态和标题
                 session = existing_sessions[chat["id"]]
-
-                # 更新 IM 会话的 channel_enabled 状态
-                if session.is_channel_fixed:
-                    new_enabled = (channel in enabled_channels)
-                    if session.channel_enabled != new_enabled:
-                        session.channel_enabled = new_enabled
-
-                # 更新所有会话的标题（如果 CoPaw 生成了新标题）
                 chat_name = chat.get("name")
                 if chat_name and chat_name != "New Chat" and session.title != chat_name:
                     session.title = chat_name
 
+        # 更新企微 session 的 channel_enabled 状态（从平台 DB 读取）
+        for s in existing_sessions.values():
+            if s.session_source_type == "wecom" and s.is_channel_fixed:
+                if s.channel_enabled != wecom_enabled:
+                    s.channel_enabled = wecom_enabled
+
         await self.db.commit()
 
-        # 6. 重新查询并返回
         result = await self.db.execute(
             select(Session).where(
                 Session.workspace_id == workspace_id,

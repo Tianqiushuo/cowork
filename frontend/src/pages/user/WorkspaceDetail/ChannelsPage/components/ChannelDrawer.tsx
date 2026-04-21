@@ -767,16 +767,6 @@ export function ChannelDrawer({
             >
               <Input.Password placeholder="Secret from WeCom backend" />
             </Form.Item>
-            <Form.Item name="media_dir" label={t("channels.weixinMediaDir")}>
-              <Input placeholder="~/.copaw/media" />
-            </Form.Item>
-            <Form.Item
-              name="welcome_text"
-              label={t("channels.welcomeText")}
-              tooltip={t("channels.welcomeTextTooltip")}
-            >
-              <Input placeholder={t("channels.welcomeTextPlaceholder")} />
-            </Form.Item>
           </>
         );
 

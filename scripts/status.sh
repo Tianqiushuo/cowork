@@ -28,6 +28,14 @@ else
     echo "  Redis: ✗ 未运行"
 fi
 
+# wecom_gateway
+GW_PID_FILE="$PROJECT_DIR/wecom_gateway/.pid"
+if [ -f "$GW_PID_FILE" ] && kill -0 "$(cat "$GW_PID_FILE")" 2>/dev/null; then
+    echo "  企微网关: ✓ 运行中 (PID: $(cat "$GW_PID_FILE"))"
+else
+    echo "  企微网关: ✗ 未运行"
+fi
+
 # Nginx
 if systemctl is-active --quiet nginx 2>/dev/null; then
     echo "  Nginx: ✓ 运行中"

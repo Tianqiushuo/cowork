@@ -763,12 +763,14 @@ class ProviderManager:
         return truncated.decode("utf-8", errors="ignore").rstrip("-_")
 
     async def add_custom_provider(self, provider_data: ProviderInfo):
-        # Add a new custom provider with the given data. This will update the
-        # providers.json file and make the new provider available in the UI.
+        # Add or update a custom provider (upsert semantics).
         provider_payload = provider_data.model_dump()
-        provider_payload["id"] = self._resolve_custom_provider_id(
-            provider_data.id,
-        )
+        if provider_data.id in self.custom_providers:
+            provider_payload["id"] = provider_data.id
+        else:
+            provider_payload["id"] = self._resolve_custom_provider_id(
+                provider_data.id,
+            )
         provider_payload["is_custom"] = True
         provider = self._provider_from_data(
             provider_payload,

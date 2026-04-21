@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # 不要用浏览器走的 aTrust 公网域名（易被 307/HTML 拦截）。Docker 可改为 http://backend:8001/...
     PLATFORM_INTERNAL_WECOM_BASE: str = _DEFAULT_PLATFORM_INTERNAL_WECOM_BASE
 
+    # wecom_gateway
+    WECOM_GATEWAY_URL: str = "http://127.0.0.1:9000"
+
     @field_validator("PLATFORM_INTERNAL_WECOM_BASE", mode="before")
     @classmethod
     def _coerce_internal_wecom_base(cls, value: object) -> str:

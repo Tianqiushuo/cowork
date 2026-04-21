@@ -61,15 +61,6 @@ async def send_message(
     }
 
     meta: dict = {}
-    if session.session_source_type != "web":
-        chatid = session.copaw_session_id.replace("wecom:group:", "").replace("wecom:", "")
-        meta["wecom_chatid"] = chatid
-        logger.info(
-            "IM session detected: source_type=%s, copaw_session_id=%s, chatid=%s",
-            session.session_source_type,
-            session.copaw_session_id,
-            chatid,
-        )
 
     auth_header = (request.headers.get("Authorization") or "").strip()
     if auth_header:

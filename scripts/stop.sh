@@ -5,6 +5,10 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PID_FILE="$PROJECT_DIR/backend/.pid"
 PORT="${PORT_BACKEND:-8001}"
 
+# 停止企微网关
+echo "Stopping wecom gateway..."
+bash "$PROJECT_DIR/scripts/stop_wecom_gateway.sh"
+
 # 停止所有 CoPaw worker 进程（不管环境变量是否设置）
 echo "Stopping CoPaw workers..."
 bash "$PROJECT_DIR/scripts/stop_copaw_cluster.sh"
