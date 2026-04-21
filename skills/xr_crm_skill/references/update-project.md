@@ -39,7 +39,7 @@ curl -g --max-time 60 -H "Authorization: $AUTH" \
 
 ## 第三步：拼接 URL 并输出 iframe
 
-固定前缀：`https://filebase-sundray.atrust.sangfor.com/upd-project?`
+固定前缀：`https://filebase-sundray.atrust.sangfor.com/agent/upd-project?`
 
 拼接规则：
 - 始终拼接：`token={从.dc_platform_authorization读取的鉴权令牌}&projectId={项目列表中对应的项目ID}`
@@ -53,7 +53,7 @@ curl -g --max-time 60 -H "Authorization: $AUTH" \
 
 URL 示例：
 ```
-https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527
+https://filebase-sundray.atrust.sangfor.com/agent/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527
 ```
 
 ### 场景2：用户提供了项目说明内容
@@ -64,7 +64,7 @@ https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciO
 
 URL 示例：
 ```
-https://filebase-sundray.atrust.sangfor.com/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527&nextPlanLen=%E6%9C%80%E8%BF%91%E8%B7%9F%E6%B8%A0%E9%81%93%E8%80%81%E6%9D%BF%E6%B2%9F%E9%80%9A%E5%A4%9A%E6%AC%A1%EF%BC%8C%E4%B8%8B%E6%AC%A1%E8%BF%9B%E8%A1%8C%E6%8A%80%E6%9C%AF%E6%BC%94%E7%A4%BA
+https://filebase-sundray.atrust.sangfor.com/agent/upd-project?token=Bearer%20eyJhbGciOi...&projectId=P438527&nextPlanLen=%E6%9C%80%E8%BF%91%E8%B7%9F%E6%B8%A0%E9%81%93%E8%80%81%E6%9D%BF%E6%B2%9F%E9%80%9A%E5%A4%9A%E6%AC%A1%EF%BC%8C%E4%B8%8B%E6%AC%A1%E8%BF%9B%E8%A1%8C%E6%8A%80%E6%9C%AF%E6%BC%94%E7%A4%BA
 ```
 
 输出：
