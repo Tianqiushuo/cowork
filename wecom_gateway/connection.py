@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 _PROCESSED_IDS_MAX = 2000
 _THINKING_PLACEHOLDER = "🤔 Thinking..."
-_GROUP_NOT_SUPPORTED = "当前机器人仅支持单聊，请在私聊中使用。"
+_GROUP_NOT_SUPPORTED = "因安全信息管控，该企微BOT暂不开放群聊使用场景，如有需求，请联系管理员。"
 _SERVICE_UNAVAILABLE = "服务暂时不可用，请稍后再试。"
 _MEDIA_UNSUPPORTED = "[不支持的消息类型]"
 
@@ -214,7 +214,7 @@ class BotConnection:
 
         # 群聊拒绝
         from_info = body.get("from", {})
-        chat_type = from_info.get("chat_type", "")
+        chat_type = body.get("chattype", "") or from_info.get("chat_type", "")
         if chat_type == "group":
             await self._reply_text(frame, _GROUP_NOT_SUPPORTED)
             return
