@@ -109,11 +109,15 @@ class ConnectionManager:
             except Exception:
                 logger.exception("reload: start bot %s failed", bid[:12])
 
-        # 已存在的：检查 secret 是否变化，变化则重建
+        # 已存在的：检查配置是否变化或连接已断开，需要则重建
         for bid in old_ids & new_ids:
             agent = new_map[bid]
             old_conn = self._connections[bid]
-            if old_conn.secret != agent["secret"]:
+            need_restart = (
+                old_conn.secret != agent["secret"]
+                or not old_conn.is_connected
+            )
+            if need_restart:
                 await old_conn.stop()
                 try:
                     conn = BotConnection(

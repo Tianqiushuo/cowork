@@ -5,11 +5,13 @@ import {
   Drawer,
   Form,
   Input,
+  InputNumber,
   Select,
   Radio,
   DatePicker,
   TimePicker,
   Checkbox,
+  Tabs,
   message,
   Tag,
   Badge,
@@ -27,8 +29,20 @@ import { workspacesApi } from '../../../api/modules/user/workspaces';
 import type { ScheduledTask, CreateScheduledTask, Session } from '../../../api/types';
 import dayjs from 'dayjs';
 
+const WEEKDAY_OPTIONS = [
+  { label: '周一', value: 1 },
+  { label: '周二', value: 2 },
+  { label: '周三', value: 3 },
+  { label: '周四', value: 4 },
+  { label: '周五', value: 5 },
+  { label: '周六', value: 6 },
+  { label: '周日', value: 7 },
+];
+
 function renderScheduleType(type: string) {
-  const map: Record<string, string> = { once: '单次', daily: '每天', interval: '按间隔' };
+  const map: Record<string, string> = {
+    once: '单次', daily: '每天', weekly: '每周', monthly: '每月', interval: '按间隔',
+  };
   return <Tag>{map[type] || type}</Tag>;
 }
 
@@ -96,11 +110,55 @@ const CronsPage: React.FC = () => {
     loadSessions();
   }, [loadTasks, loadSessions]);
 
+  const setTabDefaults = (key: string) => {
+    if (key === 'daily') {
+      form.setFieldsValue({ weekdays: [1, 2, 3, 4, 5] });
+    } else if (key === 'weekly') {
+      form.setFieldsValue({ weekday: 1 });
+    } else if (key === 'monthly') {
+      form.setFieldsValue({ day_option: 'first' });
+    } else if (key === 'interval') {
+      form.setFieldsValue({ weekdays: [1, 2, 3, 4, 5] });
+    }
+  };
+
   const handleCreate = () => {
     setEditingTask(null);
     form.resetFields();
-    form.setFieldsValue({ schedule_type: 'daily', schedule_config: { weekdays: [1, 2, 3, 4, 5] } });
+    form.setFieldsValue({ schedule_type: 'daily' });
+    setTabDefaults('daily');
     setDrawerOpen(true);
+  };
+
+  const handleEdit = (task: ScheduledTask) => {
+    setEditingTask(task);
+    form.resetFields();
+    const config = task.schedule_config as any;
+    const base: any = {
+      task_name: task.task_name,
+      target_session_id: task.target_session_id,
+      task_description: task.task_description,
+      schedule_type: task.schedule_type,
+    };
+    if (task.schedule_type === 'once') {
+      form.setFieldsValue({ ...base, datetime: dayjs(config.datetime) });
+    } else if (task.schedule_type === 'daily') {
+      form.setFieldsValue({ ...base, time: dayjs(config.time, 'HH:mm'), weekdays: config.weekdays });
+    } else if (task.schedule_type === 'weekly') {
+      form.setFieldsValue({ ...base, weekday: config.weekday, time: dayjs(config.time, 'HH:mm') });
+    } else if (task.schedule_type === 'monthly') {
+      form.setFieldsValue({ ...base, day_option: config.day_option, time: dayjs(config.time, 'HH:mm') });
+    } else if (task.schedule_type === 'interval') {
+      form.setFieldsValue({ ...base, interval_hours: config.interval_hours, weekdays: config.weekdays });
+    }
+    setDrawerOpen(true);
+  };
+
+  const handleTabChange = (key: string) => {
+    const common = form.getFieldsValue(['task_name', 'target_session_id', 'task_description']);
+    form.resetFields();
+    form.setFieldsValue({ ...common, schedule_type: key });
+    setTabDefaults(key);
   };
 
   const handleSave = async () => {
@@ -113,6 +171,10 @@ const CronsPage: React.FC = () => {
         scheduleConfig = { datetime: values.datetime.toISOString() };
       } else if (scheduleType === 'daily') {
         scheduleConfig = { time: values.time.format('HH:mm'), weekdays: values.weekdays };
+      } else if (scheduleType === 'weekly') {
+        scheduleConfig = { weekday: values.weekday, time: values.time.format('HH:mm') };
+      } else if (scheduleType === 'monthly') {
+        scheduleConfig = { day_option: values.day_option, time: values.time.format('HH:mm') };
       } else if (scheduleType === 'interval') {
         scheduleConfig = { interval_hours: values.interval_hours, weekdays: values.weekdays };
       }
@@ -178,6 +240,22 @@ const CronsPage: React.FC = () => {
     }
   };
 
+  const actionButtons = (record: ScheduledTask) => (
+    <Space wrap size="small">
+      <Button size="small" onClick={() => handleEdit(record)}>编辑</Button>
+      {record.status === 'active' && (
+        <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>
+      )}
+      {record.status === 'paused' && (
+        <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>
+      )}
+      <Button size="small" onClick={() => handleTrigger(record.id)}>任务测试</Button>
+      <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
+        <Button size="small" danger>删除</Button>
+      </Popconfirm>
+    </Space>
+  );
+
   const columns = [
     { title: '任务名称', dataIndex: 'task_name', key: 'task_name', ellipsis: true },
     {
@@ -213,21 +291,8 @@ const CronsPage: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 280,
-      render: (_: unknown, record: ScheduledTask) => (
-        <Space wrap size="small">
-          {record.status === 'active' && (
-            <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>
-          )}
-          {record.status === 'paused' && (
-            <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>
-          )}
-          <Button size="small" onClick={() => handleTrigger(record.id)}>任务测试</Button>
-          <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
-            <Button size="small" danger>删除</Button>
-          </Popconfirm>
-        </Space>
-      ),
+      width: 320,
+      render: (_: unknown, record: ScheduledTask) => actionButtons(record),
     },
   ];
 
@@ -256,72 +321,29 @@ const CronsPage: React.FC = () => {
           renderItem={(record) => (
             <List.Item key={record.id} style={{ padding: 0, marginBottom: 12, border: 'none' }}>
               <Card size="small" style={{ width: '100%' }} styles={{ body: { padding: '12px 14px' } }}>
-                <div
-                  style={{
-                    fontWeight: 600,
-                    fontSize: 15,
-                    marginBottom: 10,
-                    wordBreak: 'break-word',
-                  }}
-                >
+                <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 10, wordBreak: 'break-word' }}>
                   {record.task_name}
                 </div>
                 <Descriptions
                   column={1}
                   size="small"
                   colon={false}
-                  labelStyle={{
-                    width: 88,
-                    paddingBottom: 4,
-                    verticalAlign: 'top',
-                    color: 'var(--ant-color-text-secondary, rgba(0,0,0,0.65))',
-                  }}
+                  labelStyle={{ width: 88, paddingBottom: 4, verticalAlign: 'top', color: 'var(--ant-color-text-secondary, rgba(0,0,0,0.65))' }}
                   contentStyle={{ paddingBottom: 4, wordBreak: 'break-word' }}
                 >
-                  <Descriptions.Item label="调度类型">
-                    {renderScheduleType(record.schedule_type)}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="来源">
-                    {renderSource(record.source)}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="下次执行">
-                    {record.next_run_at
-                      ? dayjs(record.next_run_at).format('YYYY-MM-DD HH:mm')
-                      : '-'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="状态">
-                    {renderTaskStatus(record.status)}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="上次结果">
-                    {renderLastRunStatus(record.last_run_status)}
-                  </Descriptions.Item>
+                  <Descriptions.Item label="调度类型">{renderScheduleType(record.schedule_type)}</Descriptions.Item>
+                  <Descriptions.Item label="来源">{renderSource(record.source)}</Descriptions.Item>
+                  <Descriptions.Item label="下次执行">{record.next_run_at ? dayjs(record.next_run_at).format('YYYY-MM-DD HH:mm') : '-'}</Descriptions.Item>
+                  <Descriptions.Item label="状态">{renderTaskStatus(record.status)}</Descriptions.Item>
+                  <Descriptions.Item label="上次结果">{renderLastRunStatus(record.last_run_status)}</Descriptions.Item>
                 </Descriptions>
-                <div style={{ marginTop: 12 }}>
-                  <Space wrap size="small">
-                    {record.status === 'active' && (
-                      <Button size="small" onClick={() => handlePause(record.id)}>暂停</Button>
-                    )}
-                    {record.status === 'paused' && (
-                      <Button size="small" onClick={() => handleResume(record.id)}>恢复</Button>
-                    )}
-                    <Button size="small" onClick={() => handleTrigger(record.id)}>任务测试</Button>
-                    <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
-                      <Button size="small" danger>删除</Button>
-                    </Popconfirm>
-                  </Space>
-                </div>
+                <div style={{ marginTop: 12 }}>{actionButtons(record)}</div>
               </Card>
             </List.Item>
           )}
         />
       ) : (
-        <Table
-          columns={columns}
-          dataSource={tasks}
-          loading={loading}
-          rowKey="id"
-          scroll={{ x: 1100 }}
-        />
+        <Table columns={columns} dataSource={tasks} loading={loading} rowKey="id" scroll={{ x: 1100 }} />
       )}
 
       <Drawer
@@ -347,51 +369,74 @@ const CronsPage: React.FC = () => {
           <Form.Item name="task_description" label="任务描述" rules={[{ required: true }]}>
             <Input.TextArea rows={8} placeholder="输入任务描述" />
           </Form.Item>
-          <Form.Item name="schedule_type" label="定时规则" rules={[{ required: true }]}>
-            <Radio.Group>
-              <Radio value="once">单次</Radio>
-              <Radio value="daily">每天</Radio>
-              <Radio value="interval">按间隔</Radio>
-            </Radio.Group>
+
+          <Form.Item name="schedule_type" hidden><Input /></Form.Item>
+          <Form.Item label="定时规则" required>
+            <Tabs
+              activeKey={scheduleType || 'daily'}
+              onChange={handleTabChange}
+              items={[
+                { key: 'once', label: '单次' },
+                { key: 'daily', label: '每天' },
+                { key: 'weekly', label: '每周' },
+                { key: 'monthly', label: '每月' },
+                { key: 'interval', label: '按间隔' },
+              ]}
+            />
           </Form.Item>
+
           {scheduleType === 'once' && (
-            <Form.Item name="datetime" label="执行时间" rules={[{ required: true }]}>
+            <Form.Item name="datetime" label="单次执行时间" rules={[{ required: true }]}>
               <DatePicker showTime format="YYYY-MM-DD HH:mm" style={{ width: '100%' }} />
             </Form.Item>
           )}
+
           {scheduleType === 'daily' && (
             <>
-              <Form.Item name="time" label="执行时间" rules={[{ required: true }]}>
+              <Form.Item name="time" label="每天执行时间" rules={[{ required: true }]}>
                 <TimePicker format="HH:mm" style={{ width: '100%' }} />
               </Form.Item>
-              <Form.Item name="weekdays" label="星期" rules={[{ required: true }]}>
-                <Checkbox.Group options={[
-                  { label: '周一', value: 1 },
-                  { label: '周二', value: 2 },
-                  { label: '周三', value: 3 },
-                  { label: '周四', value: 4 },
-                  { label: '周五', value: 5 },
-                  { label: '周六', value: 6 },
-                  { label: '周日', value: 7 },
-                ]} />
+              <Form.Item name="weekdays" label="工作日" rules={[{ required: true }]}>
+                <Checkbox.Group options={WEEKDAY_OPTIONS} />
               </Form.Item>
             </>
           )}
+
+          {scheduleType === 'weekly' && (
+            <>
+              <Form.Item name="weekday" label="执行日期" rules={[{ required: true }]}>
+                <Radio.Group>
+                  {WEEKDAY_OPTIONS.map(o => <Radio key={o.value} value={o.value}>{o.label}</Radio>)}
+                </Radio.Group>
+              </Form.Item>
+              <Form.Item name="time" label="执行时间" rules={[{ required: true }]}>
+                <TimePicker format="HH:mm" style={{ width: '100%' }} />
+              </Form.Item>
+            </>
+          )}
+
+          {scheduleType === 'monthly' && (
+            <>
+              <Form.Item name="day_option" label="执行日期" rules={[{ required: true }]}>
+                <Radio.Group>
+                  <Radio value="first">每月第一天</Radio>
+                  <Radio value="mid">每月15日</Radio>
+                  <Radio value="last">每月最后一天</Radio>
+                </Radio.Group>
+              </Form.Item>
+              <Form.Item name="time" label="执行时间" rules={[{ required: true }]}>
+                <TimePicker format="HH:mm" style={{ width: '100%' }} />
+              </Form.Item>
+            </>
+          )}
+
           {scheduleType === 'interval' && (
             <>
               <Form.Item name="interval_hours" label="间隔（小时）" rules={[{ required: true }]}>
-                <Input type="number" min={1} placeholder="输入小时数" />
+                <InputNumber min={1} placeholder="输入小时数" style={{ width: '100%' }} />
               </Form.Item>
-              <Form.Item name="weekdays" label="星期" rules={[{ required: true }]}>
-                <Checkbox.Group options={[
-                  { label: '周一', value: 1 },
-                  { label: '周二', value: 2 },
-                  { label: '周三', value: 3 },
-                  { label: '周四', value: 4 },
-                  { label: '周五', value: 5 },
-                  { label: '周六', value: 6 },
-                  { label: '周日', value: 7 },
-                ]} />
+              <Form.Item name="weekdays" label="工作日" rules={[{ required: true }]}>
+                <Checkbox.Group options={WEEKDAY_OPTIONS} />
               </Form.Item>
             </>
           )}

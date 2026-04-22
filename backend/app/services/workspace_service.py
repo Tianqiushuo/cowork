@@ -84,16 +84,29 @@ async def _sync_workspace_async(
             workspace_dir.mkdir(parents=True, exist_ok=True)
             (workspace_dir / "docs").mkdir(exist_ok=True)
 
-            # 2. 创建 CoPaw Agent（必须走 HTTP，CoPaw 需初始化内部状态）
-            agent_result = await copaw.create_agent(
-                name=f"{template_name} - {user_id}",
-                description=template_description or "",
-                workspace_dir=str(workspace_dir),
-            )
-            copaw_agent_id = agent_result["id"]
-            ws.copaw_agent_id = copaw_agent_id
-            ws.copaw_instance_url = worker.url
-            await db.flush()
+            # 2. 创建 CoPaw Agent（如果尚未创建）
+            existing_agent_id = ws.copaw_agent_id or ""
+            try:
+                uuid.UUID(existing_agent_id)
+                needs_create = True
+            except ValueError:
+                needs_create = not existing_agent_id
+
+            if needs_create:
+                agent_result = await copaw.create_agent(
+                    name=f"{template_name} - {user_id}",
+                    description=template_description or "",
+                    workspace_dir=str(workspace_dir),
+                )
+                copaw_agent_id = agent_result["id"]
+                ws.copaw_agent_id = copaw_agent_id
+                ws.copaw_instance_url = worker.url
+                await db.flush()
+            else:
+                copaw_agent_id = existing_agent_id
+                if not ws.copaw_instance_url:
+                    ws.copaw_instance_url = worker.url
+                    await db.flush()
 
             # 3. 获取模板配置
             config = {}
@@ -350,6 +363,21 @@ class WorkspaceService:
         existing_ws = ws_result.scalars().first()
 
         if existing_ws:
+            if existing_ws.sync_status != "synced" and background_task:
+                existing_ws.sync_status = "syncing"
+                await self.db.commit()
+                background_task(
+                    _sync_workspace_async,
+                    workspace_id=existing_ws.id,
+                    user_id=user_id,
+                    org_id=org_id,
+                    template_id=template_id,
+                    workspace_type="template_direct",
+                    template_name=template.name,
+                    template_description=template.description or "",
+                    instance_config=None,
+                    agent_router=self.router,
+                )
             return UseTemplateResponse(
                 workspace_id=existing_ws.id,
                 copaw_agent_id=existing_ws.copaw_agent_id,

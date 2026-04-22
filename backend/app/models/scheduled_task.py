@@ -11,7 +11,7 @@ class ScheduledTask(Base):
     target_session_id = Column(BigInteger, nullable=False)
     task_name = Column(String(200), nullable=False)
     task_description = Column(Text, nullable=False)
-    schedule_type = Column(Enum('once', 'daily', 'interval'), nullable=False)
+    schedule_type = Column(Enum('once', 'daily', 'interval', 'weekly', 'monthly'), nullable=False)
     schedule_config = Column(JSON, nullable=False)
     cron_expr = Column(String(100), nullable=False)
     next_run_at = Column(DateTime, nullable=True)

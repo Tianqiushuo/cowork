@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -218,6 +218,7 @@ async def _resolve_personal_workspace(
 async def wecom_im_auth(
     body: WecomUserResolveRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     x_service_secret: str = Header(..., alias="X-Service-Secret"),
     x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
     x_bot_id: Optional[str] = Header(None, alias="X-Bot-Id"),
@@ -269,6 +270,7 @@ async def wecom_im_auth(
                 user.id,
                 plaza_tpl.org_id,
                 plaza_tpl.id,
+                background_tasks.add_task,
             )
         except NotFoundException:
             return WecomImAuthResponse(

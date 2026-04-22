@@ -6,7 +6,7 @@ from app.database import get_db
 from app.deps import get_current_user, Principal
 from app.models import BusinessWorkspace, ScheduledTask, Session
 from app.core.exceptions import NotFoundException, BadRequestException
-from app.schemas.scheduled_task import ScheduledTaskCreate, ScheduledTaskUpdate, ScheduledTaskResponse, ScheduledTaskListItem
+from app.schemas.scheduled_task import ScheduledTaskCreate, ScheduledTaskUpdate, ScheduledTaskResponse
 from app.services.cron_service import generate_cron_expr, calculate_next_run, generate_trigger_token, sync_host_crontab
 from app.core.security import encrypt_aes
 
@@ -31,7 +31,7 @@ async def list_crons(workspace_id: int, principal: Principal = Depends(get_curre
         select(ScheduledTask).where(ScheduledTask.workspace_id == workspace_id, ScheduledTask.status != 'deleted')
     )
     tasks = result.scalars().all()
-    return [ScheduledTaskListItem.model_validate(t) for t in tasks]
+    return [ScheduledTaskResponse.model_validate(t) for t in tasks]
 
 
 @router.post("/workspaces/{workspace_id}/crons")

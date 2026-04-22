@@ -18,7 +18,20 @@ class IntervalScheduleConfig(BaseModel):
     weekdays: list[int]
 
 
-ScheduleConfig = Union[OnceScheduleConfig, DailyScheduleConfig, IntervalScheduleConfig]
+class WeeklyScheduleConfig(BaseModel):
+    weekday: int   # 1=周一 ... 7=周日
+    time: str      # "HH:mm"
+
+
+class MonthlyScheduleConfig(BaseModel):
+    day_option: str  # "first" | "last" | "mid"
+    time: str        # "HH:mm"
+
+
+ScheduleConfig = Union[
+    OnceScheduleConfig, DailyScheduleConfig, IntervalScheduleConfig,
+    WeeklyScheduleConfig, MonthlyScheduleConfig,
+]
 
 
 # Request schemas
@@ -26,7 +39,7 @@ class ScheduledTaskCreate(BaseModel):
     task_name: str = Field(..., max_length=200)
     task_description: str
     target_session_id: int
-    schedule_type: str = Field(..., pattern="^(once|daily|interval)$")
+    schedule_type: str = Field(..., pattern="^(once|daily|interval|weekly|monthly)$")
     schedule_config: dict
 
 
@@ -34,7 +47,7 @@ class ScheduledTaskUpdate(BaseModel):
     task_name: Optional[str] = Field(None, max_length=200)
     task_description: Optional[str] = None
     target_session_id: Optional[int] = None
-    schedule_type: Optional[str] = Field(None, pattern="^(once|daily|interval)$")
+    schedule_type: Optional[str] = Field(None, pattern="^(once|daily|interval|weekly|monthly)$")
     schedule_config: Optional[dict] = None
 
 
@@ -81,7 +94,7 @@ class InternalScheduledTaskCreate(BaseModel):
     task_description: str
     target_session_id: Optional[int] = None
     copaw_session_id: Optional[str] = None
-    schedule_type: str = Field(..., pattern="^(once|daily|interval)$")
+    schedule_type: str = Field(..., pattern="^(once|daily|interval|weekly|monthly)$")
     schedule_config: dict
     # 创建/更新任务时传入，加密入库；定时触发时解密并写入工作区 .dc_platform_authorization
     platform_authorization: Optional[str] = Field(

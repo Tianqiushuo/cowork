@@ -42,6 +42,24 @@ def generate_cron_expr(schedule_type: str, schedule_config: dict) -> str:
         weekday_str = ','.join(str(w) for w in weekdays)
         return f"0 */{interval_hours} * * {weekday_str}"
 
+    elif schedule_type == 'weekly':
+        time_str = schedule_config['time']
+        hour, minute = time_str.split(':')
+        weekday = schedule_config['weekday']  # 1-7 ISO
+        return f"{minute} {hour} * * {weekday}"
+
+    elif schedule_type == 'monthly':
+        time_str = schedule_config['time']
+        hour, minute = time_str.split(':')
+        day_option = schedule_config['day_option']
+        if day_option == 'first':
+            return f"{minute} {hour} 1 * *"
+        elif day_option == 'mid':
+            return f"{minute} {hour} 15 * *"
+        elif day_option == 'last':
+            return f"{minute} {hour} 28-31 * *"
+        raise ValueError(f"Unknown day_option: {day_option}")
+
     raise ValueError(f"Unknown schedule_type: {schedule_type}")
 
 
@@ -83,6 +101,41 @@ def calculate_next_run(schedule_type: str, schedule_config: dict) -> Optional[da
                 return candidate
         return None
 
+    elif schedule_type == 'weekly':
+        time_str = schedule_config['time']
+        hour, minute = map(int, time_str.split(':'))
+        target_weekday = schedule_config['weekday']
+        for i in range(8):
+            candidate = now + timedelta(days=i)
+            if candidate.isoweekday() == target_weekday:
+                next_dt = candidate.replace(
+                    hour=hour, minute=minute, second=0, microsecond=0,
+                )
+                if next_dt > now:
+                    return next_dt
+        return None
+
+    elif schedule_type == 'monthly':
+        import calendar
+        time_str = schedule_config['time']
+        hour, minute = map(int, time_str.split(':'))
+        day_option = schedule_config['day_option']
+        for month_offset in range(2):
+            year = now.year + (now.month + month_offset - 1) // 12
+            month = (now.month + month_offset - 1) % 12 + 1
+            if day_option == 'first':
+                day = 1
+            elif day_option == 'mid':
+                day = 15
+            elif day_option == 'last':
+                day = calendar.monthrange(year, month)[1]
+            else:
+                return None
+            candidate = datetime(year, month, day, hour, minute)
+            if candidate > now:
+                return candidate
+        return None
+
     return None
 
 
@@ -100,7 +153,17 @@ async def sync_host_crontab(db: AsyncSession, backend_port: int = 8001):
         for task in tasks:
             lines.append(f"# Task: {task.task_name} (ID: {task.id})")
             curl_cmd = f"curl -s -X POST http://127.0.0.1:{backend_port}/api/v1/internal/cron/trigger/{task.id} -H \"X-Trigger-Token: {task.trigger_token}\" > /dev/null 2>&1"
-            lines.append(f"{task.cron_expr} {curl_cmd}")
+            is_monthly_last = (
+                task.schedule_type == 'monthly'
+                and isinstance(task.schedule_config, dict)
+                and task.schedule_config.get('day_option') == 'last'
+            )
+            if is_monthly_last:
+                lines.append(
+                    f'{task.cron_expr} [ "$(date -d tomorrow +\\%d)" = "01" ] && {curl_cmd}'
+                )
+            else:
+                lines.append(f"{task.cron_expr} {curl_cmd}")
 
         crontab_content = "\n".join(lines)
 
