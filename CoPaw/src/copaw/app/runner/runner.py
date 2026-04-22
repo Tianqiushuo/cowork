@@ -85,8 +85,6 @@ class AgentRunner(Runner):
         self.memory_manager: BaseMemoryManager | None = None
         self._task_tracker = task_tracker  # Task tracker for background tasks
         self._sandbox = None  # Per-workspace sandbox (lazy, on first query)
-        self._sandbox_last_activity = 0.0  # Last query timestamp
-        self._sandbox_in_use = False  # True while query_handler is running
         self._cached_agent = None  # Reusable CoPawAgent instance
         self._cached_agent_lock = asyncio.Lock()  # asyncio.Lock for cached agent
         self._last_mcp_version: int = 0  # MCP config version at last registration
@@ -119,6 +117,10 @@ class AgentRunner(Runner):
 
     # ---- Sandbox lifecycle ------------------------------------------------
 
+    async def stop(self) -> None:
+        """Clean up runner resources on agent shutdown."""
+        self._destroy_sandbox()
+
     def _init_sandbox(self) -> None:
         """Create and start a per-workspace sandbox container.
 
@@ -145,122 +147,17 @@ class AgentRunner(Runner):
                 )
                 sandbox.__enter__()
                 self._sandbox = sandbox
-                self._sandbox_last_activity = time.time()
                 logger.info(
                     "Sandbox ready for agent %s (container: %s)",
                     self.agent_id,
                     sandbox.sandbox_id,
                 )
-                # Start background TTL monitor
-                threading.Thread(
-                    target=self._sandbox_ttl_monitor,
-                    daemon=True,
-                    name=f"sandbox-ttl-{self.agent_id}",
-                ).start()
             except Exception as exc:  # pylint: disable=broad-except
                 logger.error(
                     "Failed to start sandbox for agent %s: %s",
                     self.agent_id,
                     exc,
                 )
-
-    def _sandbox_ttl_monitor(self) -> None:
-        """Background thread: destroy sandbox when idle > TTL.
-
-        Also removes the agent from MultiAgentManager + config.json
-        after sandbox destruction, so the worker slot is freed.
-        After deletion, notifies the backend to clean up Redis state.
-        """
-        import os as _os
-
-        ttl = int(_os.getenv("COPAW_SANDBOX_TTL", "3000"))
-        check_interval = max(ttl // 4, 15)
-
-        while self._sandbox is not None:
-            time.sleep(check_interval)
-
-            # Renew while a query is running (TTL/2 cadence is guaranteed
-            # because check_interval <= TTL/4).
-            if self._sandbox_in_use:
-                self._sandbox_last_activity = time.time()
-                continue
-
-            # Detect externally killed container (OOM, docker kill, manual).
-            # Trigger cleanup immediately regardless of idle time.
-            if not self._is_container_alive():
-                logger.warning(
-                    "Sandbox container dead for agent %s, "
-                    "triggering TTL cleanup (externally killed).",
-                    self.agent_id,
-                )
-                self._destroy_sandbox()
-                self._cleanup_agent_on_ttl_expire()
-                break
-
-            idle = time.time() - self._sandbox_last_activity
-            if idle >= ttl:
-                logger.info(
-                    "Sandbox TTL expired for agent %s (idle %.0fs), "
-                    "destroying container.",
-                    self.agent_id,
-                    idle,
-                )
-                self._destroy_sandbox()
-                self._cleanup_agent_on_ttl_expire()
-                break
-
-    def _cleanup_agent_on_ttl_expire(self) -> None:
-        """Remove agent from MultiAgentManager + config.json after sandbox TTL.
-
-        Called from a threading.Thread (sync context), so we use urllib
-        to call the local CoPaw DELETE /agents/{agent_id} endpoint,
-        then notify the backend to clean up Redis state.
-        """
-        import os as _os
-        import urllib.request as _ur
-
-        agent_id = self.agent_id
-        if agent_id == "default":
-            logger.info("Skipping TTL cleanup for default agent")
-            return
-
-        # Step 1: Delete agent from CoPaw worker (MultiAgentManager + config.json)
-        port = _os.getenv("COPAW_PORT", "8088")
-        url = f"http://127.0.0.1:{port}/api/agents/{agent_id}"
-        try:
-            req = _ur.Request(url, method="DELETE")
-            resp = _ur.urlopen(req, timeout=30)
-            resp.read()
-            logger.info(
-                "Agent %s removed from worker via TTL cleanup",
-                agent_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed to delete agent %s via local API (TTL cleanup): %s",
-                agent_id,
-                exc,
-            )
-            # CoPaw may have crashed; still clean up Redis mapping
-
-        # Step 2: Always notify backend to clean up Redis (best-effort).
-        # Even if CoPaw DELETE failed, Redis slot must be released.
-        backend_port = _os.getenv("BACKEND_PORT", "8001")
-        notify_url = f"http://127.0.0.1:{backend_port}/api/v1/internal/copaw-agent-ttl-cleanup/{agent_id}"
-        try:
-            req = _ur.Request(notify_url, method="POST")
-            resp = _ur.urlopen(req, timeout=10)
-            resp.read()
-            logger.info(
-                "Backend notified for agent %s TTL cleanup",
-                agent_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed to notify backend for agent %s TTL cleanup: %s",
-                agent_id,
-                exc,
-            )
 
     def _destroy_sandbox(self) -> None:
         """Stop and release the sandbox container."""
@@ -769,8 +666,6 @@ class AgentRunner(Runner):
         _t = time.monotonic()
         await self._ensure_sandbox()
         _mark("sandbox")
-        self._sandbox_in_use = True
-        self._sandbox_last_activity = time.time()
 
         # Set sandbox in context so shell tools can use it.
         from ...config.context import set_current_sandbox, set_current_workspace_dir
@@ -1007,10 +902,6 @@ class AgentRunner(Runner):
                 ) + e.args[1:]
             raise
         finally:
-            # Release sandbox in-use flag and refresh TTL.
-            self._sandbox_in_use = False
-            self._sandbox_last_activity = time.time()
-
             if agent is not None and session_state_loaded:
                 await self.session.save_session_state(
                     session_id=session_id,

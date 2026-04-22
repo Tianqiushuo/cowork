@@ -119,7 +119,10 @@ async def submit_review(
 
     # 4. 构建 skill_snapshots
     skill_result = await db.execute(
-        select(InstanceSkillBinding).where(InstanceSkillBinding.workspace_id == data.workspace_id)
+        select(InstanceSkillBinding).where(
+            InstanceSkillBinding.workspace_id == data.workspace_id,
+            InstanceSkillBinding.status == "active",
+        )
     )
     skill_snapshots = [
         {
@@ -132,7 +135,10 @@ async def submit_review(
 
     # 5. 构建 mcp_snapshots
     mcp_result = await db.execute(
-        select(InstanceMcpBinding).where(InstanceMcpBinding.workspace_id == data.workspace_id)
+        select(InstanceMcpBinding).where(
+            InstanceMcpBinding.workspace_id == data.workspace_id,
+            InstanceMcpBinding.status == "active",
+        )
     )
     mcp_snapshots = [
         {

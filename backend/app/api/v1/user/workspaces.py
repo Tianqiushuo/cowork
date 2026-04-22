@@ -148,12 +148,16 @@ async def delete_workspace(
     if not workspace:
         raise NotFoundException("工作区不存在")
 
-    # 1. 删除 CoPaw Agent（忽略失败，可能已不存在）
+    # 1. 删除 CoPaw Agent + 释放 Redis slot
     if workspace.copaw_agent_id:
+        router_svc = request.app.state.agent_router
         try:
-            router_svc = request.app.state.agent_router
             worker = await router_svc.route(workspace.copaw_agent_id, workspace.copaw_instance_url)
             await worker.client.delete_agent(workspace.copaw_agent_id)
+        except Exception:
+            pass
+        try:
+            await router_svc._deallocate_agent(workspace.copaw_agent_id)
         except Exception:
             pass
 

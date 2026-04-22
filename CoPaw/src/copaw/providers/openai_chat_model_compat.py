@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, AsyncGenerator, Type
+
+logger = logging.getLogger(__name__)
 
 from agentscope.model import OpenAIChatModel
 from agentscope.model._model_response import ChatResponse
@@ -96,6 +99,8 @@ def _ensure_delta_reasoning(delta: Any) -> Any:
             rc = model_extra.get("reasoning")
         if isinstance(rc, str):
             return _clone_with_overrides(delta, reasoning_content=rc)
+    # DEBUG: log raw delta fields to diagnose missing reasoning_content
+    logger.warning("[DEBUG_REASONING] delta fields=%s model_extra=%s", list(vars(delta).keys()) if hasattr(delta, "__dict__") else str(delta), model_extra)
     return delta
 
 
@@ -295,6 +300,12 @@ class OpenAIChatModelCompat(OpenAIChatModel):
             response=sanitized_response,
             structured_model=structured_model,
         ):
+            # Temporary diagnostic log — remove after debugging kimi-k2.6 thinking
+            _block_types = [b.get("type") for b in parsed.content]
+            if "thinking" in _block_types or any(b.get("thinking") for b in parsed.content):
+                logger.warning("[DEBUG_THINKING] thinking block found: %s", _block_types)
+            else:
+                logger.warning("[DEBUG_THINKING] no thinking block, content types: %s", _block_types)
             # Attach extra_content (Gemini thought_signature) to tool_use
             # blocks.
             if sanitized_response.extra_contents:

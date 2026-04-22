@@ -52,6 +52,9 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
         return pathParts.length === currentParts.length + 1 &&
                relativePath.startsWith(currentPath + '/');
       });
+      filtered.sort((a: any, b: any) =>
+        new Date(b.created_time).getTime() - new Date(a.created_time).getTime()
+      );
       setFiles(filtered);
     } catch (error) {
       message.error('加载文件列表失败');

@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # CoPaw Pool (multi-worker architecture)
     COPAW_POOL_SIZE: int = 5
     COPAW_MAX_AGENTS_PER_WORKER: int = 10
-    COPAW_WORKER_IDLE_TIMEOUT: int = 1800
+    COPAW_WORKER_IDLE_TIMEOUT: int = 900
     COPAW_BASE_PORT: int = 8088
     COPAW_LLM_MAX_CONCURRENT_PER_WORKER: int = 3
 

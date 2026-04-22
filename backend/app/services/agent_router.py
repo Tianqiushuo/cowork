@@ -212,7 +212,7 @@ class AgentRouter:
         # 从 settings 读取配置（pydantic-settings 解析 .env 文件）
         self.pool_size = int(getattr(settings, "COPAW_POOL_SIZE", 5))
         AgentRouter.max_agents_per_worker = int(getattr(settings, "COPAW_MAX_AGENTS_PER_WORKER", 10))
-        self.idle_timeout = int(getattr(settings, "COPAW_WORKER_IDLE_TIMEOUT", 1800))
+        self.idle_timeout = int(getattr(settings, "COPAW_WORKER_IDLE_TIMEOUT", 900))
         self.base_port = int(getattr(settings, "COPAW_BASE_PORT", 8088))
         self.health_interval = 30
         self.max_failures = 3
@@ -342,6 +342,7 @@ class AgentRouter:
         此处只写入 agent_map 映射。
         """
         await self.redis.hset("copaw:pool:agent_map", agent_id, worker_url)
+        await self._record_agent_activity(agent_id)
 
         info_raw = await self.redis.hget("copaw:pool:workers", worker_url)
         if info_raw:
@@ -1003,6 +1004,86 @@ class AgentRouter:
             # 兜底：清理 Redis 中多余的空 worker
             await self._cleanup_excess_empty_workers()
 
+            # 回收空闲 agent（统一 TTL：agent + sandbox 一起清理）
+            await self._reap_idle_agents()
+
+    async def _reap_idle_agents(self):
+        """回收空闲超过 idle_timeout 的 agent（含 sandbox）。
+
+        统一 TTL 机制：backend leader 扫描 agent_activity，
+        对超时 agent 调用 CoPaw DELETE（触发 workspace.stop → runner.stop
+        → _destroy_sandbox），然后释放 Redis slot。
+        """
+        try:
+            activity_data = await self.redis.hgetall(
+                "copaw:pool:agent_activity"
+            )
+        except Exception as e:
+            logger.warning(f"_reap_idle_agents: failed to read activity: {e}")
+            return
+
+        if not activity_data:
+            return
+
+        now = int(time.time())
+        reaped = 0
+        errors = 0
+
+        for agent_id_raw, ts_raw in activity_data.items():
+            agent_id = (
+                agent_id_raw.decode()
+                if isinstance(agent_id_raw, bytes)
+                else agent_id_raw
+            )
+            if agent_id == "default":
+                continue
+
+            try:
+                last_ts = int(ts_raw)
+            except (ValueError, TypeError):
+                continue
+
+            idle = now - last_ts
+            if idle < self.idle_timeout:
+                continue
+
+            try:
+                worker_url_raw = await self.redis.hget(
+                    "copaw:pool:agent_map", agent_id
+                )
+                if worker_url_raw:
+                    worker_url = (
+                        worker_url_raw.decode()
+                        if isinstance(worker_url_raw, bytes)
+                        else worker_url_raw
+                    )
+                    worker = await self._ensure_worker_local(worker_url)
+                    if worker and worker.status == "healthy":
+                        try:
+                            await worker.client._request(
+                                "DELETE", f"/api/agents/{agent_id}"
+                            )
+                        except Exception:
+                            pass
+
+                old_url = await self._deallocate_agent(agent_id)
+                reaped += 1
+                logger.info(
+                    f"Reaped idle agent {agent_id} "
+                    f"(idle {idle}s, from {old_url or 'orphan'})"
+                )
+            except Exception as e:
+                errors += 1
+                logger.warning(
+                    f"_reap_idle_agents: failed for {agent_id}: {e}"
+                )
+
+        if reaped or errors:
+            logger.info(
+                f"_reap_idle_agents: scanned={len(activity_data)}, "
+                f"reaped={reaped}, errors={errors}"
+            )
+
     async def _cleanup_excess_empty_workers(self):
         """兜底清理：Redis 中空 worker 数 > pool_size 时销毁多余的（优先高 index）。"""
         try:
@@ -1027,6 +1108,55 @@ class AgentRouter:
                 await self._destroy_worker(url)
         except Exception as e:
             logger.warning(f"_cleanup_excess_empty_workers failed: {e}")
+
+    async def _reconcile_worker_agent_count(self, worker_url: str):
+        """Failover 后对账：将 Redis agent_count 重置为 worker 上的实际值。"""
+        worker = self.workers.get(worker_url)
+        if not worker:
+            return
+
+        actual_ids = set()
+        try:
+            resp = await worker.client._request("GET", "/api/agents")
+            for a in resp.get("agents", []):
+                aid = a.get("id")
+                if aid and aid not in ("default",):
+                    actual_ids.add(aid)
+        except Exception as e:
+            logger.warning(
+                f"Reconcile: failed to query agents on {worker_url}: {e}"
+            )
+            actual_ids = set()
+
+        all_mappings = await self.redis.hgetall("copaw:pool:agent_map")
+        stale_ids = []
+        for aid_b, url_b in all_mappings.items():
+            aid = aid_b.decode() if isinstance(aid_b, bytes) else aid_b
+            url = url_b.decode() if isinstance(url_b, bytes) else url_b
+            if url == worker_url and aid not in actual_ids:
+                stale_ids.append(aid)
+
+        for aid in stale_ids:
+            await self.redis.hdel("copaw:pool:agent_map", aid)
+            await self.redis.hdel("copaw:pool:agent_activity", aid)
+            logger.info(
+                f"Reconcile: removed stale mapping {aid} -> {worker_url}"
+            )
+
+        info_raw = await self.redis.hget("copaw:pool:workers", worker_url)
+        if info_raw:
+            info = json.loads(info_raw)
+            old_count = info.get("agent_count", 0)
+            new_count = len(actual_ids)
+            if old_count != new_count:
+                info["agent_count"] = new_count
+                await self.redis.hset(
+                    "copaw:pool:workers", worker_url, json.dumps(info),
+                )
+                logger.info(
+                    f"Reconcile: {worker_url} agent_count "
+                    f"{old_count} -> {new_count}"
+                )
 
     async def _failover_worker(self, dead_url: str):
         """Worker 不健康时，尝试在原端口重启。"""
@@ -1072,6 +1202,7 @@ class AgentRouter:
             async with self._async_lock:
                 self.workers[dead_url] = new_worker
             await self._sync_worker_status_to_redis(new_worker)
+            await self._reconcile_worker_agent_count(dead_url)
             logger.info(f"Worker {dead_url} restarted successfully")
         except Exception as e:
             logger.critical(

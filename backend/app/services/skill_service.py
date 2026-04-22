@@ -12,6 +12,27 @@ from app.core.exceptions import NotFoundException
 from app.config import settings
 
 
+def _validate_skill_zip(zf: zipfile.ZipFile) -> str:
+    """校验 skill zip 结构，返回顶层目录名。"""
+    top_entries = set()
+    for name in zf.namelist():
+        part = name.split("/")[0]
+        if part:
+            top_entries.add(part)
+    if len(top_entries) != 1:
+        raise ValueError(
+            "skill ZIP 包结构不合规：解压后必须有且仅有一个顶层目录，"
+            "请将所有文件放在一个以 skill 名称命名的文件夹中再打包"
+        )
+    top_dir = top_entries.pop()
+    skill_md_path = f"{top_dir}/SKILL.md"
+    if skill_md_path not in zf.namelist():
+        raise ValueError(
+            f"skill ZIP 包结构不合规：顶层目录 '{top_dir}' 下未找到 SKILL.md 文件"
+        )
+    return top_dir
+
+
 class SkillService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -121,11 +142,16 @@ class SkillService:
 
         new_version = skill.current_version + 1
 
+        # 校验 ZIP 包结构
+        content = await file.read()
+        import io
+        with zipfile.ZipFile(io.BytesIO(content), 'r') as zf:
+            _validate_skill_zip(zf)
+
         # 保存文件
         skill_dir = os.path.join(settings.STORAGE_ROOT, 'skills', str(skill_id))
         os.makedirs(skill_dir, exist_ok=True)
         package_path = os.path.join(skill_dir, f'v{new_version}.zip')
-        content = await file.read()
         with open(package_path, 'wb') as f:
             f.write(content)
 
@@ -162,8 +188,10 @@ class SkillService:
             f.write(content)
 
         try:
-            # 解压并读取 SKILL.md
+            # 校验 ZIP 包结构 + 解析 SKILL.md
             with zipfile.ZipFile(temp_zip, 'r') as zf:
+                _validate_skill_zip(zf)
+
                 skill_md = None
                 for name in zf.namelist():
                     if name.endswith('SKILL.md') or name.endswith('skill.md'):
