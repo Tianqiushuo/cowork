@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 import uuid
 import logging
@@ -132,7 +133,10 @@ class ChatService:
                 if s.channel_enabled != wecom_enabled:
                     s.channel_enabled = wecom_enabled
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
 
         result = await self.db.execute(
             select(Session).where(

@@ -151,19 +151,51 @@ async def dashboard_overview(
         else:
             online_user_list = []
 
-    # --- 用户 → 工作区分布 ---
-    ws_dist_result = await db.execute(
-        select(BusinessWorkspace.user_id, User.user_code, User.name, func.count())
-        .join(User, BusinessWorkspace.user_id == User.id)
+    # --- 用户 → 工作区分布 + 会话数 ---
+    ws_subq = (
+        select(
+            BusinessWorkspace.user_id,
+            func.count(BusinessWorkspace.id).label("ws_count"),
+        )
         .where(
             BusinessWorkspace.org_id == org_id,
             BusinessWorkspace.status == 'active',
         )
-        .group_by(BusinessWorkspace.user_id, User.user_code, User.name)
+        .group_by(BusinessWorkspace.user_id)
+        .subquery()
+    )
+    sess_subq = (
+        select(
+            BusinessWorkspace.user_id,
+            func.count(Session.id).label("sess_count"),
+        )
+        .join(Session, Session.workspace_id == BusinessWorkspace.id)
+        .where(BusinessWorkspace.org_id == org_id)
+        .group_by(BusinessWorkspace.user_id)
+        .subquery()
+    )
+    ws_dist_result = await db.execute(
+        select(
+            User.id,
+            User.user_code,
+            User.name,
+            func.coalesce(ws_subq.c.ws_count, 0),
+            func.coalesce(sess_subq.c.sess_count, 0),
+        )
+        .join(ws_subq, ws_subq.c.user_id == User.id)
+        .outerjoin(sess_subq, sess_subq.c.user_id == User.id)
+        .where(User.org_id == org_id)
+        .order_by(func.coalesce(sess_subq.c.sess_count, 0).desc())
     )
     user_workspace_list = [
-        {"user_id": uid, "user_code": ucode, "name": uname, "count": cnt}
-        for uid, ucode, uname, cnt in ws_dist_result.all()
+        {
+            "user_id": uid,
+            "user_code": ucode,
+            "name": uname,
+            "count": ws_cnt,
+            "session_count": sess_cnt,
+        }
+        for uid, ucode, uname, ws_cnt, sess_cnt in ws_dist_result.all()
     ]
 
     # --- 按渠道统计会话 ---

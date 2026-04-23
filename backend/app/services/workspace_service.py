@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 from app.models import (
     BusinessWorkspace,
@@ -400,6 +401,41 @@ class WorkspaceService:
         await self.db.commit()
         await self.db.refresh(workspace)
 
+        # 并发防重：提交后检查是否有更早创建的同类 workspace
+        dup_result = await self.db.execute(
+            select(BusinessWorkspace).where(
+                BusinessWorkspace.user_id == user_id,
+                BusinessWorkspace.source_template_id == template_id,
+                BusinessWorkspace.type == "template_direct",
+                BusinessWorkspace.status == "active",
+            ).order_by(BusinessWorkspace.id)
+        )
+        duplicates = list(dup_result.scalars().all())
+        if len(duplicates) > 1 and duplicates[0].id != workspace.id:
+            await self.db.delete(workspace)
+            await self.db.commit()
+            existing_ws = duplicates[0]
+            if existing_ws.sync_status != "synced" and background_task:
+                existing_ws.sync_status = "syncing"
+                await self.db.commit()
+                background_task(
+                    _sync_workspace_async,
+                    workspace_id=existing_ws.id,
+                    user_id=user_id,
+                    org_id=org_id,
+                    template_id=template_id,
+                    workspace_type="template_direct",
+                    template_name=template.name,
+                    template_description=template.description or "",
+                    instance_config=None,
+                    agent_router=self.router,
+                )
+            return UseTemplateResponse(
+                workspace_id=existing_ws.id,
+                copaw_agent_id=existing_ws.copaw_agent_id,
+                is_new=False,
+            )
+
         ws_id = workspace.id
 
         # 4. 启动后台同步
@@ -483,6 +519,25 @@ class WorkspaceService:
         self.db.add(workspace)
         await self.db.commit()
         await self.db.refresh(workspace)
+
+        # 并发防重：提交后检查是否有更早创建的同类 workspace
+        dup_result = await self.db.execute(
+            select(BusinessWorkspace).where(
+                BusinessWorkspace.user_id == user_id,
+                BusinessWorkspace.source_template_id == template_id,
+                BusinessWorkspace.type == "personal_instance",
+                BusinessWorkspace.status == "active",
+            ).order_by(BusinessWorkspace.id)
+        )
+        duplicates = list(dup_result.scalars().all())
+        if len(duplicates) > 1 and duplicates[0].id != workspace.id:
+            await self.db.delete(workspace)
+            await self.db.commit()
+            return UseTemplateResponse(
+                workspace_id=duplicates[0].id,
+                copaw_agent_id=duplicates[0].copaw_agent_id,
+                is_new=False,
+            )
 
         ws_id = workspace.id
 

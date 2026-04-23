@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 from app.database import get_db
 from app.deps import get_current_user, Principal
@@ -93,6 +94,17 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
 
         await worker.client.create_mcp(ws.copaw_agent_id, mcp.name, client_config)
 
+    # 防重：已安装则幂等返回
+    existing = await db.execute(
+        select(InstanceMcpBinding).where(
+            InstanceMcpBinding.workspace_id == workspace_id,
+            InstanceMcpBinding.mcp_id == mcp_id,
+            InstanceMcpBinding.status == 'active',
+        )
+    )
+    if existing.scalar_one_or_none():
+        return {"message": "安装成功"}
+
     binding = InstanceMcpBinding(
         workspace_id=workspace_id, mcp_id=mcp_id,
         relation_type='user_installed', config_snapshot=mcp.config,
@@ -101,6 +113,21 @@ async def install_mcp(workspace_id: int, body: dict, request: Request,
     )
     db.add(binding)
     await db.commit()
+
+    # 并发防重：保留最早的 binding，删除后创建的
+    dup_result = await db.execute(
+        select(InstanceMcpBinding).where(
+            InstanceMcpBinding.workspace_id == workspace_id,
+            InstanceMcpBinding.mcp_id == mcp_id,
+            InstanceMcpBinding.status == 'active',
+        ).order_by(InstanceMcpBinding.id)
+    )
+    duplicates = list(dup_result.scalars().all())
+    if len(duplicates) > 1:
+        for dup in duplicates[1:]:
+            dup.status = 'deleted'
+        await db.commit()
+
     # 清除缓存 agent，确保下次查询使用新 MCP
     await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}

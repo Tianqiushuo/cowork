@@ -21,7 +21,7 @@ export interface DashboardOverview {
     consecutive_failures: number;
   }[];
   worker_agent_details: Record<string, { id: string; name: string }[]>;
-  user_workspace_list: { user_id: number; user_code: string | null; name: string; count: number }[];
+  user_workspace_list: { user_id: number; user_code: string | null; name: string; count: number; session_count: number }[];
   session_by_channel: Record<string, number>;
 }
 

@@ -574,6 +574,54 @@ See workspace/skills/{name}/SKILL.md"""
                     exc_info=True,
                 )
 
+        self._normalize_mcp_tool_schemas()
+
+    def _normalize_mcp_tool_schemas(self) -> None:
+        """Flatten ``anyOf`` in MCP tool schemas for strict LLM APIs.
+
+        Some MCP servers (e.g. WeCom Docs) emit Pydantic-v2-style
+        ``Optional[T]`` as ``{"anyOf": [{"type": "T"}, {"type": "null"}]}``
+        without a top-level ``type``.  Strict APIs like Moonshot reject
+        this.  We flatten it to ``{"type": "T"}`` (or first concrete type)
+        which is semantically equivalent for LLM function calling.
+        """
+        for tool in self.toolkit.tools.values():
+            if tool.source != "function" or tool.mcp_name is None:
+                continue
+            params = tool.json_schema.get("function", {}).get(
+                "parameters", {},
+            )
+            props = params.get("properties")
+            if not isinstance(props, dict):
+                continue
+            changed = False
+            for prop in props.values():
+                if not isinstance(prop, dict):
+                    continue
+                if "type" in prop:
+                    continue
+                if "anyOf" not in prop:
+                    continue
+                any_of = prop["anyOf"]
+                concrete = [
+                    branch for branch in any_of
+                    if isinstance(branch, dict)
+                    and branch.get("type") != "null"
+                ]
+                if concrete:
+                    chosen = concrete[0]
+                    inferred_type = chosen.get("type", "string")
+                    prop["type"] = inferred_type
+                    if "description" not in prop and "description" in chosen:
+                        prop["description"] = chosen["description"]
+                    del prop["anyOf"]
+                    changed = True
+            if changed:
+                logger.debug(
+                    "Normalized anyOf in MCP tool schema: %s",
+                    tool.json_schema["function"].get("name"),
+                )
+
     async def _recover_mcp_client(self, client: Any) -> Any | None:
         """Recover MCP client from broken session and return healthy client."""
         if await self._reconnect_mcp_client(client):

@@ -134,15 +134,14 @@ export default function DashboardPage() {
       <Card title={`活跃用户（24h 内登录）`} extra={<Tag>{data?.recent_user_count ?? 0}</Tag>} style={{ marginBottom: 16 }}>
         {(data?.recent_users && data.recent_users.length > 0)
           ? (
-            <List
-              size="small"
-              dataSource={data.recent_users}
-              renderItem={u => (
-                <List.Item>
-                  <Tag color="cyan">{u.user_code ?? '-'}</Tag> {u.name}
-                </List.Item>
-              )}
-            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {data.recent_users.map(u => (
+                <div key={u.user_code} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Tag color="cyan" style={{ margin: 0 }}>{u.user_code ?? '-'}</Tag>
+                  <span>{u.name}</span>
+                </div>
+              ))}
+            </div>
           )
           : <Empty description="暂无活跃用户" image={Empty.PRESENTED_IMAGE_SIMPLE} />
         }
@@ -203,12 +202,14 @@ export default function DashboardPage() {
         <Card title="用户工作区分布">
           <List
             size="small"
-            dataSource={
-              [...data.user_workspace_list].sort((a, b) => b.count - a.count)
-            }
+            dataSource={data.user_workspace_list}
             renderItem={item => (
               <List.Item>
-                <Tag color="purple">{item.user_code ?? '-'}</Tag> {item.name} — {item.count} 个工作区
+                <Tag color="purple">{item.user_code ?? '-'}</Tag>
+                {item.name}
+                <span style={{ marginLeft: 8, color: '#888' }}>
+                  — {item.count} 个工作区 / {item.session_count} 个会话
+                </span>
               </List.Item>
             )}
           />

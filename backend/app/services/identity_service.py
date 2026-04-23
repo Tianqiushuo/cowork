@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from app.models import User, Organization
 from app.services.hrm_sys_user_service import HrmSysUserService
 from app.schemas.auth import TokenResponse, UserInfoResponse
@@ -187,8 +188,19 @@ class IdentityService:
             last_login_at=now,
         )
         self.db.add(user)
-        await self.db.commit()
-        await self.db.refresh(user)
+        try:
+            await self.db.commit()
+            await self.db.refresh(user)
+        except IntegrityError:
+            await self.db.rollback()
+            result = await self.db.execute(
+                select(User).where(User.user_code == sub_str)
+            )
+            user = result.scalar_one_or_none()
+            if not user:
+                raise BadRequestException("用户创建失败，请重试")
+            user.last_login_at = now
+            await self.db.commit()
         return self._issue_tokens(user)
 
     async def _idt_hrm_name_email(self, sub_str: str) -> tuple[str | None, str | None, str | None]:

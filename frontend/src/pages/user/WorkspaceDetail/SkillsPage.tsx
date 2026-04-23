@@ -23,6 +23,7 @@ export default function SkillsPage() {
   const [changelog, setChangelog] = useState<Array<{ version: number; changelog: string; published_at: string }>>([]);
   const [uploading, setUploading] = useState(false);
   const [uninstallingId, setUninstallingId] = useState<number | null>(null);
+  const [installingId, setInstallingId] = useState<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -51,6 +52,8 @@ export default function SkillsPage() {
   };
 
   const handleInstall = async (skillId: number) => {
+    if (installingId !== null) return;
+    setInstallingId(skillId);
     try {
       await workspaceSkillsApi.install(wid, skillId);
       message.success('安装成功');
@@ -59,6 +62,8 @@ export default function SkillsPage() {
       setMarket((prev) => prev.map((m) => (m.skill_id === skillId ? { ...m, installed: true } : m)));
     } catch {
       message.error('安装失败');
+    } finally {
+      setInstallingId(null);
     }
   };
 
@@ -227,7 +232,13 @@ export default function SkillsPage() {
                       已安装
                     </Button>
                   ) : (
-                    <Button size="small" type="primary" onClick={() => handleInstall(item.skill_id)}>
+                    <Button
+                      size="small"
+                      type="primary"
+                      loading={installingId === item.skill_id}
+                      disabled={installingId !== null}
+                      onClick={() => handleInstall(item.skill_id)}
+                    >
                       安装
                     </Button>
                   )

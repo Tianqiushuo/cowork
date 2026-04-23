@@ -427,10 +427,16 @@ class AgentRouter:
         # Per-workspace lock: 防止并发请求将同一 workspace 路由到不同 worker
         lock_key = f"copaw:pool:route_lock:ws-{workspace_id}"
         lock_owner = f"{self._worker_id}:{workspace_id}:{time.time()}"
-        acquired = await self.redis.set(lock_key, lock_owner, nx=True, ex=10)
-        if not acquired:
-            # 等待另一个请求完成，然后重新路由
+        for _ in range(20):
+            acquired = await self.redis.set(lock_key, lock_owner, nx=True, ex=10)
+            if acquired:
+                break
             await asyncio.sleep(0.5)
+        else:
+            logger.warning(
+                f"route_lock timeout for ws-{workspace_id}, proceeding without lock"
+            )
+            acquired = False
 
         try:
             return await self._route_by_workspace_impl(workspace_id)
@@ -809,6 +815,8 @@ class AgentRouter:
 
     EXPAND_LOCK_KEY = "copaw:pool:expanding"
     EXPAND_LOCK_TTL = 60
+    SHRINK_LOCK_KEY = "copaw:pool:shrinking"
+    SHRINK_LOCK_TTL = 30  # 最坏情况：销毁多个 worker 串行约 2s/个，留足余量
 
     async def _ensure_pool_size(self):
         """确保空 Pool Worker 数量 >= pool_size，不足则异步创建。
@@ -838,14 +846,14 @@ class AgentRouter:
 
             logger.info(
                 f"Pool deficit: {deficit} (empty={empty_count}, target={self.pool_size}), "
-                f"creating 1 empty worker"
+                f"creating {deficit} empty worker(s)"
             )
-            # 只创建 1 个 worker，避免一次性创建过多导致缩容震荡。
-            # 下次调用时会重新评估是否仍需要扩容。
-            try:
-                await self._expand_one()
-            except Exception as e:
-                logger.error(f"Failed to expand worker: {e}")
+            for _ in range(deficit):
+                try:
+                    await self._expand_one()
+                except Exception as e:
+                    logger.error(f"Failed to expand worker: {e}")
+                    break
         finally:
             await self.redis.eval(
                 RELEASE_LOCK_SCRIPT, 1, self.EXPAND_LOCK_KEY, self._worker_id,
@@ -932,7 +940,8 @@ class AgentRouter:
         """在 agent_count 变化后即时判断是否需要缩容。
 
         仅当 agent_count 归零、worker 重新变回空 Pool 时触发：
-        如果空 Pool 数 > pool_size，立即销毁当前刚变空的 worker。
+        如果空 Pool 数 > pool_size，立即销毁多余的空 worker。
+        使用 Redis 锁防止并发缩容导致过度销毁。
         """
         logger.info(f"_check_and_shrink called for {trigger_url}")
         info_raw = await self.redis.hget("copaw:pool:workers", trigger_url)
@@ -950,32 +959,43 @@ class AgentRouter:
             )
             return
 
-        worker_data = await self.redis.hgetall("copaw:pool:workers")
-        empty_workers = []
-        for url_bytes, info_bytes in worker_data.items():
-            url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
-            winfo = json.loads(info_bytes)
-            if winfo["status"] == "healthy" and winfo["agent_count"] == 0:
-                empty_workers.append((winfo.get("index", 0), url))
-
-        empty_count = len(empty_workers)
-        logger.info(
-            f"_check_and_shrink({trigger_url}): empty_count={empty_count}, "
-            f"pool_size={self.pool_size}"
+        acquired = await self.redis.set(
+            self.SHRINK_LOCK_KEY, self._worker_id, nx=True, ex=self.SHRINK_LOCK_TTL,
         )
-        if empty_count <= self.pool_size:
-            logger.info(f"_check_and_shrink({trigger_url}): empty_count <= pool_size, skipping")
+        if not acquired:
             return
 
-        # 销毁所有多余的空 worker（优先高 index），不只是 trigger
-        empty_workers.sort(reverse=True)
-        to_destroy = empty_count - self.pool_size
-        for _, destroy_url in empty_workers[:to_destroy]:
+        try:
+            worker_data = await self.redis.hgetall("copaw:pool:workers")
+            empty_workers = []
+            for url_bytes, info_bytes in worker_data.items():
+                url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
+                winfo = json.loads(info_bytes)
+                if winfo["status"] == "healthy" and winfo["agent_count"] == 0:
+                    empty_workers.append((winfo.get("index", 0), url))
+
+            empty_count = len(empty_workers)
             logger.info(
-                f"Shrinking: empty_pool={empty_count} > pool_size={self.pool_size}, "
-                f"destroying {destroy_url}"
+                f"_check_and_shrink({trigger_url}): empty_count={empty_count}, "
+                f"pool_size={self.pool_size}"
             )
-            await self._destroy_worker(destroy_url)
+            if empty_count <= self.pool_size:
+                logger.info(f"_check_and_shrink({trigger_url}): empty_count <= pool_size, skipping")
+                return
+
+            # 销毁多余的空 worker（优先高 index），不只是 trigger
+            empty_workers.sort(reverse=True)
+            to_destroy = empty_count - self.pool_size
+            for _, destroy_url in empty_workers[:to_destroy]:
+                logger.info(
+                    f"Shrinking: empty_pool={empty_count} > pool_size={self.pool_size}, "
+                    f"destroying {destroy_url}"
+                )
+                await self._destroy_worker(destroy_url)
+        finally:
+            await self.redis.eval(
+                RELEASE_LOCK_SCRIPT, 1, self.SHRINK_LOCK_KEY, self._worker_id,
+            )
 
     # ── Health Check & Failover ────────────────────────────────────────
 
@@ -1087,25 +1107,37 @@ class AgentRouter:
     async def _cleanup_excess_empty_workers(self):
         """兜底清理：Redis 中空 worker 数 > pool_size 时销毁多余的（优先高 index）。"""
         try:
-            worker_data = await self.redis.hgetall("copaw:pool:workers")
-            empty_workers = []
-            for url_bytes, info_bytes in worker_data.items():
-                url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
-                info = json.loads(info_bytes)
-                if info["status"] == "healthy" and info["agent_count"] == 0:
-                    empty_workers.append((info.get("index", 0), url))
-
-            excess = len(empty_workers) - self.pool_size
-            if excess <= 0:
+            # 与 _check_and_shrink 共用同一把锁，避免并发过度缩容
+            acquired = await self.redis.set(
+                self.SHRINK_LOCK_KEY, self._worker_id, nx=True, ex=self.SHRINK_LOCK_TTL,
+            )
+            if not acquired:
                 return
 
-            empty_workers.sort(reverse=True)
-            for _, url in empty_workers[:excess]:
-                logger.info(
-                    f"Cleanup excess empty worker: {url} "
-                    f"(empty={len(empty_workers)}, pool_size={self.pool_size})"
+            try:
+                worker_data = await self.redis.hgetall("copaw:pool:workers")
+                empty_workers = []
+                for url_bytes, info_bytes in worker_data.items():
+                    url = url_bytes.decode() if isinstance(url_bytes, bytes) else url_bytes
+                    info = json.loads(info_bytes)
+                    if info["status"] == "healthy" and info["agent_count"] == 0:
+                        empty_workers.append((info.get("index", 0), url))
+
+                excess = len(empty_workers) - self.pool_size
+                if excess <= 0:
+                    return
+
+                empty_workers.sort(reverse=True)
+                for _, url in empty_workers[:excess]:
+                    logger.info(
+                        f"Cleanup excess empty worker: {url} "
+                        f"(empty={len(empty_workers)}, pool_size={self.pool_size})"
+                    )
+                    await self._destroy_worker(url)
+            finally:
+                await self.redis.eval(
+                    RELEASE_LOCK_SCRIPT, 1, self.SHRINK_LOCK_KEY, self._worker_id,
                 )
-                await self._destroy_worker(url)
         except Exception as e:
             logger.warning(f"_cleanup_excess_empty_workers failed: {e}")
 

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 from app.database import get_db
 from app.deps import get_current_user, Principal
@@ -113,6 +114,21 @@ async def install_skill(workspace_id: int, body: dict, request: Request,
     )
     db.add(binding)
     await db.commit()
+
+    # 并发防重：保留最早的 binding，删除后创建的
+    dup_result = await db.execute(
+        select(InstanceSkillBinding).where(
+            InstanceSkillBinding.workspace_id == workspace_id,
+            InstanceSkillBinding.skill_id == skill_id,
+            InstanceSkillBinding.status == 'active',
+        ).order_by(InstanceSkillBinding.id)
+    )
+    duplicates = list(dup_result.scalars().all())
+    if len(duplicates) > 1:
+        for dup in duplicates[1:]:
+            dup.status = 'deleted'
+        await db.commit()
+
     # 清除缓存 agent，确保下次查询使用新 skill
     await worker.client.invalidate_agent_cache(ws.copaw_agent_id)
     return {"message": "安装成功"}
