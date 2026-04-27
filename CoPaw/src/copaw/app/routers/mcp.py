@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Dict, List, Optional, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
-from ..utils import schedule_agent_reload
+from ..utils import schedule_agent_invalidate
 from ...config.config import MCPClientConfig
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/mcp", tags=["mcp"])
 
@@ -293,8 +296,16 @@ async def create_mcp_client(
     agent.config.mcp.clients[client_key] = new_client
     save_agent_config(agent.agent_id, agent.config)
 
-    # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, agent.agent_id)
+    # Hot-update MCPClientManager if client is enabled
+    if new_client.enabled and agent.mcp_manager:
+        try:
+            await agent.mcp_manager.replace_client(
+                client_key, new_client,
+            )
+        except Exception as e:
+            logger.warning("MCP hot-add failed for '%s': %s", client_key, e)
+
+    schedule_agent_invalidate(request, agent.agent_id)
 
     return _build_client_info(client_key, new_client)
 
@@ -344,8 +355,19 @@ async def update_mcp_client(
     # Save updated config
     save_agent_config(agent.agent_id, agent.config)
 
-    # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, agent.agent_id)
+    # Hot-update MCPClientManager
+    if agent.mcp_manager:
+        try:
+            if updated_client.enabled:
+                await agent.mcp_manager.replace_client(
+                    client_key, updated_client,
+                )
+            else:
+                await agent.mcp_manager.remove_client(client_key)
+        except Exception as e:
+            logger.warning("MCP hot-update failed for '%s': %s", client_key, e)
+
+    schedule_agent_invalidate(request, agent.agent_id)
 
     return _build_client_info(client_key, updated_client)
 
@@ -374,8 +396,19 @@ async def toggle_mcp_client(
     client.enabled = not client.enabled
     save_agent_config(agent.agent_id, agent.config)
 
-    # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, agent.agent_id)
+    # Hot-update MCPClientManager
+    if agent.mcp_manager:
+        try:
+            if client.enabled:
+                await agent.mcp_manager.replace_client(
+                    client_key, client,
+                )
+            else:
+                await agent.mcp_manager.remove_client(client_key)
+        except Exception as e:
+            logger.warning("MCP hot-toggle failed for '%s': %s", client_key, e)
+
+    schedule_agent_invalidate(request, agent.agent_id)
 
     return _build_client_info(client_key, client)
 
@@ -402,7 +435,13 @@ async def delete_mcp_client(
     del agent.config.mcp.clients[client_key]
     save_agent_config(agent.agent_id, agent.config)
 
-    # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, agent.agent_id)
+    # Hot-remove from MCPClientManager
+    if agent.mcp_manager:
+        try:
+            await agent.mcp_manager.remove_client(client_key)
+        except Exception as e:
+            logger.warning("MCP hot-remove failed for '%s': %s", client_key, e)
+
+    schedule_agent_invalidate(request, agent.agent_id)
 
     return {"message": f"MCP client '{client_key}' deleted successfully"}

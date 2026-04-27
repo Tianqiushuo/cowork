@@ -12,7 +12,7 @@ from fastapi import Path as PathParam
 from pydantic import BaseModel, field_validator
 
 from ...agents.utils.file_handling import read_text_file_with_encoding_fallback
-from ..utils import schedule_agent_reload
+from ..utils import schedule_agent_invalidate, schedule_agent_reload
 from ...config.config import (
     AgentProfileConfig,
     AgentProfileRef,
@@ -239,9 +239,32 @@ async def create_agent(
     from ...config.config import (
         ChannelConfig,
         MCPConfig,
+        MCPClientConfig,
         HeartbeatConfig,
         ToolsConfig,
     )
+
+    # If agent.json already exists (e.g. agent being re-registered after
+    # worker restart), preserve existing mcp.clients so user-installed and
+    # template-bundled MCPs survive the re-creation.
+    existing_mcp = MCPConfig()
+    agent_json_path = workspace_dir / "agent.json"
+    if agent_json_path.exists():
+        try:
+            with open(agent_json_path, encoding="utf-8") as _f:
+                _existing = json.load(_f)
+            _existing_clients = _existing.get("mcp", {}).get("clients", {})
+            if _existing_clients:
+                existing_mcp = MCPConfig(
+                    clients={
+                        k: MCPClientConfig(**v)
+                        for k, v in _existing_clients.items()
+                    }
+                )
+        except Exception as _e:
+            logger.warning(
+                "Failed to restore MCP config from existing agent.json: %s", _e
+            )
 
     agent_config = AgentProfileConfig(
         id=new_id,
@@ -250,7 +273,7 @@ async def create_agent(
         workspace_dir=str(workspace_dir),
         language=request.language,
         channels=ChannelConfig(),
-        mcp=MCPConfig(),
+        mcp=existing_mcp,
         heartbeat=HeartbeatConfig(),
         tools=ToolsConfig(),
     )
@@ -318,8 +341,11 @@ async def update_agent(
     # Save merged configuration
     save_agent_config(agentId, existing_config)
 
-    # Trigger hot reload if agent is running (async, non-blocking)
-    schedule_agent_reload(request, agentId)
+    # Channel changes need full reload; everything else just invalidates
+    if "channels" in update_data:
+        schedule_agent_reload(request, agentId)
+    else:
+        schedule_agent_invalidate(request, agentId)
 
     return agent_config
 

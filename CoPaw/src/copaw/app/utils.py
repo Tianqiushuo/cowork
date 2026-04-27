@@ -11,28 +11,27 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# ── Debounce state for full reload ────────────────────────────────────
+_reload_timers: dict[str, asyncio.TimerHandle] = {}
 
-def schedule_agent_reload(request: "Request", agent_id: str) -> None:
-    """Schedule an agent reload in background (non-blocking).
 
-    This is a common pattern used across multiple endpoints to reload
-    agent configuration after making changes. The reload happens
-    asynchronously without blocking the API response.
+def schedule_agent_reload(
+    request: "Request",
+    agent_id: str,
+    delay: float = 3.0,
+) -> None:
+    """Schedule a full agent reload in background with debounce.
 
-    IMPORTANT: This function extracts manager and agent_id from the
-    request context before creating the background task, to avoid
-    accessing request/workspace objects after their lifecycle ends.
+    Multiple calls within *delay* seconds are merged into a single
+    reload.  Only channel / workspace-level changes need this; for
+    agent-only changes (skill, MCP, model, tool, prompt) prefer
+    :func:`schedule_agent_invalidate`.
 
     Args:
         request: FastAPI request object (must have multi_agent_manager)
         agent_id: Agent ID to reload
-
-    Example:
-        >>> from copaw.app.utils import schedule_agent_reload
-        >>> save_agent_config(workspace.agent_id, agent_config)
-        >>> schedule_agent_reload(request, workspace.agent_id)
+        delay: Debounce window in seconds (default 3.0)
     """
-    # Extract manager before creating background task (defensive)
     manager: "MultiAgentManager" = getattr(
         request.app.state,
         "multi_agent_manager",
@@ -46,7 +45,16 @@ def schedule_agent_reload(request: "Request", agent_id: str) -> None:
         )
         return
 
+    # Cancel any pending debounced reload for this agent
+    old = _reload_timers.pop(agent_id, None)
+    if old is not None:
+        old.cancel()
+        logger.debug(
+            "Debounced previous reload for '%s'", agent_id,
+        )
+
     async def reload_in_background():
+        _reload_timers.pop(agent_id, None)
         try:
             await manager.reload_agent(agent_id)
         except Exception as e:
@@ -55,4 +63,51 @@ def schedule_agent_reload(request: "Request", agent_id: str) -> None:
                 exc_info=True,
             )
 
-    asyncio.create_task(reload_in_background())
+    loop = asyncio.get_running_loop()
+    handle = loop.call_later(
+        delay,
+        lambda: asyncio.create_task(reload_in_background()),
+    )
+    _reload_timers[agent_id] = handle
+
+
+def schedule_agent_invalidate(
+    request: "Request",
+    agent_id: str,
+) -> None:
+    """Invalidate the cached CoPawAgent without rebuilding the workspace.
+
+    This is the lightweight alternative to :func:`schedule_agent_reload`.
+    It only clears the cached agent instance so the next query rebuilds
+    it with the latest config (skills, MCP, model, tools, prompt).
+    Workspace services (channels, cron, memory, sandbox) are untouched.
+
+    Args:
+        request: FastAPI request object (must have multi_agent_manager)
+        agent_id: Agent ID whose cached agent should be invalidated
+    """
+    manager: "MultiAgentManager" = getattr(
+        request.app.state,
+        "multi_agent_manager",
+        None,
+    )
+
+    if manager is None:
+        return
+
+    async def invalidate_in_background():
+        try:
+            workspace = manager.agents.get(agent_id)
+            if workspace and workspace.runner:
+                await workspace.runner.invalidate_cached_agent()
+                logger.info(
+                    "Scheduled invalidate for agent '%s'",
+                    agent_id,
+                )
+        except Exception as e:
+            logger.warning(
+                f"Background invalidate failed for '{agent_id}': {e}",
+                exc_info=True,
+            )
+
+    asyncio.create_task(invalidate_in_background())

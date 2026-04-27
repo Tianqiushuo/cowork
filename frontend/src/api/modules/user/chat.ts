@@ -25,6 +25,18 @@ export const chatApi = {
   stopChat: (workspaceId: number, sessionId: number) =>
     post<{ stopped: boolean }>('/user/chat/stop', { workspace_id: workspaceId, session_id: sessionId }),
 
+  reconnect: async (workspaceId: number, sessionId: number): Promise<Response> => {
+    const url = getApiUrl('/user/chat/reconnect');
+    return fetch(url, {
+      method: 'POST',
+      headers: buildHeaders('POST'),
+      body: JSON.stringify({
+        workspace_id: workspaceId,
+        session_id: sessionId,
+      }),
+    });
+  },
+
   deleteSession: (sessionId: number) => del<void>(`/user/sessions/${sessionId}`),
 
   getHistory: (sessionId: number) => get<ChatHistoryResponse>(`/user/sessions/${sessionId}/history`),

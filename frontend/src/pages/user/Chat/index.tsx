@@ -423,6 +423,20 @@ export default function ChatPage() {
             chatApi.stopChat(workspaceId, platformId).catch(() => {});
           }
         },
+        reconnect: async (data: { session_id?: string; signal?: AbortSignal }): Promise<Response> => {
+          const uiSessionId = data.session_id ?? window.currentSessionId ?? '';
+          let platformId = sessionIdMap.current.get(uiSessionId);
+          if (!platformId) {
+            const num = Number(uiSessionId);
+            if (!isNaN(num) && num > 0 && num < 1e9) {
+              platformId = num;
+            }
+          }
+          if (!platformId || !workspaceId) {
+            return new Response(null, { status: 404 });
+          }
+          return chatApi.reconnect(workspaceId, platformId);
+        },
       },
       sender: {
         ...uiDefaults.sender,

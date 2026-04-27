@@ -175,6 +175,81 @@ async def send_message(
     )
 
 
+@router.post("/reconnect")
+async def reconnect_chat(
+    body: ChatStopRequest,
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """重连正在运行的 SSE 流（断线重连）"""
+    router_svc = request.app.state.agent_router
+
+    # 校验 workspace 归属
+    ws_result = await db.execute(
+        select(BusinessWorkspace).where(
+            BusinessWorkspace.id == body.workspace_id,
+            BusinessWorkspace.user_id == principal.user_id
+        )
+    )
+    workspace = ws_result.scalar_one_or_none()
+    if not workspace:
+        raise NotFoundException("工作区不存在")
+
+    # 校验 session 归属
+    sess_result = await db.execute(
+        select(Session).where(
+            Session.id == body.session_id,
+            Session.workspace_id == body.workspace_id
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if not session:
+        raise NotFoundException("会话不存在")
+
+    # 构建 CoPaw 重连请求
+    copaw_request = {
+        "input": [],
+        "session_id": session.copaw_session_id,
+        "user_id": session.copaw_user_id,
+        "channel": "console",
+        "stream": True,
+        "reconnect": True,
+    }
+
+    logger.info(
+        "[SSE] reconnect session_id=%s workspace_id=%s agent_id=%s",
+        body.session_id, body.workspace_id, workspace.copaw_agent_id,
+    )
+
+    # 转发到 CoPaw
+    worker, actual_agent_id = await router_svc.route_by_workspace(
+        body.workspace_id, workspace.copaw_agent_id,
+    )
+    copaw_response = await worker.client.chat_stream(actual_agent_id, copaw_request)
+
+    async def event_generator():
+        try:
+            async for chunk in copaw_response.aiter_bytes():
+                yield chunk
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
+        finally:
+            await copaw_response.aclose()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/stop")
 async def stop_chat(
     body: ChatStopRequest,

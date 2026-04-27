@@ -50,6 +50,201 @@ mimetypes.add_type("application/wasm", ".wasm")
 load_envs_into_environ()
 
 
+def _patch_reme_chromadb_close() -> None:
+    """Patch reme's ChromaFileStore/ChromaVectorStore.close() to properly
+    release the chromadb PersistentClient (and its Rust/tokio threads).
+
+    Upstream bug (reme<=0.3.1.6):
+    - reme/core/file_store/chroma_file_store.py:close() assigns
+      self.client = None without calling self.client.close().
+    - reme/core/vector_store/chroma_vector_store.py:close() is a pure
+      logging no-op.
+
+    chromadb 1.5.5 uses Rust bindings backed by a tokio runtime whose
+    lifetime is tied to SharedSystemClient refcounts. Without
+    client.close(), each PersistentClient leaks ~17 tokio-runtime-w
+    threads that accumulate per evicted workspace, eventually saturating
+    CPU.
+
+    This patch wraps the upstream close() so it invokes client.close()
+    first, then delegates to the original implementation (preserving
+    metadata persistence and super().close() behavior).
+
+    Safety:
+    - Idempotent via the _copaw_patched flag.
+    - Degrades to no-op when reme is not installed.
+    - chromadb.Client.close() is a public API designed for resource
+      release and does not discard persisted data.
+    - Re-creating a PersistentClient for the same path after close()
+      is safe: SharedSystemClient._release_system pops the identifier,
+      so the next PersistentClient(path) builds a fresh System.
+    """
+    try:
+        from reme.core.file_store.chroma_file_store import ChromaFileStore
+    except ImportError:
+        logger.debug(
+            "reme ChromaFileStore not importable, skipping chromadb "
+            "close() patch",
+        )
+        return
+
+    if not getattr(ChromaFileStore.close, "_copaw_patched", False):
+        _orig_fs_close = ChromaFileStore.close
+
+        async def _patched_fs_close(self):
+            client = getattr(self, "client", None)
+            if client is not None:
+                try:
+                    client.close()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        f"ChromaFileStore client.close() failed: {e}",
+                    )
+            return await _orig_fs_close(self)
+
+        _patched_fs_close._copaw_patched = True  # type: ignore[attr-defined]
+        ChromaFileStore.close = _patched_fs_close
+        logger.info(
+            "Patched reme ChromaFileStore.close() to release chromadb "
+            "tokio threads",
+        )
+
+    try:
+        from reme.core.vector_store.chroma_vector_store import (
+            ChromaVectorStore,
+        )
+    except ImportError:
+        return
+
+    if not getattr(ChromaVectorStore.close, "_copaw_patched", False):
+        _orig_vs_close = ChromaVectorStore.close
+
+        async def _patched_vs_close(self):
+            client = getattr(self, "client", None)
+            if client is not None:
+                try:
+                    client.close()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(
+                        f"ChromaVectorStore client.close() failed: {e}",
+                    )
+                self.client = None
+            return await _orig_vs_close(self)
+
+        _patched_vs_close._copaw_patched = True  # type: ignore[attr-defined]
+        ChromaVectorStore.close = _patched_vs_close
+        logger.info(
+            "Patched reme ChromaVectorStore.close() to release chromadb "
+            "tokio threads",
+        )
+
+
+def _patch_anyio_deliver_cancellation() -> None:
+    """Patch anyio's CancelScope._deliver_cancellation to fix infinite
+    call_soon CPU spin when all tasks are already marked for cancellation.
+
+    anyio 4.13.0 bug (anyio/_backends/_asyncio.py, _deliver_cancellation):
+    - The loop sets should_retry=True for ANY task in self._tasks, even
+      if task._must_cancel is already True.
+    - When all tasks have _must_cancel=True, the loop skips them all via
+      `continue`, but should_retry remains True.
+    - This triggers call_soon(self._deliver_cancellation, origin), creating
+      an infinite loop that runs on every event loop tick.
+
+    Root cause trigger:
+    - uvicorn sends ASGI spec_version=2.3 (< 2.4).
+    - starlette StreamingResponse uses anyio.create_task_group for
+      streaming (responses.py, spec_version < 2.4 path).
+    - When SSE client disconnects, task_group.cancel_scope.cancel() is
+      called, but tasks with anyio.to_thread.run_sync cannot be
+      immediately cancelled, leaving _must_cancel=True indefinitely.
+
+    Fix: Only set should_retry=True when there are tasks that actually
+    need cancellation delivered (i.e., _must_cancel is False).
+
+    Safety:
+    - Idempotent via the _copaw_patched flag.
+    - Degrades to no-op when anyio is not importable.
+    - Does not change behavior when there ARE tasks to cancel; only
+      eliminates useless retries when all tasks are already cancelling.
+    """
+    try:
+        from anyio._backends import _asyncio
+    except ImportError:
+        logger.debug(
+            "anyio _asyncio backend not importable, skipping "
+            "_deliver_cancellation patch",
+        )
+        return
+
+    func = getattr(_asyncio.CancelScope, "_deliver_cancellation", None)
+    if func is None:
+        return
+
+    if not getattr(func, "_copaw_patched", False):
+        import asyncio
+        from anyio._backends._asyncio import _task_started
+
+        _orig_deliver = func
+
+        def _patched_deliver(self, origin) -> bool:
+            """Patched _deliver_cancellation: only retry when there are
+            tasks that actually need cancellation (not already _must_cancel).
+            """
+            should_retry = False
+            current = asyncio.current_task()
+            for task in self._tasks:
+                if task._must_cancel:  # type: ignore[attr-defined]
+                    continue
+                # Only retry when there's a task that needs cancellation.
+                should_retry = True
+
+                if task is not current and (
+                    task is self._host_task or _task_started(task)
+                ):
+                    waiter = task._fut_waiter  # type: ignore[attr-defined]
+                    if not isinstance(
+                        waiter, asyncio.Future
+                    ) or not waiter.done():
+                        task.cancel(origin._cancel_reason)
+                        if (
+                            task is origin._host_task
+                            and origin._pending_uncancellations is not None
+                        ):
+                            origin._pending_uncancellations += 1
+
+            # Deliver cancellation to child scopes.
+            for scope in self._child_scopes:
+                if not scope._shield and not scope.cancel_called:
+                    should_retry = (
+                        _orig_deliver(scope, origin) or should_retry
+                    )
+
+            # Schedule another callback if there are still tasks left.
+            if origin is self:
+                if should_retry:
+                    self._cancel_handle = asyncio.get_running_loop().call_soon(
+                        _orig_deliver, self, origin
+                    )
+                else:
+                    self._cancel_handle = None
+
+            return should_retry
+
+        _patched_deliver._copaw_patched = True  # type: ignore[attr-defined]
+        _asyncio.CancelScope._deliver_cancellation = _patched_deliver
+        logger.info(
+            "Patched anyio CancelScope._deliver_cancellation to fix "
+            "infinite call_soon CPU spin",
+        )
+
+
+# Apply patches at import time, before MultiAgentManager or any
+# memory_manager instance is created.
+_patch_reme_chromadb_close()
+_patch_anyio_deliver_cancellation()
+
+
 # Dynamic runner that selects the correct workspace runner based on request
 class DynamicMultiAgentRunner:
     """Runner wrapper that dynamically routes to the correct workspace runner.
@@ -153,6 +348,91 @@ agent_app = AgentApp(
 )
 
 
+def _cleanup_orphan_sandbox_containers() -> None:
+    """Clean up orphan sandbox containers from previous crashes/restarts.
+
+    When the CoPaw process is killed (SIGKILL, OOM, etc.), __exit__ and
+    stop() never run, leaving sandbox containers running. This function
+    scans all Docker containers matching the sandbox naming pattern and
+    removes those that don't belong to any currently configured agent.
+    """
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-a", "--filter",
+             "name=^runtime_sandbox_container_", "--format",
+             "{{.ID}}\t{{.Status}}"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode != 0:
+            logger.warning(
+                "Failed to list Docker containers: %s",
+                result.stderr.strip(),
+            )
+            return
+
+        config = load_config(get_config_path())
+        agent_workspace_dirs = set()
+        for profile in config.agents.profiles.values():
+            if hasattr(profile, "workspace_dir"):
+                agent_workspace_dirs.add(profile.workspace_dir)
+
+        lines = result.stdout.strip().splitlines()
+        for line in lines:
+            if not line.strip():
+                continue
+            parts = line.split("\t", 1)
+            container_id = parts[0].strip()
+            status = parts[1].strip() if len(parts) > 1 else ""
+
+            # Inspect the container to find its workspace mount.
+            try:
+                inspect_result = subprocess.run(
+                    ["docker", "inspect", "--format",
+                     "{{range .Mounts}}{{.Source}}:{{.Destination}};{{end}}",
+                     container_id],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if inspect_result.returncode != 0:
+                    continue
+
+                mounts = inspect_result.stdout.strip()
+                is_orphan = True
+                for mount in mounts.split(";"):
+                    if not mount:
+                        continue
+                    source = mount.split(":", 1)[0]
+                    if source in agent_workspace_dirs:
+                        is_orphan = False
+                        break
+
+                if is_orphan:
+                    rm_result = subprocess.run(
+                        ["docker", "rm", "-f", container_id],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    if rm_result.returncode == 0:
+                        logger.info(
+                            "Cleaned up orphan sandbox container %s (%s)",
+                            container_id, status,
+                        )
+                    else:
+                        logger.warning(
+                            "Failed to remove orphan container %s: %s",
+                            container_id, rm_result.stderr.strip(),
+                        )
+                # else: container belongs to a configured agent, keep it
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                logger.debug(
+                    "Failed to inspect container %s: %s",
+                    container_id, exc,
+                )
+
+    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+        logger.debug("Orphan container cleanup skipped: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(
     app: FastAPI,
@@ -170,6 +450,9 @@ async def lifespan(
     from .auth import auto_register_from_env
 
     auto_register_from_env()
+
+    # Clean up orphan sandbox containers from previous crashes/restarts
+    _cleanup_orphan_sandbox_containers()
 
     try:
         from ..utils.telemetry import (

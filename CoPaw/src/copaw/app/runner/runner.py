@@ -34,6 +34,7 @@ from ...constant import (
     WORKING_DIR,
 )
 from ...security.tool_guard.approval import ApprovalDecision
+from ...agents.utils.tool_message_utils import _sanitize_tool_messages
 
 if TYPE_CHECKING:
     from ...agents.memory import BaseMemoryManager
@@ -137,6 +138,7 @@ class AgentRunner(Runner):
             if self._sandbox is not None:
                 return
 
+            sandbox = None
             try:
                 from agentscope_runtime.sandbox.box.sandbox import Sandbox
 
@@ -153,6 +155,14 @@ class AgentRunner(Runner):
                     sandbox.sandbox_id,
                 )
             except Exception as exc:  # pylint: disable=broad-except
+                # If __enter__() succeeded but something after failed,
+                # the container is already running — clean it up to avoid
+                # orphan containers.
+                if sandbox is not None:
+                    try:
+                        sandbox.__exit__(None, None, None)
+                    except Exception:
+                        pass
                 logger.error(
                     "Failed to start sandbox for agent %s: %s",
                     self.agent_id,
@@ -903,6 +913,28 @@ class AgentRunner(Runner):
             raise
         finally:
             if agent is not None and session_state_loaded:
+                # 保存前清理孤立的 tool_use/tool_result，防止中断时持久化不合法的 session
+                try:
+                    raw_msgs = agent.memory.content
+                    msgs = [m for m, _ in raw_msgs]
+                    sanitized = _sanitize_tool_messages(msgs)
+                    if len(sanitized) != len(msgs):
+                        kept_ids = {m.id for m in sanitized}
+                        agent.memory.content = [
+                            (m, marks) for m, marks in raw_msgs
+                            if m.id in kept_ids
+                        ]
+                        logger.info(
+                            "Sanitized session memory before save: "
+                            "%d -> %d messages",
+                            len(msgs),
+                            len(sanitized),
+                        )
+                except Exception:
+                    logger.warning(
+                        "Failed to sanitize memory before save",
+                        exc_info=True,
+                    )
                 await self.session.save_session_state(
                     session_id=session_id,
                     user_id=user_id,

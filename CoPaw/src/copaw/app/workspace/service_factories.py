@@ -28,7 +28,10 @@ async def create_mcp_service(ws: "Workspace", mcp):
             await mcp.init_from_config(ws._config.mcp)
             logger.debug(f"MCP initialized for agent: {ws.agent_id}")
         except Exception as e:
-            logger.warning(f"Failed to init MCP: {e}")
+            logger.error(
+                "MCP initialization failed for agent %s: %s",
+                ws.agent_id, e, exc_info=True,
+            )
     ws._service_manager.services["runner"].set_mcp_manager(mcp)
     # pylint: enable=protected-access
 

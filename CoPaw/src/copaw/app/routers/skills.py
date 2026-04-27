@@ -47,7 +47,7 @@ from ...agents.skills_manager import (
     update_single_builtin,
 )
 from ...security.skill_scanner import SkillScanError
-from ..utils import schedule_agent_reload
+from ..utils import schedule_agent_invalidate
 
 logger = logging.getLogger(__name__)
 
@@ -644,7 +644,7 @@ async def create_skill(
         )
     reconcile_workspace_manifest(workspace_dir)
     if body.enable:
-        schedule_agent_reload(request, workspace.agent_id)
+        schedule_agent_invalidate(request, workspace.agent_id)
     return {"created": True, "name": created}
 
 
@@ -692,7 +692,7 @@ async def upload_skill_zip(
     if result.get("conflicts"):
         raise HTTPException(status_code=409, detail=result)
     if enable and result.get("count", 0) > 0:
-        schedule_agent_reload(request, workspace.agent_id)
+        schedule_agent_invalidate(request, workspace.agent_id)
     return result
 
 
@@ -1109,7 +1109,7 @@ async def disable_skill(
     result = SkillService(workspace_dir).disable_skill(skill_name)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail="Skill not found")
-    schedule_agent_reload(request, workspace.agent_id)
+    schedule_agent_invalidate(request, workspace.agent_id)
     return {"disabled": True, **result}
 
 
@@ -1132,7 +1132,7 @@ async def enable_skill(
             status_code=404,
             detail=result.get("reason", "Skill not found"),
         )
-    schedule_agent_reload(request, workspace.agent_id)
+    schedule_agent_invalidate(request, workspace.agent_id)
     return {"enabled": True, **result}
 
 
@@ -1197,7 +1197,7 @@ async def save_workspace_skill(
         raise HTTPException(status_code=404, detail="Skill not found")
     if result.get("mode") != "noop":
         reconcile_workspace_manifest(workspace_dir)
-        schedule_agent_reload(request, workspace.agent_id)
+        schedule_agent_invalidate(request, workspace.agent_id)
     return result
 
 
@@ -1217,7 +1217,7 @@ async def update_skill_channels_endpoint(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Skill not found")
-    schedule_agent_reload(request, workspace.agent_id)
+    schedule_agent_invalidate(request, workspace.agent_id)
     return {"updated": True, "channels": channels}
 
 

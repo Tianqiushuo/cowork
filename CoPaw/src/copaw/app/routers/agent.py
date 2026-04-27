@@ -4,7 +4,7 @@
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..utils import schedule_agent_reload
+from ..utils import schedule_agent_invalidate
 from ...config import (
     load_config,
     save_config,
@@ -459,7 +459,7 @@ async def put_agents_running_config(
     save_agent_config(workspace.agent_id, agent_config)
 
     # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, workspace.agent_id)
+    schedule_agent_invalidate(request, workspace.agent_id)
 
     return running_config
 
@@ -517,6 +517,6 @@ async def put_system_prompt_files(
     save_agent_config(workspace.agent_id, agent_config)
 
     # Hot reload config (async, non-blocking)
-    schedule_agent_reload(request, workspace.agent_id)
+    schedule_agent_invalidate(request, workspace.agent_id)
 
     return files

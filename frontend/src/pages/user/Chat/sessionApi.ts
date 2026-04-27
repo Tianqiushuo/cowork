@@ -39,6 +39,8 @@ interface ExtendedSession extends IAgentScopeRuntimeWebUISession {
   meta: Record<string, unknown>;
   realId?: string;   // 临时 timestamp ID 解析后的真实后端 ID
   status?: 'idle' | 'running';
+  /** 后端是否仍在生成中，用于触发库的 SSE 重连 */
+  generating?: boolean;
   /** 后端创建时间，供右侧会话抽屉展示与排序 */
   createdAt?: string | null;
 }
@@ -362,13 +364,16 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
   }
 
   /** 拉取后端历史；CoPaw/网关失败时不抛错，避免聊天组件 useAsyncEffect 崩溃白屏 */
-  private async safeLoadHistoryMessages(platformId: number): Promise<IAgentScopeRuntimeWebUIMessage[]> {
+  private async safeLoadHistoryMessages(platformId: number): Promise<{ messages: IAgentScopeRuntimeWebUIMessage[]; generating: boolean }> {
     try {
       const history = await chatApi.getHistory(platformId);
-      return convertMessages((history.messages || []) as BackendMsg[]);
+      return {
+        messages: convertMessages((history.messages || []) as BackendMsg[]),
+        generating: history.status === 'running',
+      };
     } catch (e) {
       console.error('[PlatformSessionApi] getHistory failed, session_id=', platformId, e);
-      return [];
+      return { messages: [], generating: false };
     }
   }
 
@@ -383,13 +388,13 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
       if (fromList?.realId) {
         // 已解析到真实 ID，从后端加载历史
         const platformId = Number(fromList.realId);
-        const remote = await this.safeLoadHistoryMessages(platformId);
+        const { messages: remote, generating } = await this.safeLoadHistoryMessages(platformId);
         if (shouldPreferLocalMessages(fromList.messages, remote)) {
           this.updateWindowVariables(fromList);
           return fromList;
         }
         const session: ExtendedSession = {
-          ...fromList, messages: remote,
+          ...fromList, messages: remote, generating,
         };
         const idx = this.findSessionIndexByAnyId(sessionId);
         if (idx >= 0) this.sessionList[idx] = session;
@@ -413,7 +418,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
 
     const platformId = Number(sessionId);
     if (!isNaN(platformId)) {
-      const remote = await this.safeLoadHistoryMessages(platformId);
+      const { messages: remote, generating } = await this.safeLoadHistoryMessages(platformId);
       if (fromList && shouldPreferLocalMessages(fromList.messages, remote)) {
         this.updateWindowVariables(fromList);
         return fromList;
@@ -424,6 +429,7 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
         userId: fromList?.userId || DEFAULT_USER_ID,
         channel: fromList?.channel || DEFAULT_CHANNEL,
         messages: remote,
+        generating,
       };
       const idx = this.findSessionIndexByAnyId(sessionId);
       if (idx >= 0) this.sessionList[idx] = session;

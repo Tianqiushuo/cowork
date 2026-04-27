@@ -214,7 +214,38 @@ def _format_anthropic_messages(  # pylint: disable=too-many-branches
         ):
             messages.append(msg_anthropic)
 
-    return messages
+    # Merge consecutive tool_result-only user messages into one.
+    # Anthropic requires all tool_results for a single assistant turn
+    # to be in the same user message, but AgentScope stores each
+    # tool_result in a separate Msg (role=system), which produces
+    # multiple consecutive {"role": "user", "content": [tool_result]}
+    # messages that the API rejects with a 400 error.
+    merged: list[dict] = []
+    for message in messages:
+        content = message.get("content") or []
+        is_tool_result_only = (
+            message.get("role") == "user"
+            and isinstance(content, list)
+            and content
+            and all(
+                isinstance(b, dict) and b.get("type") == "tool_result"
+                for b in content
+            )
+        )
+        if (
+            is_tool_result_only
+            and merged
+            and merged[-1].get("role") == "user"
+            and isinstance(merged[-1].get("content"), list)
+            and all(
+                isinstance(b, dict) and b.get("type") == "tool_result"
+                for b in merged[-1]["content"]
+            )
+        ):
+            merged[-1]["content"].extend(content)
+        else:
+            merged.append(message)
+    return merged
 
 
 # Mapping from chat model class to formatter class
@@ -339,8 +370,10 @@ def _create_file_block_support_formatter(
                         and all(b.get("type") == "thinking" for b in m.content)
                     )
                     if not is_thinking_only:
+                        # Default to "" so thinking-mode APIs (DeepSeek, etc.)
+                        # don't reject the request when a turn has no reasoning.
                         aligned_reasoning.append(
-                            reasoning_contents.get(id(m)),
+                            reasoning_contents.get(id(m), ""),
                         )
 
                 out_assistant = [
@@ -351,14 +384,18 @@ def _create_file_block_support_formatter(
                     logger.warning(
                         "Assistant message count mismatch after formatting "
                         "(%d expected survivors, %d actual). "
-                        "Skipping reasoning_content injection.",
+                        "Filling missing reasoning_content with empty string.",
                         len(aligned_reasoning),
                         len(out_assistant),
                     )
-                else:
-                    for i, out_msg in enumerate(out_assistant):
-                        if aligned_reasoning[i]:
-                            out_msg["reasoning_content"] = aligned_reasoning[i]
+
+                # Always inject reasoning_content — position-based matching.
+                # Use "" as fallback so thinking-mode APIs aren't violated.
+                for i, out_msg in enumerate(out_assistant):
+                    if i < len(aligned_reasoning):
+                        out_msg["reasoning_content"] = aligned_reasoning[i]
+                    else:
+                        out_msg["reasoning_content"] = ""
 
             return _strip_top_level_message_name(messages)
 

@@ -254,7 +254,7 @@ async def _sync_workspace_async(
             with open(agent_json_path, "w", encoding="utf-8") as f:
                 json.dump(agent_cfg, f, ensure_ascii=False, indent=2)
 
-            # 8. 设置默认模型
+            # 8. 设置默认模型（写入 agent_cfg，由步骤 9 统一同步到 CoPaw）
             try:
                 user_result = await db.execute(select(User).where(User.id == user_id))
                 user = user_result.scalar_one_or_none()
@@ -276,9 +276,6 @@ async def _sync_workspace_async(
                     picked = await ModelService(db).pick_default_visible_entry(org_id, principal)
                     if picked:
                         entry, provider = picked
-                        await copaw.set_active_model(
-                            copaw_agent_id, provider.provider_key, entry.model_key
-                        )
                         ws.default_model_id = entry.id
                         agent_cfg["active_model"] = {
                             "provider_id": provider.provider_key,
