@@ -18,3 +18,4 @@ class User(Base):
     sso_subject = Column(String(255))
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     last_login_at = Column(DateTime)
+    qw_token = Column(String(255), nullable=True)

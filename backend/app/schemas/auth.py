@@ -21,6 +21,10 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class BindQwTokenRequest(BaseModel):
+    qw_token: str
+
+
 class UserInfoResponse(BaseModel):
     id: int
     org_id: int

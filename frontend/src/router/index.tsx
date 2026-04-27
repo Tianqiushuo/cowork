@@ -38,6 +38,7 @@ import WorkspaceSessionsPage from '@/pages/user/WorkspaceDetail/SessionsPage';
 import WorkspaceFilesPage from '@/pages/user/WorkspaceDetail/WorkspaceFilesPage';
 import CronsPage from '@/pages/user/WorkspaceDetail/CronsPage';
 import WorkspaceBasicInfoPage from '@/pages/user/WorkspaceDetail/WorkspaceBasicInfoPage';
+import QwBindResult from '@/pages/QwBindResult';
 
 function RoleRedirect() {
   const user = useAuthStore((s) => s.user);
@@ -58,6 +59,7 @@ export default function AppRoutes() {
       {/* Authenticated */}
       <Route element={<AuthGuard />}>
         <Route path="/" element={<RoleRedirect />} />
+        <Route path="/user/qw-bindresult" element={<QwBindResult />} />
 
         {/* Admin */}
         <Route element={<RoleGuard roles={['admin']} />}>

@@ -25,6 +25,15 @@ export default function AuthGuard() {
     return access && refresh ? { access, refresh } : null;
   }, [location.search]);
 
+  // 检测 URL 中的 qw_token，存入 sessionStorage 以穿越 IDTrust 登录流程
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    const qwToken = q.get('qw_token');
+    if (qwToken) {
+      sessionStorage.setItem('pending_qw_token', qwToken);
+    }
+  }, [location.search]);
+
   useEffect(() => {
     if (useAuthStore.persist.hasHydrated()) {
       setStorageReady(true);
@@ -42,12 +51,21 @@ export default function AuthGuard() {
     setTokens(tokenFromQuery.access, tokenFromQuery.refresh);
     authApi
       .getMeWithAccessToken(tokenFromQuery.access)
-      .then((u) => {
+      .then(async (u) => {
         setUser(u);
-        navigate(
-          { pathname: location.pathname || '/', search: '', hash: location.hash || undefined },
-          { replace: true },
-        );
+        const pendingQwToken = sessionStorage.getItem('pending_qw_token');
+        if (pendingQwToken) {
+          sessionStorage.removeItem('pending_qw_token');
+          try {
+            await authApi.bindQwToken(pendingQwToken);
+          } catch { /* 绑定失败不阻塞登录 */ }
+          navigate('/user/qw-bindresult', { replace: true });
+        } else {
+          navigate(
+            { pathname: location.pathname || '/', search: '', hash: location.hash || undefined },
+            { replace: true },
+          );
+        }
       })
       .catch(() => {
         clearAuth();
@@ -95,6 +113,19 @@ export default function AuthGuard() {
     idtBrowserRedirectScheduled = true;
     window.location.assign(getIdtLoginTo());
   }, [storageReady, isAuthenticated, tokenFromQuery]);
+
+  // 已登录用户直接带 qw_token 访问：绑定后跳转成功页
+  const qwBindHandled = useRef(false);
+  useEffect(() => {
+    if (!user || qwBindHandled.current) return;
+    const pendingQwToken = sessionStorage.getItem('pending_qw_token');
+    if (!pendingQwToken) return;
+    qwBindHandled.current = true;
+    sessionStorage.removeItem('pending_qw_token');
+    authApi.bindQwToken(pendingQwToken)
+      .catch(() => { /* 绑定失败不阻塞 */ })
+      .finally(() => navigate('/user/qw-bindresult', { replace: true }));
+  }, [user, navigate]);
 
   if (!storageReady) {
     return (

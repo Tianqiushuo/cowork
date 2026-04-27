@@ -10,6 +10,7 @@ from app.config import settings
 from app.database import get_db
 from app.deps import Principal, get_current_user
 from app.schemas.auth import (
+    BindQwTokenRequest,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
@@ -166,6 +167,24 @@ async def login_idt(
             status_code=502,
             content={"error": "IDTrust 请求失败", "details": e.response.text},
         )
+
+
+@router.post("/bind_qw_token")
+async def bind_qw_token(
+    request: BindQwTokenRequest,
+    principal: Principal = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.user import User
+    from sqlalchemy import update
+
+    await db.execute(
+        update(User)
+        .where(User.id == principal.user_id)
+        .values(qw_token=request.qw_token)
+    )
+    await db.commit()
+    return {"message": "ok"}
 
 
 @router.get("/me", response_model=UserInfoResponse)

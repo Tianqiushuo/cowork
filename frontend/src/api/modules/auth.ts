@@ -16,4 +16,5 @@ export const authApi = {
   getMeWithAccessToken: (accessToken: string) =>
     get<UserInfo>('/auth/me', { accessToken }),
   logout: () => post<void>('/auth/logout'),
+  bindQwToken: (qwToken: string) => post<void>('/auth/bind_qw_token', { qw_token: qwToken }),
 };

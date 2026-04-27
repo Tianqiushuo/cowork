@@ -27,7 +27,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/internal/wecom", tags=["internal-wecom"])
 
-USER_NOT_SYNCED_MSG = "暂无同步该用户信息，请联系管理员"
+def _user_not_bound_msg(wecom_userid: str) -> str:
+    return (
+        "因企业微信安全信息管控，首次使用企业微信智能机器人需要进行身份绑定认证，"
+        "请前往认证界面完成认证，认证链接："
+        f"https://agent-sundray.atrust.sangfor.com?qw_token={wecom_userid}"
+    )
 TEMPLATE_UNAVAILABLE_MSG = "当前广场应用未发布或已下线，暂无法使用企微对话。"
 PROVISION_FAILED_MSG = "创建工作区失败，请稍后重试或联系管理员。"
 
@@ -232,7 +237,7 @@ async def wecom_im_auth(
     uid = (body.wecom_userid or "").strip()
     if not uid:
         return WecomImAuthResponse(
-            status="not_found", user_message=USER_NOT_SYNCED_MSG,
+            status="not_found", user_message=_user_not_bound_msg(""),
         )
 
     # --- 广场模式判断 ---
@@ -243,12 +248,12 @@ async def wecom_im_auth(
                 status="template_unavailable",
                 user_message=TEMPLATE_UNAVAILABLE_MSG,
             )
-        result = await db.execute(select(User).where(User.user_code == uid))
+        result = await db.execute(select(User).where(User.qw_token == uid))
         users = list(result.scalars().all())
         if len(users) == 0:
             return WecomImAuthResponse(
                 status="not_found",
-                user_message=USER_NOT_SYNCED_MSG,
+                user_message=_user_not_bound_msg(uid),
             )
         if len(users) > 1:
             return WecomImAuthResponse(status="ambiguous")
@@ -320,12 +325,12 @@ async def wecom_im_auth(
     if not workspace:
         return WecomImAuthResponse(status="workspace_not_found")
 
-    result = await db.execute(select(User).where(User.user_code == uid))
+    result = await db.execute(select(User).where(User.qw_token == uid))
     users = list(result.scalars().all())
     if len(users) == 0:
         return WecomImAuthResponse(
             status="not_found",
-            user_message=USER_NOT_SYNCED_MSG,
+            user_message=_user_not_bound_msg(uid),
         )
     if len(users) > 1:
         return WecomImAuthResponse(status="ambiguous")
@@ -469,7 +474,7 @@ async def resolve_wecom_user(
         return WecomUserResolveResponse(status="not_found")
 
     cnt = await db.scalar(
-        select(func.count()).select_from(User).where(User.user_code == uid),
+        select(func.count()).select_from(User).where(User.qw_token == uid),
     )
     if cnt is None or cnt == 0:
         return WecomUserResolveResponse(status="not_found")
