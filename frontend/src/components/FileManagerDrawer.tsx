@@ -1,4 +1,4 @@
-import { Drawer, Button, message, Space, Modal, Input, Empty, Card, Typography, Upload, Popconfirm, Breadcrumb, Image } from 'antd';
+import { Drawer, Button, message, Space, Modal, Input, Empty, Card, Typography, Upload, Popconfirm, Breadcrumb, Image, Progress } from 'antd';
 import { UploadOutlined, ReloadOutlined, FileOutlined, FolderOutlined, DownloadOutlined, EditOutlined, DeleteOutlined, HomeOutlined, SaveOutlined, EyeOutlined } from '@ant-design/icons';
 import { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
@@ -28,6 +28,9 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
   const [newName, setNewName] = useState('');
   const [mkdirVisible, setMkdirVisible] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadFileName, setUploadFileName] = useState('');
   const isMobile = useIsMobile();
 
   useEffect(() => {
@@ -65,11 +68,20 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
 
   const onDrop = async (acceptedFiles: File[]) => {
     for (const file of acceptedFiles) {
+      setUploading(true);
+      setUploadProgress(0);
+      setUploadFileName(file.name);
       try {
-        await workspaceFilesApi.upload(workspaceId, file, currentPath);
+        await workspaceFilesApi.upload(workspaceId, file, currentPath, (percent) => {
+          setUploadProgress(percent);
+        });
         message.success(`${file.name} 上传成功`);
       } catch {
         message.error(`${file.name} 上传失败`);
+      } finally {
+        setUploading(false);
+        setUploadProgress(0);
+        setUploadFileName('');
       }
     }
     loadFiles();
@@ -153,7 +165,7 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
     try {
       const token = localStorage.getItem('dc-auth-storage');
       const accessToken = token ? JSON.parse(token)?.state?.accessToken : '';
-      const response = await fetch(url, {
+      const response = await fetch(url + '?download=1', {
         headers: accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}
       });
       if (!response.ok) throw new Error('下载失败');
@@ -242,12 +254,22 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
             <Upload
               showUploadList={false}
               customRequest={async ({ file }) => {
+                const f = file as File;
+                setUploading(true);
+                setUploadProgress(0);
+                setUploadFileName(f.name);
                 try {
-                  await workspaceFilesApi.upload(workspaceId, file as File, currentPath);
+                  await workspaceFilesApi.upload(workspaceId, f, currentPath, (percent) => {
+                    setUploadProgress(percent);
+                  });
                   message.success('上传成功');
                   loadFiles();
                 } catch {
                   message.error('上传失败');
+                } finally {
+                  setUploading(false);
+                  setUploadProgress(0);
+                  setUploadFileName('');
                 }
               }}
             >
@@ -261,6 +283,12 @@ export function FileManagerDrawer({ open, onClose, workspaceId }: FileManagerDra
       >
         <div {...getRootProps()} style={{ height: '100%' }}>
           <input {...getInputProps()} />
+          {uploading && (
+            <div style={{ marginBottom: 12 }}>
+              <Text type="secondary" style={{ fontSize: 12 }}>{uploadFileName}</Text>
+              <Progress percent={uploadProgress} size="small" status="active" />
+            </div>
+          )}
           {isDragActive && (
             <div style={{
               position: 'absolute',

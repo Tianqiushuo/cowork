@@ -1,4 +1,5 @@
-import { get, put, post } from '../../request';
+import { get, put, post, getToken } from '../../request';
+import { getApiUrl } from '../../config';
 
 interface FileInfo {
   filename: string;
@@ -46,11 +47,44 @@ export const workspaceFilesApi = {
     return { blob, filename };
   },
 
-  upload: async (wid: number, file: File, path?: string) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (path) formData.append('path', path);
-    return post<{ success: boolean; message: string }>(`/user/workspaces/${wid}/upload`, formData);
+  upload: async (wid: number, file: File, path?: string, onProgress?: (percent: number) => void) => {
+    return new Promise<{ success: boolean; message: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const formData = new FormData();
+      formData.append('file', file);
+      if (path) formData.append('path', path);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          const percent = Math.round((e.loaded / e.total) * 100);
+          onProgress(percent);
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const response = JSON.parse(xhr.responseText);
+            resolve(response.data ?? response);
+          } catch {
+            resolve({ success: true, message: '上传成功' });
+          }
+        } else {
+          reject(new Error(`上传失败: ${xhr.status}`));
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(new Error('网络错误'));
+      };
+
+      xhr.open('POST', getApiUrl(`/user/workspaces/${wid}/upload`));
+      const token = getToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.send(formData);
+    });
   },
 
   mkdir: (wid: number, name: string, path?: string) =>

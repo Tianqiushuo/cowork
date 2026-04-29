@@ -114,32 +114,48 @@ async def send_message(
             await db.rollback()
 
     # 4. 构建流式生成器：先发心跳再连 CoPaw，让前端立即收到响应
+    SSE_HEARTBEAT_INTERVAL = 15
+
     async def event_generator():
         copaw_response = None
         chunk_count = 0
         total_bytes = 0
         import time
         stream_start = time.time()
+        read_task = None
         try:
-            # 立即发送 SSE 心跳注释，让前端马上收到响应头
-            # SSE 规范中以 ":" 开头的行是注释，客户端会忽略内容
             logger.info(
                 "[SSE] stream_start session_id=%s workspace_id=%s agent_id=%s",
                 body.session_id, body.workspace_id, workspace.copaw_agent_id,
             )
             yield b": heartbeat\n\n"
 
-            # 此时前端已收到 HTTP 200 + 首字节，用户可看到"思考中"
             worker, actual_agent_id = await router_svc.route_by_workspace(
                 body.workspace_id, workspace.copaw_agent_id,
             )
             copaw_response = await worker.client.chat_stream(
                 actual_agent_id, copaw_request,
             )
-            async for chunk in copaw_response.aiter_bytes():
-                chunk_count += 1
-                total_bytes += len(chunk)
-                yield chunk
+            aiter = copaw_response.aiter_bytes().__aiter__()
+            while True:
+                if read_task is None:
+                    read_task = asyncio.ensure_future(
+                        aiter.__anext__(),
+                    )
+                done, _ = await asyncio.wait(
+                    {read_task}, timeout=SSE_HEARTBEAT_INTERVAL,
+                )
+                if done:
+                    try:
+                        chunk = read_task.result()
+                    except StopAsyncIteration:
+                        break
+                    read_task = None
+                    chunk_count += 1
+                    total_bytes += len(chunk)
+                    yield chunk
+                else:
+                    yield b": heartbeat\n\n"
         except asyncio.CancelledError:
             elapsed = time.time() - stream_start
             logger.warning(
@@ -156,6 +172,8 @@ async def send_message(
             )
             yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
         finally:
+            if read_task is not None and not read_task.done():
+                read_task.cancel()
             elapsed = time.time() - stream_start
             if copaw_response is not None:
                 await copaw_response.aclose()
@@ -228,15 +246,36 @@ async def reconnect_chat(
     )
     copaw_response = await worker.client.chat_stream(actual_agent_id, copaw_request)
 
+    SSE_HEARTBEAT_INTERVAL = 15
+
     async def event_generator():
+        read_task = None
         try:
-            async for chunk in copaw_response.aiter_bytes():
-                yield chunk
+            aiter = copaw_response.aiter_bytes().__aiter__()
+            while True:
+                if read_task is None:
+                    read_task = asyncio.ensure_future(
+                        aiter.__anext__(),
+                    )
+                done, _ = await asyncio.wait(
+                    {read_task}, timeout=SSE_HEARTBEAT_INTERVAL,
+                )
+                if done:
+                    try:
+                        chunk = read_task.result()
+                    except StopAsyncIteration:
+                        break
+                    read_task = None
+                    yield chunk
+                else:
+                    yield b": heartbeat\n\n"
         except asyncio.CancelledError:
             raise
         except Exception as e:
             yield f"data: {{\"error\": \"{str(e)}\"}}\n\n".encode()
         finally:
+            if read_task is not None and not read_task.done():
+                read_task.cancel()
             await copaw_response.aclose()
 
     return StreamingResponse(

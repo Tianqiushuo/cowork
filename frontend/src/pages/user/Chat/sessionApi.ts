@@ -77,7 +77,7 @@ function generateId(): string {
 
 // ─── 消息格式转换（后端扁平 → card 格式）────────────────────────────
 
-interface BackendMsg {
+export interface BackendMsg {
   role: string;
   content: string | { type: string; text?: string; [k: string]: unknown }[];
   type?: string;

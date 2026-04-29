@@ -194,9 +194,8 @@ def _patch_anyio_deliver_cancellation() -> None:
             should_retry = False
             current = asyncio.current_task()
             for task in self._tasks:
-                if task._must_cancel:  # type: ignore[attr-defined]
+                if task._must_cancel or task.done():
                     continue
-                # Only retry when there's a task that needs cancellation.
                 should_retry = True
 
                 if task is not current and (
@@ -217,14 +216,14 @@ def _patch_anyio_deliver_cancellation() -> None:
             for scope in self._child_scopes:
                 if not scope._shield and not scope.cancel_called:
                     should_retry = (
-                        _orig_deliver(scope, origin) or should_retry
+                        _patched_deliver(scope, origin) or should_retry
                     )
 
             # Schedule another callback if there are still tasks left.
             if origin is self:
                 if should_retry:
                     self._cancel_handle = asyncio.get_running_loop().call_soon(
-                        _orig_deliver, self, origin
+                        _patched_deliver, self, origin
                     )
                 else:
                     self._cancel_handle = None

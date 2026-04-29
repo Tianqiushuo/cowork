@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { message, Space, Alert } from 'antd';
 import { SparkCopyLine } from '@agentscope-ai/icons';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useStreamRecovery } from '@/hooks/useStreamRecovery';
 import {
   AgentScopeRuntimeWebUI,
   type IAgentScopeRuntimeWebUIRef,
@@ -94,6 +95,9 @@ export default function WorkspaceChatPage() {
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
   const openFileDrawer = useCallback(() => setFileDrawerOpen(true), []);
   const isMobile = useIsMobile();
+
+  // SSE 断连兜底恢复
+  useStreamRecovery(chatRef, currentPlatformIdRef);
 
   const [isIMSession, setIsIMSession] = useState(false);
 
@@ -364,6 +368,16 @@ export default function WorkspaceChatPage() {
       cancel: () => {
         const platformId = currentPlatformIdRef.current;
         if (platformId) chatApi.stopChat(workspaceId, platformId).catch(() => {});
+      },
+      reconnect: async (data: { session_id?: string; signal?: AbortSignal }): Promise<Response> => {
+        const uiSessionId = data.session_id ?? window.currentSessionId ?? '';
+        let platformId = sessionIdMap.current.get(uiSessionId);
+        if (!platformId) {
+          const num = Number(uiSessionId);
+          if (!isNaN(num) && num > 0 && num < 1e9) platformId = num;
+        }
+        if (!platformId || !workspaceId) return new Response(null, { status: 404 });
+        return chatApi.reconnect(workspaceId, platformId);
       },
     },
     sender: {

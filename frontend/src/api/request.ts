@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
+export function getToken(): string | null {
   const fromStore = useAuthStore.getState().accessToken;
   if (fromStore) return fromStore;
   try {

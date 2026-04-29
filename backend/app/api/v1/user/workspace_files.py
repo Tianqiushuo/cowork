@@ -128,6 +128,7 @@ async def read_file(
     workspace_id: int,
     filename: str,
     request: Request,
+    download: int = 0,
     principal: Principal = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -140,7 +141,12 @@ async def read_file(
     if not file_path.exists() or not file_path.is_file():
         raise NotFoundException("文件不存在")
 
-    # 文本文件返回JSON
+    # 下载模式：直接返回原始文件流
+    if download:
+        media_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        return FileResponse(file_path, media_type=media_type, filename=file_path.name)
+
+    # 预览模式：文本文件返回JSON
     text_extensions = ['.txt', '.md', '.json', '.xml', '.csv', '.log', '.py', '.js', '.ts', '.html', '.css']
     if any(filename.lower().endswith(ext) for ext in text_extensions):
         try:

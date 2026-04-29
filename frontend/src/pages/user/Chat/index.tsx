@@ -1,16 +1,15 @@
 /**
- * 聊天页面 — 完全仿照 CoPaw console/src/pages/Chat/index.tsx
+ * 聊天页面 — 基于 CoPaw console/src/pages/Chat/index.tsx
  *
- * 与 CoPaw 的唯一区别：
+ * 与 CoPaw 的区别：
  *   1. customFetch URL：/console/chat → /api/v1/user/chat（附带 workspace_id）
  *   2. sessionApi 用平台 API（workspacesApi / chatApi）替代 CoPaw 的 api 模块
  *   3. Auth：CoPaw token → 我们的 JWT token
- *
- * SSE 格式、tee()、persistStreamSession、updateSession 机制完全一致。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useResponsive } from 'ahooks';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useStreamRecovery } from '@/hooks/useStreamRecovery';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { message, Alert, Space } from 'antd';
@@ -19,13 +18,7 @@ import {
   AgentScopeRuntimeWebUI,
   type IAgentScopeRuntimeWebUIRef,
   type IAgentScopeRuntimeWebUIOptions,
-  type IAgentScopeRuntimeWebUIMessage,
-  Stream,
 } from '@agentscope-ai/chat';
-// @ts-ignore
-import AgentScopeRuntimeResponseBuilder from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/Response/Builder.js';
-// @ts-ignore
-import { AgentScopeRuntimeRunStatus } from '@agentscope-ai/chat/lib/AgentScopeRuntimeWebUI/core/AgentScopeRuntime/types.js';
 import { workspacesApi } from '@/api/modules/user/workspaces';
 import { chatApi } from '@/api/modules/user/chat';
 import { PlatformSessionApi } from './sessionApi';
@@ -62,34 +55,6 @@ function getToken(): string {
   } catch { return ''; }
 }
 
-function isFinalStatus(status?: string): boolean {
-  return (
-    status === AgentScopeRuntimeRunStatus.Completed ||
-    status === AgentScopeRuntimeRunStatus.Failed ||
-    status === AgentScopeRuntimeRunStatus.Canceled
-  );
-}
-
-function hasRenderableOutput(response: any): boolean {
-  if (response.status === AgentScopeRuntimeRunStatus.Failed) return true;
-  return response.output?.some((m: any) => (m.content?.length ?? 0) > 0) ?? false;
-}
-
-function cloneMessages(messages: IAgentScopeRuntimeWebUIMessage[]): IAgentScopeRuntimeWebUIMessage[] {
-  return JSON.parse(JSON.stringify(messages));
-}
-
-function getStreamingAssistantId(messages: IAgentScopeRuntimeWebUIMessage[]): string | null {
-  return (
-    [...messages].reverse().find((m) => {
-      const msg = m as any;
-      return msg.role === 'assistant' && (msg.msgStatus === 'generating' || (msg.cards?.length ?? 0) === 0);
-    })?.id ||
-    [...messages].reverse().find((m) => (m as any).role === 'assistant')?.id ||
-    null
-  );
-}
-
 // ─── 主组件 ────────────────────────────────────────────────────────
 
 export default function ChatPage() {
@@ -116,6 +81,9 @@ export default function ChatPage() {
 
   // SessionApi 实例（仿 CoPaw 的单例）
   const sessionApi = useMemo(() => new PlatformSessionApi(workspaceId), [workspaceId]);
+
+  // SSE 断连兜底恢复
+  useStreamRecovery(chatRef, currentPlatformIdRef);
 
   useEffect(() => {
     sessionApi.setChatRef(chatRef);
@@ -195,72 +163,6 @@ export default function ChatPage() {
     updateSession: sessionApi.updateSession.bind(sessionApi),
     removeSession: sessionApi.removeSession.bind(sessionApi),
   }), [sessionApi]);
-
-  // ── persistStreamSession（完全仿 CoPaw）──────────────────────────
-  const persistSessionMessages = useCallback(
-    async (sessionId: string, messages: IAgentScopeRuntimeWebUIMessage[]) => {
-      await sessionApi.updateSession({ id: sessionId, messages: cloneMessages(messages) } as any);
-    },
-    [sessionApi],
-  );
-
-  const persistStreamSession = useCallback(
-    (sessionId: string, readableStream: ReadableStream<Uint8Array>) => {
-      // 从组件内部获取当前消息列表（含用户消息）
-      const initialMessages = cloneMessages(
-        (chatRef.current as any)?.messages?.getMessages?.() as IAgentScopeRuntimeWebUIMessage[] || [],
-      );
-
-      const responseBuilder = new AgentScopeRuntimeResponseBuilder({
-        id: '', status: AgentScopeRuntimeRunStatus.Created, created_at: 0,
-      });
-
-      const assistantId = getStreamingAssistantId(initialMessages) || `stream-${sessionId}`;
-
-      void (async () => {
-        let cached = [...initialMessages];
-        try {
-          for await (const chunk of Stream({ readableStream })) {
-            let data: unknown;
-            try { data = JSON.parse(chunk.data); } catch { continue; }
-
-            const response = responseBuilder.handle(data as never) as any;
-            const isFinal = isFinalStatus(response.status);
-            const hasOutput = hasRenderableOutput(response);
-            const existingAssistant = cached.find((m) => m.id === assistantId);
-            const prevData = (existingAssistant as any)?.cards?.find(
-              (c: any) => c.code === 'AgentScopeRuntimeResponseCard',
-            )?.data;
-
-            let nextData: any = null;
-            if (hasOutput) {
-              nextData = { ...response };
-            } else if (isFinal && prevData) {
-              nextData = { ...prevData, status: response.status ?? prevData.status };
-            }
-
-            if (nextData) {
-              const assistantMsg: any = {
-                ...(existingAssistant || { id: assistantId, role: 'assistant' }),
-                id: assistantId, role: 'assistant',
-                cards: [{ code: 'AgentScopeRuntimeResponseCard', data: nextData }],
-                msgStatus: isFinal ? 'finished' : 'generating',
-              };
-              const idx = cached.findIndex((m) => m.id === assistantId);
-              cached = idx >= 0
-                ? [...cached.slice(0, idx), assistantMsg, ...cached.slice(idx + 1)]
-                : [...cached, assistantMsg];
-              await persistSessionMessages(sessionId, cached);
-            }
-            if (!isFinal) continue;
-          }
-        } catch (e) {
-          console.error('[persistStreamSession] error:', e);
-        }
-      })();
-    },
-    [persistSessionMessages],
-  );
 
   // ── customFetch（仿 CoPaw，只改 URL 和请求体）──────────────────────
   const customFetch = useCallback(async (data: {
@@ -344,7 +246,7 @@ export default function ChatPage() {
     if (!response.ok || !response.body) return response;
 
     return response;
-  }, [workspaceId, sessionApi, persistStreamSession]);
+  }, [workspaceId, sessionApi]);
 
   const copyResponse = useCallback(
     async (response: CopyableResponse) => {
