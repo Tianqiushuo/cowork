@@ -8,6 +8,8 @@ BASE_PORT=${COPAW_BASE_PORT:-8088}
 POOL_SIZE=${COPAW_POOL_SIZE:-5}
 MAX_AGENTS=${COPAW_MAX_AGENTS_PER_WORKER:-10}
 
+bash "$(dirname "$0")/setup_sandbox_network.sh"
+
 echo "Starting CoPaw worker cluster: pool_size=$POOL_SIZE, base_port=$BASE_PORT"
 
 COPAW_PYTHON="/root/cowork-sundray/CoPaw/venv/bin/python"

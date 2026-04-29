@@ -1,7 +1,9 @@
+import asyncio
 import json
 import logging
 import os
 import shutil
+import time as _time
 import uuid
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +22,7 @@ from app.models import (
 )
 from app.schemas.workspace import WorkspaceResponse, UseTemplateResponse, CreateWorkspaceRequest
 from app.services.copaw_client import CoPawApiClient
-from app.services.agent_router import AgentRouter
+from app.services.agent_router import AgentRouter, RELEASE_LOCK_SCRIPT
 from app.services.model_service import ModelService
 from app.services.hrm_sys_user_service import HrmSysUserService
 from app.deps import Principal
@@ -70,15 +72,38 @@ async def _sync_workspace_async(
 
     此函数在 HTTP 响应返回后独立运行，自建 DB session。
     通过 agent_router.pick_worker() 选择目标 worker。
+    使用 Redis 分布式锁防止同一 workspace 并发同步导致双重分配。
     """
-    # 原子选择一个有空位的 worker
-    worker = await agent_router.pick_worker()
-    copaw = worker.client
+    redis = agent_router.redis
+    lock_key = f"copaw:pool:sync_lock:ws-{workspace_id}"
+    lock_owner = f"{os.getpid()}:{workspace_id}:{_time.time()}"
+    lock_ttl = 120
+
+    acquired = False
+    for _ in range(10):
+        acquired = await redis.set(
+            lock_key, lock_owner, nx=True, ex=lock_ttl,
+        )
+        if acquired:
+            break
+        await asyncio.sleep(0.5)
+
+    if not acquired:
+        logger.info(
+            f"_sync_workspace_async: ws-{workspace_id} "
+            f"锁未获取，跳过（另一个同步任务进行中）"
+        )
+        return
+
+    worker = None
     try:
         async with async_session_maker() as db:
             ws = await db.get(BusinessWorkspace, workspace_id)
             if not ws or ws.sync_status == "synced":
                 return
+
+            worker = await agent_router.pick_worker()
+            copaw = worker.client
 
             # 1. 准备目录
             workspace_dir = Path(WORKSPACE_ROOT, str(org_id), str(workspace_id))
@@ -307,11 +332,11 @@ async def _sync_workspace_async(
 
     except Exception as e:
         logger.exception(f"后台同步失败 workspace={workspace_id}")
-        # 回退预留位置
-        try:
-            await agent_router.release_reservation(worker.url)
-        except Exception:
-            pass
+        if worker:
+            try:
+                await agent_router.release_reservation(worker.url)
+            except Exception:
+                pass
         try:
             async with async_session_maker() as db:
                 ws = await db.get(BusinessWorkspace, workspace_id)
@@ -322,6 +347,14 @@ async def _sync_workspace_async(
                     await db.commit()
         except Exception:
             logger.exception(f"记录同步失败失败 workspace={workspace_id}")
+    finally:
+        if acquired:
+            try:
+                await redis.eval(
+                    RELEASE_LOCK_SCRIPT, 1, lock_key, lock_owner,
+                )
+            except Exception:
+                pass
 
 
 class WorkspaceService:

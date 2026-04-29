@@ -64,6 +64,9 @@ echo "[2/7] 创建存储目录..."
 mkdir -p "$STORAGE_ROOT"
 echo "✓ $STORAGE_ROOT"
 
+# ========== 2.5 初始化沙箱隔离网络 ==========
+bash "$PROJECT_DIR/scripts/setup_sandbox_network.sh"
+
 # ========== 3. 创建 MySQL 数据库 ==========
 echo "[3/7] 创建 MySQL 数据库..."
 mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -p"$MYSQL_PASSWORD" -e \

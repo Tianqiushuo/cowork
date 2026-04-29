@@ -141,11 +141,14 @@ class AgentRunner(Runner):
             sandbox = None
             try:
                 from agentscope_runtime.sandbox.box.sandbox import Sandbox
+                from agentscope_runtime.sandbox.enums import SandboxType
+                import copaw.sandbox.hardened_sandbox  # noqa: F401
 
                 sandbox = Sandbox(
                     workspace_dir=str(
                         self.workspace_dir if self.workspace_dir else WORKING_DIR
                     ),
+                    sandbox_type=SandboxType("copaw_hardened"),
                 )
                 sandbox.__enter__()
                 self._sandbox = sandbox
