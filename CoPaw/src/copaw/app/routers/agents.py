@@ -239,44 +239,59 @@ async def create_agent(
     from ...config.config import (
         ChannelConfig,
         MCPConfig,
-        MCPClientConfig,
         HeartbeatConfig,
         ToolsConfig,
     )
 
     # If agent.json already exists (e.g. agent being re-registered after
-    # worker restart), preserve existing mcp.clients so user-installed and
-    # template-bundled MCPs survive the re-creation.
-    existing_mcp = MCPConfig()
+    # worker restart), restore the full config so ALL user-modified fields
+    # (running, channels, heartbeat, tools, llm_routing, mcp,
+    # system_prompt_files, security, etc.) survive the re-creation.
+    existing_config: AgentProfileConfig | None = None
     agent_json_path = workspace_dir / "agent.json"
     if agent_json_path.exists():
         try:
             with open(agent_json_path, encoding="utf-8") as _f:
-                _existing = json.load(_f)
-            _existing_clients = _existing.get("mcp", {}).get("clients", {})
-            if _existing_clients:
-                existing_mcp = MCPConfig(
-                    clients={
-                        k: MCPClientConfig(**v)
-                        for k, v in _existing_clients.items()
-                    }
-                )
+                _existing_data = json.load(_f)
+            existing_config = AgentProfileConfig(
+                id=new_id,
+                name=request.name,
+                **{
+                    k: v
+                    for k, v in _existing_data.items()
+                    if k not in ("id", "name", "description",
+                                 "workspace_dir")
+                },
+            )
+            logger.info(
+                "Restored existing agent config from %s",
+                agent_json_path,
+            )
         except Exception as _e:
             logger.warning(
-                "Failed to restore MCP config from existing agent.json: %s", _e
+                "Failed to restore config from existing agent.json, "
+                "using defaults: %s",
+                _e,
             )
 
-    agent_config = AgentProfileConfig(
-        id=new_id,
-        name=request.name,
-        description=request.description,
-        workspace_dir=str(workspace_dir),
-        language=request.language,
-        channels=ChannelConfig(),
-        mcp=existing_mcp,
-        heartbeat=HeartbeatConfig(),
-        tools=ToolsConfig(),
-    )
+    if existing_config is not None:
+        agent_config = existing_config
+        agent_config.description = request.description
+        agent_config.workspace_dir = str(workspace_dir)
+        if request.language:
+            agent_config.language = request.language
+    else:
+        agent_config = AgentProfileConfig(
+            id=new_id,
+            name=request.name,
+            description=request.description,
+            workspace_dir=str(workspace_dir),
+            language=request.language,
+            channels=ChannelConfig(),
+            mcp=MCPConfig(),
+            heartbeat=HeartbeatConfig(),
+            tools=ToolsConfig(),
+        )
 
     # Initialize workspace with default files
     _initialize_agent_workspace(

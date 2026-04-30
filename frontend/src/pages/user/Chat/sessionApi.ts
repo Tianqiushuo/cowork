@@ -335,13 +335,14 @@ export class PlatformSessionApi implements IAgentScopeRuntimeWebUISessionAPI {
           return !existsInBackend;
         });
 
-        // 排序：网页会话在前，IM 固定会话在后（仅 IM 时顺序不变，与 Chat 页 is_channel_fixed 判定一致）
         const sortedMerged = [...merged].sort((a, b) => {
           const aIsIM = !!a.meta?.isChannelFixed;
           const bIsIM = !!b.meta?.isChannelFixed;
-          if (aIsIM && !bIsIM) return 1;
-          if (!aIsIM && bIsIM) return -1;
-          return 0;
+          if (aIsIM && !bIsIM) return -1;
+          if (!aIsIM && bIsIM) return 1;
+          const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return bTime - aTime;
         });
 
         this.sessionList = [...preserved, ...sortedMerged];

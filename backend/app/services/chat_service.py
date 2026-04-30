@@ -142,7 +142,7 @@ class ChatService:
             select(Session).where(
                 Session.workspace_id == workspace_id,
                 Session.status == 'active'
-            )
+            ).order_by(Session.created_at.desc())
         )
         return [SessionResponse.model_validate(s) for s in result.scalars().all()]
 
