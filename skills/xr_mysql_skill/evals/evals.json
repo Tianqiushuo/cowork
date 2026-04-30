@@ -1,0 +1,47 @@
+{
+  "skill_name": "XR-MYSQL-SKILL",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我查一下江苏区目前跟单中的项目有多少个，总预签金额是多少",
+      "expected_output": "生成 SQL 查询 crm_project_info_t，条件 region_name='江苏区' AND project_status_code='0'，使用 COUNT 和 SUM(advance_amount) 聚合，返回统计结果表格",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "看看哪些渠道超过60天没有跟进了，按未跟进天数从高到低排",
+      "expected_output": "生成 SQL 查询 crm_channel_info_t，条件 unfollow_days > 60，ORDER BY unfollow_days DESC，返回渠道名称、渠道经理、未跟进天数等字段的明细表格",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "统计一下各大区本月的签约项目数量和签约金额",
+      "expected_output": "生成 SQL 查询 crm_project_info_t，条件 project_status_code='1' 且 advance_date 在本月范围内，GROUP BY region_name，返回各大区统计表格",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "查一下客户名称包含'大学'的所有客户，要看到客户等级和所在城市",
+      "expected_output": "生成 SQL 查询 crm_customer_info_t，条件 customer_name LIKE '%大学%'，SELECT 包含 customer_name、customer_level_name、province_name、city_name，返回明细表格",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "帮我拉一下教育行业预签金额TOP10的项目，要带上客户名称和渠道名称",
+      "expected_output": "生成 SQL 查询 crm_project_info_t，条件 big_industry_name LIKE '%教育%'，ORDER BY advance_amount DESC LIMIT 10，返回项目名称、客户名称、渠道名称、预签金额等字段",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "最近30天有多少条跟进日报，按日报类型分别统计一下",
+      "expected_output": "生成 SQL 查询 crm_follow_up_logs_t，条件 log_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)，GROUP BY log_type_name，使用 COUNT 聚合，返回统计表格",
+      "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "查一下苏南办的高价值渠道有哪些，签约状态是什么",
+      "expected_output": "生成 SQL 查询 crm_channel_info_t，条件 office_name LIKE '%苏南%' AND is_high_value_channel=1，返回渠道名称、渠道等级、签约状态、渠道经理等字段",
+      "files": []
+    }
+  ]
+}
