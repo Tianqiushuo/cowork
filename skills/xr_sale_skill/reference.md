@@ -517,14 +517,23 @@ python <skill路径>/scripts/export_crm_arrays_to_excel.py --json "路径/到/�
 
 ### 项目侧
 
+> 以下字段来自 `openUserInfo` 的 `CustomerProjectRecord` 和 `getAgentProjectInfoName` 接口。
+
+- `项目ID`（仅 `getAgentProjectInfoName`）
 - `项目名称`
+- `项目简称`（仅 `getAgentProjectInfoName`）
 - `渠道名称`
+- `客户名称`（仅 `getAgentProjectInfoName`，用于后续调用 `openUserInfo`）
+- `小行业`（仅 `getAgentProjectInfoName`）
+- `创建日期`（仅 `getAgentProjectInfoName`）
+- `预签日期`
+- `预签金额`（仅 `getAgentProjectInfoName`）
 - `跟进人`
 - `项目状态`
 - `风险状态`
-- `预签日期`
-- `项目风险点及下一步工作计划`
-- `丢单原因`
+- `项目进展`（仅 `getAgentProjectInfoName`）
+- `项目风险点及下一步工作计划`（仅 `openUserInfo`）
+- `丢单原因`（仅 `openUserInfo`）
 
 ### 订单侧
 

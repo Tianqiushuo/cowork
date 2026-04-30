@@ -1,6 +1,9 @@
 # 项目分析
 
-执行项目分析前，必须已完成客户识别和基础战报（见 [step1_customer_report.md](step1_customer_report.md)）。
+执行项目分析前，根据入口不同有两种路径：
+
+- **路径 1（从客户战报进入）**：必须已完成客户识别和基础战报（见 [step1_customer_report.md](step1_customer_report.md)）
+- **路径 2（从项目查询进入）**：必须已完成项目查询（见 [step0_project_query.md](step0_project_query.md)），静默获取客户数据
 
 ## 规范性文档（分析逻辑与判断依据）
 
@@ -14,12 +17,37 @@
 - **标准项目分析**：已识别出至少 **1 条活跃项目**（判定规则见 [step1_customer_report.md](step1_customer_report.md)「活跃线索与活跃项目识别」），且用户明确选择项目分析。对客户可见的每一条项目分析，结构必须以 [reference.md](../reference.md) **§5 项目分析模板**为准。
 - **若无活跃项目、仅有历史项目记录**：不要硬套在跟项目的口吻；应明确说明「当前未识别到跟进中的活跃项目，仅有历史项目记录」，并引导 **历史项目复盘**。若用户坚持要「项目分析」，采用 §5 规定的 `### 历史项目复盘：<项目名称>`，版式与活跃项目相同，**显著标注「非当前在跟项目」**，基于内部 **CRM 项目档案**（内部分析可读原始数组名，对用户输出称「CRM 项目档案」）裁剪摘要，侧重丢单说明、风险与下一步、渠道与经验沉淀。
 
+## 两种入口路径的数据获取策略
+
+### 路径 1：从客户战报进入（场景 4）
+
+已通过 `openUserInfo` 获取客户完整数据，包括：
+- `CustomerProjectRecord`（项目档案）
+- `CustomerVisitRecord`（拜访记录）
+- `CustomerClueInfo`（线索档案）
+- `CustomerOrderInfo`（历史订单）
+- `CustomerContactInfo`（联系人）
+
+用户已看到基础战报，已完成追问补充信息和分析模式确认。
+
+### 路径 2：从项目查询进入（场景 6）
+
+通过 `getAgentProjectInfoName` 获取项目基本信息后：
+
+1. 提取项目返回的 `客户名称` 字段
+2. 使用客户名称调用 `openUserInfo` 获取客户完整数据（**静默执行，不输出基础战报**）
+3. 按 [step1_customer_report.md](step1_customer_report.md) 规则裁剪大数组
+4. 在 `CustomerProjectRecord` 数组中匹配当前项目（按项目ID或项目名称）
+5. **跳过追问补充信息和分析模式确认**，直接进入项目分析
+6. 若用户主动提供补充信息（会议纪要、拜访记录等），在分析中结合使用
+
 ## 数据来源（必须双接口交叉验证）
 
 在已进入战报流程、已调用 `openUserInfo` 的前提下，**每一条**项目分析还须完成线索侧对照：
 
-1. **客户信息接口**（`openUserInfo`）：主依据 `CustomerProjectRecord`（项目名称、渠道名称、跟进人、项目状态、风险状态、预签日期、项目风险点及下一步工作计划、丢单原因等）；交叉使用 `CustomerClueInfo`、`CustomerVisitRecord`、`CustomerContactInfo`、`CustomerOrderInfo` 及订单渠道字段。调用须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」与 [step1_customer_report.md](step1_customer_report.md)）。数组须先按 step1 裁剪再推理，禁止把空字段、`null` 当事实。
-2. **线索查询接口**（`getAgentClueList`）：规范与参数见 [step0_clue_query.md](step0_clue_query.md)；请求须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」），且请求体含 **`page`、`pageSize`、`sortRule`**（对照客户时可用默认 `page=1`、`pageSize=10`、`sortRule` 为 `更新时间-倒序` 或与用户意图一致）。**至少**使用 `LeadCustomerName` 与客户工商全称（或可识别的客户简称）查询，将返回记录（**单次条数 ≤ `pageSize`**；响应 **`count` 为个人线索总数**）与当前项目在**时间线、需求描述、渠道、状态**上对照；用于补充验证，**非穷尽**全量线索。若无匹配，在输出依据中写明「线索平台未返回匹配记录」或「本次查询无可用对照线索」。
+1. **项目查询接口**（`getAgentProjectInfoName`，仅路径 2）：项目基本信息（项目ID、项目名称、项目简称、渠道名称、客户名称、小行业、创建日期、预签日期、预签金额、跟进人、项目状态、风险状态、项目进展）。调用须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」与 [step0_project_query.md](step0_project_query.md)）。
+2. **客户信息接口**（`openUserInfo`）：主依据 `CustomerProjectRecord`（项目名称、渠道名称、跟进人、项目状态、风险状态、预签日期、项目风险点及下一步工作计划、丢单原因等）；交叉使用 `CustomerClueInfo`、`CustomerVisitRecord`、`CustomerContactInfo`、`CustomerOrderInfo` 及订单渠道字段。调用须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」与 [step1_customer_report.md](step1_customer_report.md)）。数组须先按 step1 裁剪再推理，禁止把空字段、`null` 当事实。
+3. **线索查询接口**（`getAgentClueList`）：规范与参数见 [step0_clue_query.md](step0_clue_query.md)；请求须含 **`Authorization`** 头（取值见 [SKILL.md](../SKILL.md)「内部 HTTP 鉴权」），且请求体含 **`page`、`pageSize`、`sortRule`**（对照客户时可用默认 `page=1`、`pageSize=10`、`sortRule` 为 `更新时间-倒序` 或与用户意图一致）。**至少**使用 `LeadCustomerName` 与客户工商全称（或可识别的客户简称）查询，将返回记录（**单次条数 ≤ `pageSize`**；响应 **`count` 为个人线索总数**）与当前项目在**时间线、需求描述、渠道、状态**上对照；用于补充验证，**非穷尽**全量线索。若无匹配，在输出依据中写明「线索平台未返回匹配记录」或「本次查询无可用对照线索」。
 
 **禁止**：无内部档案字段、无用户补充、无公开可核验信息时，编造决策人、预算、竞品态度、招标结果等。
 
@@ -30,6 +58,7 @@
 
 | 内部数据源/字段（内部分析可用） | 对用户说法（示例） |
 | --- | --- |
+| `getAgentProjectInfoName` 接口整体 | 项目档案查询结果、项目档案 |
 | `openUserInfo` 接口整体 | 内部客户档案查询结果、客户档案 |
 | `CustomerProjectRecord` | CRM 项目档案、项目档案 |
 | `CustomerVisitRecord` | 客户拜访记录 |
