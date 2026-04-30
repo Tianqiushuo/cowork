@@ -1,6 +1,10 @@
 import httpx
+import json
 import logging
+import os
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 from app.core.exceptions import CoPawSyncException
 
@@ -103,15 +107,28 @@ class CoPawApiClient:
         # 防止 Agent 通过读取 agent.json 获知宿主机路径
         if workspace_dir and result.get("id"):
             try:
-                import json
-                from pathlib import Path
                 agent_json_path = Path(workspace_dir) / "agent.json"
                 if agent_json_path.exists():
                     with open(agent_json_path, 'r', encoding='utf-8') as f:
                         agent_config = json.load(f)
                     agent_config["workspace_dir"] = "/workspace"
-                    with open(agent_json_path, 'w', encoding='utf-8') as f:
-                        json.dump(agent_config, f, ensure_ascii=False, indent=2)
+                    # 原子写入，避免并发读取到截断文件
+                    tmp = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            mode="w", dir=agent_json_path.parent,
+                            prefix=".agent_", suffix=".json",
+                            delete=False, encoding="utf-8",
+                        ) as tf:
+                            json.dump(agent_config, tf, ensure_ascii=False, indent=2)
+                            tf.flush()
+                            os.fsync(tf.fileno())
+                            tmp = Path(tf.name)
+                        tmp.replace(agent_json_path)
+                        tmp = None
+                    finally:
+                        if tmp is not None and tmp.exists():
+                            tmp.unlink(missing_ok=True)
             except Exception as e:
                 logger.warning(f"Failed to sanitize agent.json workspace_dir: {e}")
 

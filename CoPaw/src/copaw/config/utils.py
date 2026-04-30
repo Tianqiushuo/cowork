@@ -531,17 +531,37 @@ def load_config(config_path: Optional[Path] = None) -> Config:
 
 
 def save_config(config: Config, config_path: Optional[Path] = None) -> None:
-    """Save the config to the file."""
+    """Save the config to the file (atomic write)."""
+    import tempfile
+
     if config_path is None:
         config_path = get_config_path()
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w", encoding="utf-8") as file:
-        json.dump(
-            config.model_dump(mode="json", by_alias=True),
-            file,
-            indent=2,
-            ensure_ascii=False,
-        )
+
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=config_path.parent,
+            prefix=f".{config_path.stem}_",
+            suffix=config_path.suffix,
+            delete=False,
+            encoding="utf-8",
+        ) as f:
+            json.dump(
+                config.model_dump(mode="json", by_alias=True),
+                f,
+                indent=2,
+                ensure_ascii=False,
+            )
+            f.flush()
+            os.fsync(f.fileno())
+            tmp = Path(f.name)
+        tmp.replace(config_path)
+        tmp = None
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
 def get_heartbeat_config(agent_id: Optional[str] = None) -> HeartbeatConfig:

@@ -1054,60 +1054,71 @@ def reconcile_workspace_manifest(workspace_dir: Path) -> dict[str, Any]:
         }
 
         for skill_name, skill_dir in sorted(discovered.items()):
-            existing = skills.get(skill_name) or {}
-            enabled = bool(existing.get("enabled", False))
-            channels = existing.get("channels") or ["all"]
+            try:
+                existing = skills.get(skill_name) or {}
+                enabled = bool(existing.get("enabled", False))
+                channels = existing.get("channels") or ["all"]
 
-            # Source logic:
-            # - If name NOT in builtin_names -> customized
-            # - If name IN builtin_names AND signature matches pool builtin
-            #   -> builtin
-            # - If name IN builtin_names BUT signature differs -> customized
-            workspace_signature = _build_signature(skill_dir)
-            is_builtin_name = _is_builtin_skill(skill_name, builtin_names)
-
-            if is_builtin_name:
-                pool_entry = pool_manifest.get("skills", {}).get(skill_name)
-                pool_signature = (
-                    pool_entry.get("signature", "") if pool_entry else ""
+                workspace_signature = _build_signature(skill_dir)
+                is_builtin_name = _is_builtin_skill(
+                    skill_name, builtin_names,
                 )
-                source = (
-                    "builtin"
-                    if workspace_signature == pool_signature
-                    else "customized"
-                )
-            else:
-                source = "customized"
 
-            metadata = _build_skill_metadata(
-                skill_name,
-                skill_dir,
-                source=source,
-                protected=False,
-                signature=workspace_signature,
-            )
-            next_entry = {
-                "enabled": enabled,
-                "channels": channels,
-                "source": source,
-                "metadata": metadata,
-                "requirements": metadata["requirements"],
-                "sync_to_pool": _compute_sync_to_pool(
+                if is_builtin_name:
+                    pool_entry = (
+                        pool_manifest.get("skills", {}).get(skill_name)
+                    )
+                    pool_signature = (
+                        pool_entry.get("signature", "")
+                        if pool_entry
+                        else ""
+                    )
+                    source = (
+                        "builtin"
+                        if workspace_signature == pool_signature
+                        else "customized"
+                    )
+                else:
+                    source = "customized"
+
+                metadata = _build_skill_metadata(
                     skill_name,
                     skill_dir,
-                    pool_manifest,
-                    {
-                        "source": source,
-                        "sync_to_pool": existing.get("sync_to_pool") or {},
-                    },
-                    workspace_signature=workspace_signature,
-                ),
-                "updated_at": _timestamp(),
-            }
-            if "config" in existing:
-                next_entry["config"] = existing.get("config")
-            skills[skill_name] = next_entry
-            skills[skill_name].pop("sync_to_hub", None)
+                    source=source,
+                    protected=False,
+                    signature=workspace_signature,
+                )
+                next_entry = {
+                    "enabled": enabled,
+                    "channels": channels,
+                    "source": source,
+                    "metadata": metadata,
+                    "requirements": metadata["requirements"],
+                    "sync_to_pool": _compute_sync_to_pool(
+                        skill_name,
+                        skill_dir,
+                        pool_manifest,
+                        {
+                            "source": source,
+                            "sync_to_pool": (
+                                existing.get("sync_to_pool") or {}
+                            ),
+                        },
+                        workspace_signature=workspace_signature,
+                    ),
+                    "updated_at": _timestamp(),
+                }
+                if "config" in existing:
+                    next_entry["config"] = existing.get("config")
+                skills[skill_name] = next_entry
+                skills[skill_name].pop("sync_to_hub", None)
+            except Exception as e:
+                logger.error(
+                    "Skipping skill '%s' (%s): %s",
+                    skill_name,
+                    skill_dir,
+                    e,
+                )
 
         for skill_name in list(skills):
             if skill_name not in discovered:

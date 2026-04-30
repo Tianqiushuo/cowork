@@ -1181,7 +1181,19 @@ def load_agent_config(agent_id: str) -> AgentProfileConfig:
         return fallback_config
 
     with open(agent_config_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError:
+            import time
+            for _retry in range(2):
+                time.sleep(0.05)
+                with open(agent_config_path, "r", encoding="utf-8") as f2:
+                    try:
+                        data = json.load(f2)
+                        break
+                    except json.JSONDecodeError:
+                        if _retry == 1:
+                            raise
 
     # Normalize legacy ~/.copaw-bound paths to current WORKING_DIR.
     # This keeps COPAW_WORKING_DIR effective even if existing agent.json
@@ -1202,6 +1214,9 @@ def save_agent_config(
 ) -> None:
     """Save agent configuration to workspace/agent.json.
 
+    Uses atomic write (tempfile + rename) to prevent concurrent readers
+    from seeing truncated content.
+
     Args:
         agent_id: Agent ID
         agent_config: Complete agent configuration to save
@@ -1209,6 +1224,8 @@ def save_agent_config(
     Raises:
         ValueError: If agent ID not found in root config
     """
+    import tempfile
+
     from .utils import load_config
 
     config = load_config()
@@ -1222,13 +1239,30 @@ def save_agent_config(
 
     agent_config_path = workspace_dir / "agent.json"
 
-    with open(agent_config_path, "w", encoding="utf-8") as f:
-        json.dump(
-            agent_config.model_dump(exclude_none=True),
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=agent_config_path.parent,
+            prefix=".agent_",
+            suffix=".json",
+            delete=False,
+            encoding="utf-8",
+        ) as f:
+            json.dump(
+                agent_config.model_dump(exclude_none=True),
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
+            f.flush()
+            os.fsync(f.fileno())
+            tmp = Path(f.name)
+        tmp.replace(agent_config_path)
+        tmp = None
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
 def migrate_legacy_config_to_multi_agent() -> bool:

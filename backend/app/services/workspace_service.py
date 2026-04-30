@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 import time as _time
 import uuid
 from pathlib import Path
@@ -57,6 +58,33 @@ _AGENT_MD_FILES = [
 ]
 
 
+def _write_json_atomic(path: Path, data: dict) -> None:
+    """Write JSON to *path* atomically (tempfile + rename).
+
+    Safe against concurrent readers on local and NFS filesystems.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=path.parent,
+            prefix=f".{path.stem}_",
+            suffix=path.suffix,
+            delete=False,
+            encoding="utf-8",
+        ) as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+            tmp = Path(f.name)
+        tmp.replace(path)
+        tmp = None
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
 async def _sync_workspace_async(
     workspace_id: int,
     user_id: int,
@@ -96,6 +124,7 @@ async def _sync_workspace_async(
         return
 
     worker = None
+    copaw_agent_id = None
     try:
         async with async_session_maker() as db:
             ws = await db.get(BusinessWorkspace, workspace_id)
@@ -275,10 +304,6 @@ async def _sync_workspace_async(
                 )
                 db.add(binding)
 
-            # 写回 agent.json
-            with open(agent_json_path, "w", encoding="utf-8") as f:
-                json.dump(agent_cfg, f, ensure_ascii=False, indent=2)
-
             # 8. 设置默认模型（写入 agent_cfg，由步骤 9 统一同步到 CoPaw）
             try:
                 user_result = await db.execute(select(User).where(User.id == user_id))
@@ -289,7 +314,6 @@ async def _sync_workspace_async(
                     dept_hierarchy = hrm_svc.dept_hierarchy_from_row(hrm_row)
                     dept_id = (hrm_row.dept_id or "").strip() or None if hrm_row else None
                     dept_name = (hrm_row.dept_name or "").strip() or None if hrm_row else None
-                    from app.deps import Principal
                     principal = Principal(
                         user_id=user.id,
                         org_id=org_id,
@@ -306,10 +330,11 @@ async def _sync_workspace_async(
                             "provider_id": provider.provider_key,
                             "model": entry.model_key,
                         }
-                        with open(agent_json_path, "w", encoding="utf-8") as f:
-                            json.dump(agent_cfg, f, ensure_ascii=False, indent=2)
             except Exception as e:
                 logger.warning(f"设置默认模型失败: {e}")
+
+            # 写回 agent.json（原子写入，合并模板配置 + 默认模型）
+            _write_json_atomic(agent_json_path, agent_cfg)
 
             # 9. 最后 1 次 HTTP：触发 CoPaw schedule_agent_reload
             await copaw.update_agent(copaw_agent_id, agent_cfg)
@@ -332,6 +357,17 @@ async def _sync_workspace_async(
 
     except Exception as e:
         logger.exception(f"后台同步失败 workspace={workspace_id}")
+        # 清理残留 agent（POST 成功但后续步骤失败的情况）
+        if worker and copaw_agent_id:
+            try:
+                await worker.client.delete_agent(copaw_agent_id)
+                logger.info(
+                    f"清理残留 agent {copaw_agent_id} on {worker.url}"
+                )
+            except Exception:
+                logger.warning(
+                    f"清理残留 agent 失败 {copaw_agent_id}"
+                )
         if worker:
             try:
                 await agent_router.release_reservation(worker.url)
@@ -344,6 +380,8 @@ async def _sync_workspace_async(
                     ws.sync_status = "sync_failed"
                     ws.sync_retry_count = (ws.sync_retry_count or 0) + 1
                     ws.last_sync_error = str(e)[:2000]
+                    ws.copaw_agent_id = str(uuid.uuid4())
+                    ws.copaw_instance_url = None
                     await db.commit()
         except Exception:
             logger.exception(f"记录同步失败失败 workspace={workspace_id}")
