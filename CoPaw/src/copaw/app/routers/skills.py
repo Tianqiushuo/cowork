@@ -691,6 +691,11 @@ async def upload_skill_zip(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result.get("conflicts"):
         raise HTTPException(status_code=409, detail=result)
+    if result.get("count", 0) == 0 and not result.get("conflicts"):
+        raise HTTPException(
+            status_code=422,
+            detail="Skill 导入失败: 请检查 SKILL.md frontmatter 格式（name 和 description 字段必须存在且 YAML 格式正确）",
+        )
     if enable and result.get("count", 0) > 0:
         schedule_agent_invalidate(request, workspace.agent_id)
     return result
