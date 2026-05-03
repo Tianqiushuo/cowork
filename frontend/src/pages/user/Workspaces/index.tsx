@@ -25,7 +25,7 @@ const HEADER_GRADIENTS = [
 
 /** 用户新建个人 Agent 时表单默认应用图标（可再上传替换） */
 const DEFAULT_USER_AGENT_APP_ICON_URL =
-  'https://prm.epass.sundray.com/static/sundray-portal/clue/20260401/defAiImg_20260401155631.png';
+  'https://prm.epass.sundray.com/static/sundray-portal/agent%E5%A4%B4%E5%83%8F/20260503/Snipaste_2026-05-03_23-29-55_20260503233155.png';
 
 export default function WorkspacesPage() {
   const { t } = useTranslation();

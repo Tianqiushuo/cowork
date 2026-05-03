@@ -24,7 +24,7 @@ const APP_LAYER_DICT_TYPE = 'AI智能体应用分层';
 const APP_TAG_DICT_TYPE = 'AI智能体应用标签';
 
 const DEFAULT_USER_AGENT_APP_ICON_URL =
-  'https://prm.epass.sundray.com/static/sundray-portal/clue/20260401/defAiImg_20260401155631.png';
+  'https://prm.epass.sundray.com/static/sundray-portal/agent%E5%A4%B4%E5%83%8F/20260503/Snipaste_2026-05-03_23-29-55_20260503233155.png';
 
 function normalizeExampleQuestions(raw: unknown): { title?: string; content?: string }[] {
   if (!Array.isArray(raw)) return [];
