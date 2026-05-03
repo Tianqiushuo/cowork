@@ -32,15 +32,18 @@ async def _resolve_suggested_scope_names(
 ) -> list[str]:
     if suggested_scope_type != "department" or not suggested_scope_ids:
         return []
-    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(
-        list(suggested_scope_ids)
-    )
-    names: list[str] = []
-    for row in rows:
-        name = str(row.get("name") or "").strip()
-        if name:
-            names.append(name)
-    return names
+    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(list(suggested_scope_ids))
+    return [str(r.get("name") or "").strip() for r in rows if str(r.get("name") or "").strip()]
+
+
+async def _resolve_suggested_user_names(db: AsyncSession, user_ids) -> list[str]:
+    if not user_ids:
+        return []
+    ids = [int(uid) for uid in user_ids if str(uid).strip().isdigit()]
+    if not ids:
+        return []
+    result = await db.execute(select(User.name).where(User.id.in_(ids)))
+    return [row[0] for row in result.all() if row[0]]
 
 
 @router.get("", response_model=PaginatedData[ReviewResponse])
@@ -121,6 +124,7 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
     suggested_scope_names = await _resolve_suggested_scope_names(
         db, review.suggested_scope_type, review.suggested_scope_ids
     )
+    suggested_user_names = await _resolve_suggested_user_names(db, review.suggested_user_ids)
 
     payload = ReviewResponse.model_validate(review).model_dump()
     payload.update({
@@ -142,7 +146,9 @@ async def get_review(review_id: int, principal: Principal = Depends(require_admi
         "mcp_snapshots": review.mcp_snapshots,
         "suggested_scope_type": review.suggested_scope_type,
         "suggested_scope_ids": review.suggested_scope_ids,
+        "suggested_user_ids": review.suggested_user_ids,
         "suggested_scope_names": suggested_scope_names,
+        "suggested_user_names": suggested_user_names,
     })
     return ReviewDetailResponse(**payload)
 
@@ -214,17 +220,29 @@ async def approve_review(review_id: int, body: ReviewApproveRequest,
             created_at=datetime.utcnow()
         )
         db.add(perm)
-    elif review.suggested_scope_type == 'department' and review.suggested_scope_ids:
-        for dept_id in review.suggested_scope_ids:
-            perm = Permission(
-                org_id=review.org_id,
-                asset_type='template',
-                asset_id=template.id,
-                grantee_type='department',
-                grantee_id=str(dept_id),
-                created_at=datetime.utcnow()
-            )
-            db.add(perm)
+    else:
+        if review.suggested_scope_ids:
+            for dept_id in review.suggested_scope_ids:
+                perm = Permission(
+                    org_id=review.org_id,
+                    asset_type='template',
+                    asset_id=template.id,
+                    grantee_type='department',
+                    grantee_id=str(dept_id),
+                    created_at=datetime.utcnow()
+                )
+                db.add(perm)
+        if review.suggested_user_ids:
+            for user_id in review.suggested_user_ids:
+                perm = Permission(
+                    org_id=review.org_id,
+                    asset_type='template',
+                    asset_id=template.id,
+                    grantee_type='user',
+                    grantee_id=str(user_id),
+                    created_at=datetime.utcnow()
+                )
+                db.add(perm)
 
     # 更新审核记录
     review.status = 'approved'

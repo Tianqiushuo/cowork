@@ -8,6 +8,7 @@ class SubmitReviewRequest(BaseModel):
     description: str | None = None
     suggested_scope_type: str = 'department'  # 'all' | 'department' | 'users'
     suggested_scope_ids: list[str] | None = None
+    suggested_user_ids: list[str] | None = None
     display_category: str
     display_tags: list[str]
     display_icon_url: str
@@ -47,7 +48,9 @@ class UserReviewDetailResponse(UserReviewResponse):
     mcp_snapshots: list | None = None
     suggested_scope_type: str | None = None
     suggested_scope_ids: list[str] | None = None
+    suggested_user_ids: list[str] | None = None
     suggested_scope_names: list[str] | None = None
+    suggested_user_names: list[str] | None = None
     display_order: int | None = None
     display_link: str | None = None
     welcome_content: str | None = None
@@ -87,7 +90,9 @@ class ReviewDetailResponse(ReviewResponse):
     mcp_snapshots: list | None = None
     suggested_scope_type: str | None = None
     suggested_scope_ids: list | None = None
+    suggested_user_ids: list | None = None
     suggested_scope_names: list[str] | None = None
+    suggested_user_names: list[str] | None = None
     submitter_name: str | None = None
     workspace_name: str | None = None
     name: str | None = None

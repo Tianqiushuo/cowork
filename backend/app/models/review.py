@@ -15,6 +15,7 @@ class TemplateReview(Base):
     mcp_snapshots = Column(JSON)
     suggested_scope_type = Column(Enum('all', 'department', 'users'), nullable=False, default='department')
     suggested_scope_ids = Column(JSON)
+    suggested_user_ids = Column(JSON)
     status = Column(Enum('pending', 'approved', 'rejected'), nullable=False, default='pending')
     reviewer_id = Column(BigInteger)
     review_comment = Column(Text)

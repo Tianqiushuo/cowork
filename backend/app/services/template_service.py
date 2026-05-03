@@ -20,6 +20,7 @@ from app.models import (
     TemplateMcpBinding,
     Permission,
     BusinessWorkspace,
+    User,
     SysDict,
     ai_app_layer_join_on,
     dict_display_name,
@@ -402,10 +403,26 @@ class TemplateService:
         perm_result = await self.db.execute(
             select(Permission).where(Permission.asset_type == 'template', Permission.asset_id == template_id)
         )
-        permissions_list = [
-            {"id": p.id, "grantee_type": p.grantee_type, "grantee_id": p.grantee_id}
-            for p in perm_result.scalars().all()
+        perms = perm_result.scalars().all()
+        user_grantee_ids = [
+            int(p.grantee_id) for p in perms
+            if p.grantee_type == 'user' and str(p.grantee_id).strip().isdigit()
         ]
+        user_map: dict[str, tuple[str, str | None]] = {}
+        if user_grantee_ids:
+            user_rows = await self.db.execute(
+                select(User.id, User.name, User.user_code).where(User.id.in_(user_grantee_ids))
+            )
+            for uid, uname, ucode in user_rows.all():
+                user_map[str(uid)] = (uname, ucode)
+        permissions_list = []
+        for p in perms:
+            item: dict = {"id": p.id, "grantee_type": p.grantee_type, "grantee_id": p.grantee_id}
+            if p.grantee_type == 'user' and p.grantee_id in user_map:
+                name, code = user_map[p.grantee_id]
+                item["grantee_name"] = name
+                item["grantee_user_code"] = code
+            permissions_list.append(item)
 
         base = TemplateResponse.model_validate(template).model_dump()
         stats = await self._enter_log_stats(org_id, [template_id])
@@ -474,7 +491,7 @@ class TemplateService:
         if data.example_questions is not None:
             template.example_questions = data.example_questions
 
-        if data.department_ids is not None:
+        if data.department_ids is not None or data.user_ids is not None:
             await self.db.execute(
                 sql_delete(Permission).where(
                     Permission.asset_type == "template",
@@ -482,7 +499,7 @@ class TemplateService:
                 )
             )
             seen: set[str] = set()
-            for raw in data.department_ids:
+            for raw in (data.department_ids or []):
                 did = str(raw or "").strip()
                 if not did or did in seen:
                     continue
@@ -494,6 +511,22 @@ class TemplateService:
                         asset_id=template_id,
                         grantee_type="department",
                         grantee_id=did,
+                        created_at=datetime.utcnow(),
+                    )
+                )
+            seen_users: set[str] = set()
+            for raw in (data.user_ids or []):
+                uid = str(raw or "").strip()
+                if not uid or uid in seen_users:
+                    continue
+                seen_users.add(uid)
+                self.db.add(
+                    Permission(
+                        org_id=org_id,
+                        asset_type="template",
+                        asset_id=template_id,
+                        grantee_type="user",
+                        grantee_id=uid,
                         created_at=datetime.utcnow(),
                     )
                 )

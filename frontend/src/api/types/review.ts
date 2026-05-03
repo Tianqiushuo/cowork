@@ -40,7 +40,9 @@ export interface UserReviewDetail extends ReviewRecord {
   mcp_snapshots?: unknown[] | null;
   suggested_scope_type?: string | null;
   suggested_scope_ids?: string[] | null;
+  suggested_user_ids?: string[] | null;
   suggested_scope_names?: string[] | null;
+  suggested_user_names?: string[] | null;
   display_order?: number | null;
   display_link?: string | null;
   welcome_content?: string | null;

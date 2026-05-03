@@ -31,6 +31,7 @@ class TemplateUpdateRequest(BaseModel):
     example_questions: list[dict] | None = None
     # 传入时：先删后插 permission（与审核通过按部门授权一致）
     department_ids: list[str] | None = None
+    user_ids: list[str] | None = None
 
 
 class TemplateResponse(BaseModel):

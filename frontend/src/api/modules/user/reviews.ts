@@ -7,6 +7,7 @@ export interface SubmitReviewRequest {
   description?: string;
   suggested_scope_type: 'all' | 'department' | 'users';
   suggested_scope_ids?: string[];
+  suggested_user_ids?: string[];
   display_category: string;
   display_tags: string[];
   display_icon_url: string;

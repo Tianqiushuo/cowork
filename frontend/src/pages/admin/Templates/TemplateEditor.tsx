@@ -3,14 +3,20 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Card, Form, Input, Button, message, Space, Spin, Select, InputNumber, Grid } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { adminTemplatesApi } from '@/api/modules/admin/templates';
+import { adminUsersApi } from '@/api/modules/admin/users';
 import ImageUpload from '@/components/ImageUpload';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import { loadDeptOrgTreeOnce } from '@/api/modules/user/hrmSysDept';
 import type { HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
 import { loadTemplateFormDictsOnce, type SysDictItem } from '@/api/modules/user/sysDict';
+import type { User } from '@/api/types';
 import styles from './index.module.css';
 
 const { TextArea } = Input;
+
+function userLabel(u: User): string {
+  return u.user_code ? `${u.name} (${u.user_code})` : u.name;
+}
 
 export default function TemplateEditor() {
   const { t } = useTranslation();
@@ -24,6 +30,8 @@ export default function TemplateEditor() {
   const [tagLoading, setTagLoading] = useState(false);
   const [deptOrgTree, setDeptOrgTree] = useState<HrmSysDeptOrgNode[] | undefined>(undefined);
   const [deptLoading, setDeptLoading] = useState(false);
+  const [userOptions, setUserOptions] = useState<{ label: string; value: string }[]>([]);
+  const [userSearching, setUserSearching] = useState(false);
   const [form] = Form.useForm();
   const screens = Grid.useBreakpoint();
   const isMobile = screens.md === false;
@@ -37,17 +45,30 @@ export default function TemplateEditor() {
   useEffect(() => {
     if (!id) { navigate('/admin/templates'); return; }
     adminTemplatesApi.get(Number(id))
-      .then((tpl) => {
+      .then(async (tpl) => {
         const perms = tpl.permissions || [];
         const deptIds = perms
           .filter((p) => (p as { grantee_type?: string }).grantee_type === 'department')
           .map((p) => String((p as { grantee_id?: string }).grantee_id || '').trim())
           .filter(Boolean);
+        const userIds = perms
+          .filter((p) => (p as { grantee_type?: string }).grantee_type === 'user')
+          .map((p) => String((p as { grantee_id?: string }).grantee_id || '').trim())
+          .filter(Boolean);
         const hasAll = perms.some((p) => (p as { grantee_type?: string }).grantee_type === 'all');
-        if (hasAll && deptIds.length === 0) {
+        if (hasAll && deptIds.length === 0 && userIds.length === 0) {
           message.warning(
-            '当前模板为全公司可见。保存将按下方所选部门重写权限；不选部门则无人可见。',
+            '当前模板为全公司可见。保存将按下方所选部门/人员重写权限；不选则无人可见。',
           );
+        }
+        if (userIds.length > 0) {
+          const userPerms = perms.filter((p) => (p as { grantee_type?: string }).grantee_type === 'user');
+          setUserOptions(userPerms.map((p) => {
+            const name = (p as { grantee_name?: string }).grantee_name;
+            const code = (p as { grantee_user_code?: string }).grantee_user_code;
+            const label = name ? (code ? `${name} (${code})` : name) : (p as { grantee_id: string }).grantee_id;
+            return { label, value: (p as { grantee_id: string }).grantee_id };
+          }));
         }
         form.setFieldsValue({
           name: tpl.name,
@@ -60,6 +81,7 @@ export default function TemplateEditor() {
           welcome_content: tpl.welcome_content,
           example_questions: tpl.example_questions,
           department_ids: deptIds,
+          user_ids: userIds,
         });
       })
       .catch(() => { message.error('加载失败'); navigate('/admin/templates'); })
@@ -119,6 +141,10 @@ export default function TemplateEditor() {
       const department_ids = Array.isArray(deptRaw)
         ? deptRaw.map((x) => String(x ?? '').trim()).filter(Boolean)
         : [];
+      const userRaw = values.user_ids;
+      const user_ids = Array.isArray(userRaw)
+        ? userRaw.map((x) => String(x ?? '').trim()).filter(Boolean)
+        : [];
       await adminTemplatesApi.update(Number(id), {
         name: values.name,
         description: values.description,
@@ -130,6 +156,7 @@ export default function TemplateEditor() {
         welcome_content: values.welcome_content,
         example_questions: values.example_questions,
         department_ids,
+        user_ids,
       });
       message.success(t('common.success'));
       navigate('/admin/templates');
@@ -138,6 +165,24 @@ export default function TemplateEditor() {
     } finally {
       setSaving(false);
     }
+  };
+
+  let userSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  const handleUserSearch = (keyword: string) => {
+    if (userSearchTimer) clearTimeout(userSearchTimer);
+    if (!keyword.trim()) return;
+    userSearchTimer = setTimeout(async () => {
+      setUserSearching(true);
+      try {
+        const res = await adminUsersApi.list(1, 50, undefined, keyword.trim());
+        setUserOptions((prev) => {
+          const existing = new Map(prev.map((o) => [o.value, o]));
+          res.items.forEach((u: User) => existing.set(String(u.id), { label: userLabel(u), value: String(u.id) }));
+          return Array.from(existing.values());
+        });
+      } catch { /* ignore */ }
+      finally { setUserSearching(false); }
+    }, 300);
   };
 
   if (loading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
@@ -204,9 +249,20 @@ export default function TemplateEditor() {
         <Form.Item
           name="department_ids"
           label={t('workspace.select_departments')}
-          rules={[{ required: true, message: '请选择部门' }]}
         >
           <DepartmentTreeSelect orgTree={deptOrgTree} loading={deptLoading} />
+        </Form.Item>
+        <Form.Item name="user_ids" label="指定人员">
+          <Select
+            mode="multiple"
+            placeholder="搜索姓名添加人员"
+            filterOption={false}
+            showSearch
+            loading={userSearching}
+            onSearch={handleUserSearch}
+            options={userOptions}
+            notFoundContent={userSearching ? '搜索中...' : '输入姓名搜索'}
+          />
         </Form.Item>
         <Form.Item label="应用链接" name="display_link">
           <Input placeholder="https://..." />

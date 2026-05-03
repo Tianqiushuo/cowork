@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next';
 import DepartmentTreeSelect from '@/components/DepartmentTreeSelect';
 import ImageUpload from '@/components/ImageUpload';
 import { userReviewsApi } from '@/api/modules/user/reviews';
+import { adminUsersApi } from '@/api/modules/admin/users';
 import type { SysDictItem } from '@/api/modules/user/sysDict';
 import type { HrmSysDeptOrgNode } from '@/api/modules/user/hrmSysDept';
-import type { Workspace } from '@/api/types';
+import type { Workspace, User } from '@/api/types';
 import styles from './index.module.css';
 
 interface ShareWorkspaceModalProps {
@@ -58,6 +59,8 @@ export default function ShareWorkspaceModal({
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const [userOptions, setUserOptions] = useState<{ label: string; value: string }[]>([]);
+  const [userSearching, setUserSearching] = useState(false);
   const screens = Grid.useBreakpoint();
   /** 与 UserLayout 一致：md 未就绪时先按桌面，避免首屏误判 */
   const isMobile = screens.md === false;
@@ -94,14 +97,38 @@ export default function ShareWorkspaceModal({
     }
   }, [open, workspace, form]);
 
+  let userSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  const handleUserSearch = (keyword: string) => {
+    if (userSearchTimer) clearTimeout(userSearchTimer);
+    if (!keyword.trim()) return;
+    userSearchTimer = setTimeout(async () => {
+      setUserSearching(true);
+      try {
+        const res = await adminUsersApi.list(1, 50, undefined, keyword.trim());
+        setUserOptions(
+          res.items.map((u: User) => ({ label: u.user_code ? `${u.name} (${u.user_code})` : u.name, value: String(u.id) })),
+        );
+      } catch { /* ignore */ }
+      finally { setUserSearching(false); }
+    }, 300);
+  };
+
   const handleSubmit = async () => {
     try {
       const values = await form.validateFields();
+      const deptIds: string[] = values.suggested_scope_ids ?? [];
+      const userIds: string[] = values.suggested_user_ids ?? [];
+      if (deptIds.length === 0 && userIds.length === 0) {
+        message.warning('部门和人员至少选择一项');
+        return;
+      }
       setLoading(true);
       await userReviewsApi.submit({
         workspace_id: workspaceId,
         ...values,
         suggested_scope_type: 'department',
+        suggested_scope_ids: deptIds.length > 0 ? deptIds : undefined,
+        suggested_user_ids: userIds.length > 0 ? userIds : undefined,
       });
       message.success(t('workspace.share_success'));
       form.resetFields();
@@ -198,9 +225,21 @@ export default function ShareWorkspaceModal({
         <Form.Item
           name="suggested_scope_ids"
           label={t('workspace.select_departments')}
-          rules={[{ required: true, message: '请选择部门' }]}
         >
           <DepartmentTreeSelect orgTree={deptOrgTree} loading={deptLoading} />
+        </Form.Item>
+
+        <Form.Item name="suggested_user_ids" label="指定人员">
+          <Select
+            mode="multiple"
+            placeholder="搜索姓名添加人员"
+            filterOption={false}
+            showSearch
+            loading={userSearching}
+            onSearch={handleUserSearch}
+            options={userOptions}
+            notFoundContent={userSearching ? '搜索中...' : '输入姓名搜索'}
+          />
         </Form.Item>
 
         <Form.Item name="display_link" label="应用链接">

@@ -32,15 +32,19 @@ async def _resolve_suggested_scope_names(
 ) -> list[str]:
     if suggested_scope_type != "department" or not suggested_scope_ids:
         return []
-    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(
-        list(suggested_scope_ids)
-    )
-    names: list[str] = []
-    for row in rows:
-        name = str(row.get("name") or "").strip()
-        if name:
-            names.append(name)
-    return names
+    rows = await HrmSysDeptService(db).get_dept_infos_by_ids(list(suggested_scope_ids))
+    return [str(r.get("name") or "").strip() for r in rows if str(r.get("name") or "").strip()]
+
+
+async def _resolve_suggested_user_names(db: AsyncSession, user_ids) -> list[str]:
+    if not user_ids:
+        return []
+    from app.models import User
+    ids = [int(uid) for uid in user_ids if str(uid).strip().isdigit()]
+    if not ids:
+        return []
+    result = await db.execute(select(User.name).where(User.id.in_(ids)))
+    return [row[0] for row in result.all() if row[0]]
 
 
 @router.post("/submit")
@@ -162,6 +166,7 @@ async def submit_review(
         mcp_snapshots=mcp_snapshots,
         suggested_scope_type=data.suggested_scope_type,
         suggested_scope_ids=data.suggested_scope_ids,
+        suggested_user_ids=data.suggested_user_ids,
         name=data.name,
         description=data.description,
         display_category=data.display_category,
@@ -274,6 +279,7 @@ async def get_my_review_detail(
     suggested_scope_names = await _resolve_suggested_scope_names(
         db, review.suggested_scope_type, review.suggested_scope_ids
     )
+    suggested_user_names = await _resolve_suggested_user_names(db, review.suggested_user_ids)
 
     return UserReviewDetailResponse.model_validate(review).model_copy(
         update={
@@ -281,5 +287,6 @@ async def get_my_review_detail(
             "display_category_name": dict_display_name(dname),
             "display_tags_name": tag_names_by_id.get(int(review.id), []),
             "suggested_scope_names": suggested_scope_names,
+            "suggested_user_names": suggested_user_names,
         }
     )
