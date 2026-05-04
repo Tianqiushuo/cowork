@@ -5,16 +5,25 @@
 用法：python gen_report.py <配置文件路径>
 示例：python gen_report.py configs/config_四川区Q2_monthly_20260401_20260430.json
 """
-import json, os, sys, tempfile, urllib.request, base64
+import json, os, sys, tempfile, urllib.request, base64, functools
 from datetime import datetime
+
+# === 沙箱环境输出兼容 ===
+# 沙箱中 stdout 非 TTY，Python 默认全缓冲导致 print 输出被吞掉
+# 1. 强制每次 print 都 flush
+print = functools.partial(print, flush=True)
+# 2. 安全设置 UTF-8 编码（沙箱 stdout 可能不支持 reconfigure）
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+except (AttributeError, OSError):
+    pass
+
 from openpyxl import Workbook
 import matplotlib
 matplotlib.use('Agg')  # 无头模式，不需要 GUI
 import matplotlib.pyplot as plt
 import matplotlib.font_manager as fm
-
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 技能根目录
 OUTPUT = os.path.join(BASE, "output")
 os.makedirs(OUTPUT, exist_ok=True)
@@ -2029,6 +2038,7 @@ print(f"✅ HTML报告已生成：{html_path}")
 
 # ========== 生成PDF报告 ==========
 print("=== 生成PDF报告 ===")
+pdf_url = ""
 try:
     import traceback as _tb
     from weasyprint import HTML, CSS
@@ -2128,7 +2138,8 @@ try:
 except ImportError as e:
     import traceback as _tb
     _tb.print_exc()
-    print(f"⚠️ 未安装 weasyprint，跳过 PDF 生成。HTML 报告已完整生成，可在浏览器中打开查看。", flush=True)
+    print(f"❌ 未安装 weasyprint，无法生成 PDF。请先执行: pip install weasyprint")
+    print(f"   HTML 报告已生成，可在浏览器中打开：{html_path}")
 except Exception as e:
     import traceback as _tb
     _tb.print_exc()
@@ -2136,6 +2147,25 @@ except Exception as e:
         err_log = os.path.join(OUT_DIR, "pdf_error.log")
         with open(err_log, "w", encoding="utf-8") as _ef:
             _tb.print_exc(file=_ef)
-        print(f"⚠️ PDF生成失败：{e}（详见 {err_log}）", flush=True)
+        print(f"❌ PDF生成失败：{e}（详见 {err_log}）")
     except Exception:
-        print(f"⚠️ PDF生成失败：{e}", flush=True)
+        print(f"❌ PDF生成失败：{e}")
+
+# ========== 完成摘要 ==========
+print("")
+print("=" * 50)
+print(f"✅ 报告生成完成：{REGION} {TEXTS['report_title']}")
+# 检查 PDF 本地文件是否存在
+_pdf_file = os.path.join(OUT_DIR, "report.pdf")
+if not os.path.exists(_pdf_file):
+    _pdf_file = os.path.join(OUT_DIR, "report_备用.pdf")
+_pdf_ok = os.path.exists(_pdf_file) and os.path.getsize(_pdf_file) > 0
+if _pdf_ok:
+    print(f"PDF_FILE={_pdf_file} ({os.path.getsize(_pdf_file)/1024:.0f}KB)")
+else:
+    print("PDF_FILE=FAILED")
+if pdf_url:
+    print(f"PDF_URL={pdf_url}")
+else:
+    print("PDF_URL=FAILED")
+print("=" * 50)

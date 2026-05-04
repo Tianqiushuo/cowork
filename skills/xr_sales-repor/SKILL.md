@@ -24,80 +24,67 @@ metadata:
 
 本技能的所有脚本和路径都相对于技能根目录。**必须先定位到正确目录，再执行任何操作。**
 
+**最可靠的方法：SKILL.md 所在目录就是 BASE_DIR。** Agent 读取本文件时已经知道路径，直接取其所在目录即可。
+
 ```bash
-# 方法1：从 SKILL.md 所在路径推导（推荐）
-# 如果你正在读这个文件，那么 SKILL.md 所在目录就是 BASE_DIR
-SKILL_DIR=$(dirname "$(realpath "$0")")  # 或者用你读到此文件的绝对路径的目录部分
+# 方法1（推荐）：用 gen_report.py 定位（不依赖目录名）
+BASE_DIR=$(dirname "$(dirname "$(find /workspace -maxdepth 4 -name 'gen_report.py' -path '*/scripts/*' 2>/dev/null | head -1)")")
+echo "BASE_DIR=$BASE_DIR"
 
-# 方法2：从工作区根目录查找
-find /workspace -name "SKILL.md" -path "*/xr_sales-repor/*" 2>/dev/null
+# 方法2：用 SKILL.md 定位
+BASE_DIR=$(dirname "$(find /workspace -maxdepth 4 -name 'SKILL.md' -path '*/scripts/../SKILL.md' 2>/dev/null | head -1)")
+# 如果方法2找不到，直接搜索
+[ -z "$BASE_DIR" ] && BASE_DIR=$(dirname "$(find /workspace -maxdepth 3 -name 'gen_report.py' 2>/dev/null | head -1)")/..
 
-# 方法3：直接 ls 确认（别猜路径，先看）
-ls /workspace/skills/xr_sales-repor/SKILL.md 2>/dev/null || \
-ls /workspace/xr_sales-repor/SKILL.md 2>/dev/null || \
-find /workspace -maxdepth 3 -name "gen_report.py" 2>/dev/null
+# 验证
+ls "$BASE_DIR/scripts/gen_report.py" && echo "✅ BASE_DIR 确认: $BASE_DIR"
 ```
 
 **找到后，后续所有命令都在 BASE_DIR 下执行：**
 ```bash
-cd <BASE_DIR>   # 例如: cd /workspace/skills/xr_sales-repor
+cd "$BASE_DIR"
 ```
+
+**注意**：技能目录名在不同环境中可能不同（开发环境 vs 沙箱部署），不要硬编码目录名，始终通过文件搜索定位。
 
 ### Step 0.2：环境自检与自动安装
 
 **Agent 执行策略**：首次执行本技能时，必须先运行环境检查，缺失依赖时自动安装并告知用户。
 
 ```bash
-# 检查 Python 版本（需要 3.8+）
-python3 --version || python --version
+# 确定 Python 命令（沙箱中可能只有 python 没有 python3）
+PYTHON=$(command -v python3 || command -v python)
+echo "Python: $PYTHON ($($PYTHON --version 2>&1))"
 
-# 依赖检查脚本（Agent 应执行此段）
-python3 << 'EOF'
-import sys
+# 一次性检查所有依赖并自动安装缺失的
+$PYTHON -u << 'DEPCHECK'
+import sys, subprocess
 missing = []
-
-# 检查 openpyxl
-try:
-    import openpyxl
-    print("✅ openpyxl 已安装")
-except ImportError:
-    missing.append("openpyxl")
-    print("❌ 缺少 openpyxl")
-
-# 检查 matplotlib
-try:
-    import matplotlib
-    print("✅ matplotlib 已安装")
-except ImportError:
-    missing.append("matplotlib")
-    print("❌ 缺少 matplotlib")
-
-# 检查 weasyprint
-try:
-    from weasyprint import HTML
-    print("✅ weasyprint 已安装")
-except ImportError:
-    missing.append("weasyprint")
-    print("❌ 缺少 weasyprint")
-
+for pkg, test in [("openpyxl", "import openpyxl"), ("matplotlib", "import matplotlib"), ("weasyprint", "from weasyprint import HTML"), ("requests", "import requests")]:
+    try:
+        exec(test)
+        print(f"  [ok] {pkg}")
+    except ImportError:
+        missing.append(pkg)
+        print(f"  [missing] {pkg}")
 if missing:
-    print(f"\n需要安装: {', '.join(missing)}")
-    sys.exit(1)
+    print(f"\n  Installing: {', '.join(missing)}")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q"] + missing)
+    print("  Done. Verifying...")
+    for pkg, test in [("openpyxl", "import openpyxl"), ("matplotlib", "import matplotlib"), ("weasyprint", "from weasyprint import HTML"), ("requests", "import requests")]:
+        exec(test)
+    print("  All dependencies ready.")
 else:
-    print("\n✅ 所有依赖已就绪")
-    sys.exit(0)
-EOF
+    print("\n  All dependencies ready.")
+DEPCHECK
 ```
 
-**如果检查失败（exit code 1），Agent 应执行以下安装流程：**
+**注意**：`-u` 参数强制 Python 无缓冲输出，确保在沙箱环境中能看到实时进度。
+
+上面的脚本会自动检测并安装缺失依赖。如果自动安装失败，手动执行：
 
 ```bash
-# 1. 安装 Python 包
-echo "正在安装必需的 Python 包..."
-pip install openpyxl matplotlib weasyprint
-
-# 2. 验证安装
-python3 -c "import openpyxl; import matplotlib; from weasyprint import HTML; print('✅ 依赖安装成功')"
+pip install openpyxl matplotlib weasyprint requests
 ```
 
 **安装完成后，Agent 应向用户输出：**
@@ -115,7 +102,7 @@ python3 -c "import openpyxl; import matplotlib; from weasyprint import HTML; pri
 
 ```bash
 # 测试 API 是否可达
-curl -s --max-time 5 "http://200.200.0.76/sd/index.php/api/agent/getReportInfo?quarter=Q2&region=%E5%9B%9B%E5%B7%9D%E5%8C%BA" | python3 -c "
+curl -s --max-time 5 "http://200.200.0.76/sd/index.php/api/agent/getReportInfo?quarter=Q2&region=%E5%9B%9B%E5%B7%9D%E5%8C%BA" | $PYTHON -c "
 import sys, json
 try:
     data = json.load(sys.stdin)
@@ -138,18 +125,18 @@ except:
 环境就绪后，用以下命令验证端到端流程：
 
 ```bash
-cd <BASE_DIR>
+cd "$BASE_DIR"
 
 # 1. 获取配置（自动写入 configs/ 目录）
-python scripts/fetch_config.py --region 四川区 --quarter Q2 --type monthly --start 2026-04-01 --end 2026-04-30
+$PYTHON scripts/fetch_config.py --region 四川区 --quarter Q2 --type monthly --start 2026-04-01 --end 2026-04-30
 
 # 2. 查看生成的配置文件路径
 ls configs/
 
-# 3. 用配置文件生成报告（注意：传 configs/ 下的相对路径）
-python scripts/gen_report.py configs/<上一步生成的文件名>.json
+# 3. 用配置文件生成报告（-u 确保沙箱中有输出）
+$PYTHON -u scripts/gen_report.py configs/<上一步生成的文件名>.json
 
-# 4. 查看输出
+# 4. 查看输出（脚本末尾也会打印完成摘要）
 ls output/
 ```
 
@@ -158,11 +145,14 @@ ls output/
 | 问题 | 原因 | 解决 |
 |------|------|------|
 | `No such file or directory` | 路径拼错，没先 `ls` 确认 | **先 `ls` 再操作**，别猜目录结构 |
-| `ModuleNotFoundError: openpyxl` | 首次执行未装依赖 | `pip install openpyxl matplotlib weasyprint` |
+| 目录名不匹配 | 沙箱部署后目录名可能与开发环境不同 | 用 `find /workspace -name gen_report.py` 定位，不要硬编码目录名 |
+| `ModuleNotFoundError: openpyxl` | 首次执行未装依赖 | `pip install openpyxl matplotlib weasyprint requests` |
 | `fetch_config.py` 返回 404 | API 端点名写错 | 正确端点是 `getReportInfo`（不是 `getReportConfig`） |
 | 配置文件找不到 | 配置在 `configs/` 子目录，不在根目录 | `gen_report.py configs/config_xxx.json`（带 `configs/` 前缀） |
 | PDF 生成失败 | weasyprint 未安装或缺系统依赖 | `pip install weasyprint` + 容器里装 `libpango` 等 |
 | 脚本无输出或报错 | 没 `cd` 到 BASE_DIR | 所有命令都在技能根目录下执行 |
+| 脚本执行后零输出 | 沙箱 stdout 缓冲（已修复，脚本内置 flush） | 确认使用最新版脚本；或用 `python3 -u scripts/gen_report.py` 强制无缓冲 |
+| 不确定是否成功 | 脚本执行完看不到结果 | 脚本末尾会输出完成摘要；也可 `ls -la output/` 检查最新目录 |
 | `gen_report.py` 不带参数报错 | 必须传配置文件路径 | `python scripts/gen_report.py configs/<文件名>.json` |
 | 图表中文显示方块 | 容器缺中文字体 | 安装字体包：`apt install fonts-wqy-microhei` 或 `fonts-noto-cjk` |
 
@@ -171,7 +161,7 @@ ls output/
 ## 项目结构
 
 ```
-xr_sales-repor/                   ← 技能根目录（BASE_DIR）
+<技能目录>/                        ← 技能根目录（BASE_DIR，目录名因环境而异）
 ├── SKILL.md                      ← 本文件
 ├── scripts/
 │   ├── gen_report.py             ← 核心报告生成脚本
@@ -308,7 +298,7 @@ python scripts/fetch_config.py \
 #### Step 4：运行报告生成脚本
 
 ```bash
-cd {BASE_DIR} && python scripts/gen_report.py configs/config_{配置文件名}.json
+cd {BASE_DIR} && python -u scripts/gen_report.py configs/config_{配置文件名}.json
 ```
 
 脚本执行过程：
@@ -325,7 +315,7 @@ cd {BASE_DIR} && python scripts/gen_report.py configs/config_{配置文件名}.j
 
 #### Step 5：输出结果给用户
 
-脚本成功完成后，按以下顺序输出三项内容：
+脚本成功完成后，按以下顺序输出两项内容：
 
 **输出1 — 主线工作洞察表格**
 
@@ -341,16 +331,31 @@ cd {BASE_DIR} && python scripts/gen_report.py configs/config_{配置文件名}.j
 | 项目转化 | 保有和进展 | 无进展/超期项目 | 红黄绿清单 |
 | 人员执行 | 人员进展对比 | 动作结果脱节 | 转化证据汇报 |
 
-**输出2 — PDF报告路径**
+**输出2 — PDF下载链接 + 引导提示**
 
+从脚本完成摘要中解析两个状态字段：
+
+- `PDF_FILE=...` — PDF 本地生成状态（成功会显示路径和大小，失败显示 `FAILED`）
+- `PDF_URL=...` — OSS 上传状态（成功会显示公网链接，失败显示 `FAILED`）
+
+**按以下优先级输出给用户：**
+
+1. 如果 `PDF_URL` 有链接（不是 FAILED）→ 输出链接：
 ```
-报告已生成：{BASE_DIR}/output/{输出目录名}/report.pdf
+报告已生成，点击下载：{PDF_URL}
 ```
 
-同时告知其他格式的位置（Excel、HTML、Markdown 在同一目录下）。
+2. 如果 `PDF_URL=FAILED` 但 `PDF_FILE` 成功 → PDF 已生成但上传失败，告知用户：
+```
+报告PDF已生成（{大小}），但上传到云端失败，正在重试上传...
+```
+然后 Agent 手动执行 `python scripts/oss_upload.py {PDF_FILE路径}` 重试上传，将输出的公网URL给用户。
 
-**输出3 — 引导提示**
+3. 如果两个都是 FAILED → 告知用户 PDF 生成失败，引导排查。
 
+**注意**：不要输出本地文件路径给用户（沙箱内路径对用户无意义）。
+
+输出链接后附上引导提示：
 ```
 我已经获取了您当前季度的完整数据并生成了分析报告。您可以继续问我任何关于这份报告的问题，比如：
 - 某个人的业绩和缺口情况
@@ -479,11 +484,12 @@ Python 3.8+
 openpyxl          # Excel读写
 matplotlib        # 图表生成（静态 PNG，base64 内嵌 HTML）
 weasyprint        # PDF渲染（纯 Python，无需浏览器）
+requests          # OSS 文件上传
 ```
 
 首次部署到服务器时：
 ```bash
-pip install openpyxl matplotlib weasyprint
+pip install openpyxl matplotlib weasyprint requests
 # 如果容器中缺中文字体：
 # apt install -y fonts-wqy-microhei  # 或 fonts-noto-cjk
 ```

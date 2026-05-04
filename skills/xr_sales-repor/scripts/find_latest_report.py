@@ -24,7 +24,10 @@ import re
 import sys
 from datetime import datetime
 
-sys.stdout.reconfigure(encoding='utf-8')
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+except (AttributeError, OSError):
+    pass
 
 
 def get_default_output_dir():

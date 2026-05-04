@@ -19,8 +19,11 @@ import urllib.request
 import urllib.parse
 from datetime import datetime
 
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+except (AttributeError, OSError):
+    pass
 
 # 默认API地址，会被API返回的 api_base 覆盖
 DEFAULT_API_BASE = "http://200.200.0.76/sd/index.php/api/agent"

@@ -8,8 +8,11 @@ import sys
 from datetime import datetime
 import requests
 
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+except (AttributeError, OSError):
+    pass
 
 UPLOAD_URL = "http://itgw.sangfor.com/platform/minio/oss/upload"
 BUCKET_NAME = "sundray-portal"
@@ -25,13 +28,13 @@ def build_public_url(file_url: str) -> str:
     return file_url
 
 
-def upload_one(file_path: str, folder_root: str = "clue", cover: bool = False) -> dict:
+def upload_one(file_path: str, folder_root: str = "sales-report", cover: bool = False) -> dict:
     """
     上传单个文件到 OSS
 
     Args:
         file_path: 本地文件路径
-        folder_root: OSS 目录前缀，默认 "clue"
+        folder_root: OSS 目录前缀，默认 "sales-report"
         cover: 是否覆盖同名文件，False 则自动加时间戳后缀
 
     Returns:
