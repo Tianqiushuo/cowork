@@ -2,18 +2,137 @@
 """
 区域周报/月报生成脚本
 功能：获取接口数据 → 存Excel → 生成MD/HTML/PDF报告
-用法：python gen_report.py [配置文件名]
-示例：python gen_report.py config_四川区Q2.json
+用法：python gen_report.py <配置文件路径>
+示例：python gen_report.py configs/config_四川区Q2_monthly_20260401_20260430.json
 """
-import json, os, sys, tempfile, urllib.request
+import json, os, sys, tempfile, urllib.request, base64
 from datetime import datetime
 from openpyxl import Workbook
+import matplotlib
+matplotlib.use('Agg')  # 无头模式，不需要 GUI
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
 
 sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 技能根目录
 OUTPUT = os.path.join(BASE, "output")
 os.makedirs(OUTPUT, exist_ok=True)
 TMP = tempfile.gettempdir()
+
+# ===== matplotlib 中文字体配置 =====
+def _setup_chinese_font():
+    """自动查找可用的中文字体"""
+    candidates = [
+        'SimHei', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'WenQuanYi Zen Hei',
+        'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'AR PL UMing CN',
+        'Droid Sans Fallback', 'DejaVu Sans',
+    ]
+    available = {f.name for f in fm.fontManager.ttflist}
+    for name in candidates:
+        if name in available:
+            return name
+    return None
+
+_CN_FONT = _setup_chinese_font()
+if _CN_FONT:
+    plt.rcParams['font.sans-serif'] = [_CN_FONT, 'DejaVu Sans']
+else:
+    plt.rcParams['font.sans-serif'] = ['DejaVu Sans']
+plt.rcParams['axes.unicode_minus'] = False
+
+# ===== matplotlib 图表生成函数 =====
+PALETTE_MPL = ['#2563eb', '#0f9f8f', '#f59e0b', '#7c3aed', '#ef4444', '#14b8a6', '#64748b', '#84cc16']
+
+def _chart_to_base64(fig):
+    """将 matplotlib figure 转为 base64 data URI（嵌入 HTML 无需外部文件）"""
+    import io
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', dpi=150, bbox_inches='tight', facecolor='white', edgecolor='none')
+    plt.close(fig)
+    buf.seek(0)
+    b64 = base64.b64encode(buf.read()).decode('ascii')
+    return f"data:image/png;base64,{b64}"
+
+def make_bar_chart(labels, datasets, title=None, width=9, height=3.5, value_on_top=True):
+    """生成分组柱形图，返回 base64 data URI
+    datasets: [{"label": "目标", "data": [...], "color": "#xxx"}, ...]
+    """
+    fig, ax = plt.subplots(figsize=(width, height))
+    import numpy as np
+    x = np.arange(len(labels))
+    n = len(datasets)
+    bar_w = 0.7 / max(n, 1)
+    for i, ds in enumerate(datasets):
+        offset = (i - (n - 1) / 2) * bar_w
+        bars = ax.bar(x + offset, ds['data'], bar_w, label=ds['label'],
+                      color=ds.get('color', PALETTE_MPL[i % len(PALETTE_MPL)]),
+                      edgecolor='white', linewidth=0.5, zorder=3)
+        if value_on_top:
+            for bar in bars:
+                h = bar.get_height()
+                if h > 0:
+                    ax.text(bar.get_x() + bar.get_width() / 2, h, str(round(h, 1)),
+                            ha='center', va='bottom', fontsize=9, fontweight='bold')
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=10)
+    ax.set_ylim(bottom=0)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.grid(axis='y', alpha=0.3, zorder=0)
+    if title:
+        ax.set_title(title, fontsize=13, fontweight='bold', pad=12)
+    if n > 1:
+        ax.legend(fontsize=9, frameon=False)
+    fig.tight_layout()
+    return _chart_to_base64(fig)
+
+def make_hbar_chart(labels, values, colors=None, title=None, width=9, height=None, show_pct=True):
+    """生成水平条形图（按数值降序排列），返回 base64 data URI
+    height 不指定时按类别数自动计算
+    """
+    # 按数值降序排列
+    pairs = sorted(zip(labels, values), key=lambda x: x[1], reverse=True)
+    s_labels = [p[0] for p in pairs]
+    s_values = [p[1] for p in pairs]
+    n = len(s_labels)
+    if height is None:
+        height = max(2.5, n * 0.45 + 1.0)
+    bg = colors
+    if bg:
+        # 颜色也要跟着排序
+        orig_order = {l: c for l, c in zip(labels, bg)}
+        s_colors = [orig_order.get(l, PALETTE_MPL[i % len(PALETTE_MPL)]) for i, l in enumerate(s_labels)]
+    else:
+        s_colors = [PALETTE_MPL[i % len(PALETTE_MPL)] for i in range(n)]
+
+    fig, ax = plt.subplots(figsize=(width, height))
+    import numpy as np
+    y = np.arange(n)
+    bars = ax.barh(y, s_values, color=s_colors, edgecolor='white', linewidth=0.5, height=0.6, zorder=3)
+
+    total = sum(s_values) if sum(s_values) > 0 else 1
+    for bar, val in zip(bars, s_values):
+        # 数值标签放在条形右侧
+        pct_str = f'  ({val/total*100:.1f}%)' if show_pct and val > 0 else ''
+        display_val = str(int(val)) if val == int(val) else f'{val:.1f}'
+        ax.text(bar.get_width() + max(s_values) * 0.01, bar.get_y() + bar.get_height() / 2,
+                f'{display_val}{pct_str}', ha='left', va='center', fontsize=9, fontweight='bold')
+
+    ax.set_yticks(y)
+    ax.set_yticklabels(s_labels, fontsize=10)
+    ax.invert_yaxis()  # 最大值在最上面
+    ax.set_xlim(0, max(s_values) * 1.3 if s_values else 1)
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.spines['bottom'].set_visible(False)
+    ax.tick_params(axis='x', length=0)
+    ax.set_xticklabels([])
+    ax.grid(axis='x', alpha=0.2, zorder=0)
+    if title:
+        ax.set_title(title, fontsize=13, fontweight='bold', color='#1e3a8a', pad=12, loc='left')
+    fig.tight_layout()
+    return _chart_to_base64(fig)
 
 # ===== 0. 加载配置 =====
 config_file = sys.argv[1] if len(sys.argv) > 1 else None
@@ -204,7 +323,6 @@ try:
 except PermissionError:
     xl_path = os.path.join(OUT_DIR, "report_备用.xlsx")
     wb.save(xl_path)
-wb.save(xl_path)
 print(f"✅ Excel已生成：{xl_path}\n")
 
 # ===== 1.6 存储原始数据到JSON =====
@@ -396,6 +514,26 @@ def top_key(d, default="暂无"):
 
 def fmt_amt(v):
     return round(v, 1)
+
+def _diagnose_person(p, is_monthly=False):
+    """根据人员数据生成诊断文案，月报阈值按4倍放大"""
+    rate = pv(p['q2p'], p['tgt'])
+    bq_rate = pv(p['bq'], p['tgt'])
+    # 月报周期约4周，工作量阈值相应放大
+    work_high = 30 if is_monthly else 8
+    work_mid = 15 if is_monthly else 4
+    if rate >= 30:
+        return "发货进度良好"
+    elif bq_rate >= 50:
+        return "保有充足但签约转化偏慢，需加速签约发货"
+    elif p['opp_q2'] >= p['tgt'] * 0.8:
+        return "商机充足但保有不足，需加强项目推进转化"
+    elif p['total'] >= work_high:
+        return "工作量充足但商机不足，需调整工作方向提升有效性"
+    elif p['total'] >= work_mid:
+        return "工作量和商机均不足，需增加有效拜访量"
+    else:
+        return "工作量严重不足，需大幅提升拜访频次"
 
 def fmt_count_dist(d):
     """人员本周工作量：行业/渠道分类 →『商企4个、医疗3个』，空为 暂无。"""
@@ -680,7 +818,7 @@ if wk_new_proj:
     L("| 项目简称 | 客户名称 | 行业 | 预签金额(万) | 销售员 | 渠道 | 创建时间 |")
     L("|---------|---------|------|------------|--------|------|---------|")
     for p in wk_new_proj:
-        L(f"| {p.get('项目简称','')} | {p['客户名称']} | {p['大行业名称']} | {fv(p['预签金额'])} | {p['销售员名称'].split('z')[0].split('Z')[0]} | {p.get('渠道名称','')} | {str(p['创建时间'])[:10]} |")
+        L(f"| {p.get('项目简称','')} | {p['客户名称']} | {p['大行业名称']} | {fv(p['预签金额'])} | {_auto_display(p['销售员名称'])} | {p.get('渠道名称','')} | {str(p['创建时间'])[:10]} |")
 else:
     L(f"{_TP}无新增商机项目。")
 L()
@@ -849,20 +987,7 @@ for p in persons_by_ship_rate:
     L(f"- 行业分布：{fmt_count_dist(p['ind'])}")
     L(f"- 渠道工作透视：{fmt_count_dist(p['ch_cats'])}")
     # 诊断
-    rate = pv(p['q2p'], p['tgt'])
-    bq_rate = pv(p['bq'], p['tgt'])
-    if rate >= 30:
-        diag = "发货进度良好"
-    elif bq_rate >= 50:
-        diag = "保有充足但签约转化偏慢，需加速签约发货"
-    elif p['opp_q2'] >= p['tgt'] * 0.8:
-        diag = "商机充足但保有不足，需加强项目推进转化"
-    elif p['total'] >= 8:
-        diag = "工作量充足但商机不足，需调整工作方向提升有效性"
-    elif p['total'] >= 4:
-        diag = "工作量和商机均不足，需增加有效拜访量"
-    else:
-        diag = "工作量严重不足，需大幅提升拜访频次"
+    diag = _diagnose_person(p, IS_MONTHLY)
     L(f"- **诊断**：{diag}")
     L()
 
@@ -1008,6 +1133,76 @@ with open(md_path, "w", encoding="utf-8") as f:
     f.write("\n".join(lines))
 print(f"✅ MD报告已生成：{md_path}")
 
+# ========== 4.5 生成 matplotlib 静态图表 ==========
+print("=== 生成静态图表 ===")
+
+# chart1: 行业维度柱形图（目标 vs 完成）
+chart1_b64 = make_bar_chart(
+    ['医疗', '高教', '商企', '制造业', '政府', '金融'],
+    [
+        {'label': '目标', 'data': [TARGETS['opportunity_medical'], TARGETS['opportunity_education'], 0, 0, 0, 0], 'color': '#1e9fff'},
+        {'label': '完成', 'data': [iv(opp_q2,'医疗'), iv(opp_q2,'高教'), iv(opp_q2,'商企'), iv(opp_q2,'制造业'), iv(opp_q2,'政府'), iv(opp_q2,'金融')], 'color': '#16b777'},
+    ],
+    width=10, height=4.5
+)
+
+# chart2: 产品线水平条形图
+chart2_b64 = make_hbar_chart(pie2_l, pie2_v, pie2_bg)
+
+# chart3: 行业聚焦度水平条形图
+chart3_b64 = make_hbar_chart(pie3_l, pie3_v, pie3_bg)
+
+# chart4: 全部渠道工作量水平条形图
+chart4_b64 = make_hbar_chart(pie4_l, pie4_v, pie4_bg, title='全部渠道')
+
+# chart5: 沙盘渠道工作量水平条形图
+chart5_b64 = make_hbar_chart(pie5_l, pie5_v, pie5_bg, title='沙盘渠道')
+
+# chart7: 项目健康度柱形图
+chart7_b64 = make_bar_chart(
+    ['超7天未跟进', '≥10万未拜访客户', '≥10万未做POC'],
+    [{'label': '数量', 'data': [len(overdue), len(big_no_visit), len(big_no_poc)], 'color': '#ef4444'}],
+    width=8, height=4
+)
+
+# 月报专属图表
+chart_week_trend_b64 = None
+chart_person_rank_b64 = None
+if IS_MONTHLY:
+    # 周度趋势数据
+    _wk_labels = [f"第{wi}周({ws_d.strftime('%m/%d')}~{we_d.strftime('%m/%d')})" for wi, ws_d, we_d in weeks_in_month]
+    _wk_workload, _wk_cust, _wk_ch, _wk_proj = [], [], [], []
+    for wi, ws_d, we_d in weeks_in_month:
+        w_dp = [d for d in dp_wk if (dt := safe_parse_date(d.get("创建时间",""))) and ws_d <= dt <= we_d] if dp_wk else []
+        _wk_workload.append(len(w_dp))
+        _wk_cust.append(sum(1 for d in w_dp if "客户" in str(d.get("对象类型名称",""))))
+        _wk_ch.append(sum(1 for d in w_dp if "渠道" in str(d.get("对象类型名称",""))))
+        _wk_proj.append(len([p for p in proj_q2 if (dt := safe_parse_date(p.get("创建时间",""))) and ws_d <= dt <= we_d]) if proj_q2 else 0)
+
+    chart_week_trend_b64 = make_bar_chart(
+        _wk_labels,
+        [
+            {'label': '工作量', 'data': _wk_workload, 'color': '#2563eb'},
+            {'label': '客户拜访', 'data': _wk_cust, 'color': '#16b777'},
+            {'label': '渠道拜访', 'data': _wk_ch, 'color': '#f59e0b'},
+            {'label': '新增项目', 'data': _wk_proj, 'color': '#7c3aed'},
+        ],
+        width=10, height=4.5
+    )
+
+    # 人员排行
+    _p_top5 = sorted(persons, key=lambda x: -x["q2p"])[:5]
+    chart_person_rank_b64 = make_bar_chart(
+        [p['nm'] for p in _p_top5],
+        [
+            {'label': '已发货(万)', 'data': [p['q2p'] for p in _p_top5], 'color': '#2563eb'},
+            {'label': '必签可控(万)', 'data': [p['bq'] for p in _p_top5], 'color': '#16b777'},
+        ],
+        width=10, height=4.5
+    )
+
+print(f"✅ 静态图表已生成（base64 内嵌）")
+
 # ========== 生成HTML报告 ==========
 print("=== 生成HTML报告 ===")
 
@@ -1017,8 +1212,6 @@ html = f"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{TEXTS['report_title']}</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@energiency/chartjs-plugin-piechart-outlabels@1.3.5/dist/chartjs-plugin-piechart-outlabels.min.js"></script>
 <style>
 :root {{
   --bg:#f4f6f8;
@@ -1126,7 +1319,7 @@ body {{
   border:1px solid var(--line);
   box-shadow:0 8px 20px rgba(16,24,40,0.04);
   scroll-margin-top:72px;
-  overflow-x:auto;
+  overflow-x:visible;
   min-width:0;
 }}
 .section h2 {{
@@ -1157,12 +1350,18 @@ body {{
 .progress-total .amount {{ color:var(--navy); }}
 .chart-container {{
   position:relative;
-  height:420px;
   margin:14px 0 20px;
   padding:10px;
   border:1px solid var(--line);
   border-radius:8px;
   background:#fff;
+  text-align:center;
+}}
+.chart-container img {{
+  max-width:100%;
+  height:auto;
+  display:block;
+  margin:0 auto;
 }}
 .chart-row {{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:14px 0 20px; }}
 table {{
@@ -1212,8 +1411,15 @@ td {{
 tbody tr:nth-child(even) {{ background:#fbfcfe; }}
 tbody tr:hover {{ background:#f6f9fc; }}
 tbody tr:last-child td {{ border-bottom:none; }}
-table.person-dim-table thead th {{ position: static; white-space: normal; line-height: 1.3; text-align: center; vertical-align: middle; }}
+table.person-dim-table {{ width:100%; min-width:0; table-layout:fixed; }}
+table.person-dim-table thead th {{ position: static; white-space: normal; line-height: 1.3; text-align: center; vertical-align: middle; padding: 6px 3px; font-size: 11px; }}
 table.person-dim-table thead {{ box-shadow: 0 1px 0 #e4e9f0; }}
+table.person-dim-table td {{ padding: 6px 3px; font-size: 11px; text-align: center; min-width: auto; white-space: nowrap; overflow: visible; }}
+table.person-dim-table col.col-dept {{ width: 7%; }}
+table.person-dim-table col.col-name {{ width: 8%; }}
+table.person-dim-table col.col-num {{ width: 8%; }}
+table.person-dim-table col.col-pct {{ width: 7%; }}
+table.person-dim-table col.col-work {{ width: 7%; }}
 .badge {{ display:inline-block; padding:4px 10px; border-radius:999px; font-size:var(--text-body); line-height:var(--line-body); font-weight:var(--w-like-subtitle); margin-left:8px; }}
 .badge-success {{ background:#dcfce7; color:#166534; }}
 .badge-danger {{ background:#fee2e2; color:#991b1b; }}
@@ -1285,21 +1491,18 @@ div.summary-box span.rate-bad {{ color:#b42318; font-weight:var(--w-like-subtitl
   .report-nav {{ position:static; }}
   .header .meta {{ border-radius:6px; }}
 }}
-@page {{ size:A4; margin:10mm; }}
 @media print {{
-  body {{ background:#eef2f7; -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
-  .container {{ max-width:none; padding:0; }}
+  body {{ background:#fff; -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
+  .container {{ max-width:none; padding:0 24px; }}
   .header {{ margin:0 0 14px; border-radius:0; box-shadow:none; }}
   .report-nav {{ display:none; }}
   .kpi-cards {{ grid-template-columns:repeat(4, 1fr); gap:8px; margin:12px 0 14px; }}
   .kpi-cards.kpi-cards-3 {{ grid-template-columns:repeat(3, 1fr); }}
   .kpi-card {{ box-shadow:none; padding:12px; }}
   .kpi-card .value {{ font-size:var(--text-like-subtitle); }}
-  .section {{ box-shadow:none; margin-bottom:14px; padding:18px 20px; }}
-  .summary-box, .kpi-card, .person-card {{ break-inside:avoid; page-break-inside:avoid; }}
-  .chart-container {{ height:400px; break-inside:avoid; page-break-inside:avoid; }}
-  table {{ break-inside:auto; page-break-inside:auto; font-size:var(--text-body); }}
-  tr {{ break-inside:avoid; page-break-inside:avoid; }}
+  .section {{ box-shadow:none; margin-bottom:14px; padding:18px 20px; overflow:visible; }}
+  table {{ font-size: 11px; }}
+  table.person-dim-table td {{ font-size: 10px; padding: 4px 2px; }}
   th {{ position:static; }}
 }}
 </style>
@@ -1351,7 +1554,7 @@ div.summary-box span.rate-bad {{ color:#b42318; font-weight:var(--w-like-subtitl
 <div class="section executive-insight" id="mainline">
 <h2>主线工作洞察：目标 → 过程 → 结果</h2>
 <div class="insight-lead">
-原厂销售管理的关键不是单点动作数量，而是围绕行业目标牵引渠道共建、客户经营和项目转化。结合{_TP}数据，四川区当前主线问题不是“有没有动作”，而是“动作是否能解释商机、保有、产出和发货结果”。
+原厂销售管理的关键不是单点动作数量，而是围绕行业目标牵引渠道共建、客户经营和项目转化。结合{_TP}数据，{REGION}当前主线问题不是”有没有动作”，而是”动作是否能解释商机、保有、产出和发货结果”。
 </div>
 <table class="insight-table">
 <thead>
@@ -1389,16 +1592,23 @@ html += f"""</tbody>
 
 <h3>1.2 行业维度（目标 vs 完成）</h3>
 <div class="chart-container">
-<canvas id="chart1"></canvas>
+<img src="{chart1_b64}" style="width:100%;height:auto;" alt="行业维度柱形图">
 </div>
 
 <h3>1.3 产品线维度（金额占比）</h3>
 <div class="chart-container">
-<canvas id="chart2"></canvas>
+<img src="{chart2_b64}" style="width:100%;height:auto;" alt="产品线分布">
 </div>
 
 <h3>1.4 人员维度</h3>
 <table class="person-dim-table">
+<colgroup>
+<col class="col-dept"><col class="col-name">
+<col class="col-num"><col class="col-num"><col class="col-pct">
+<col class="col-num"><col class="col-num"><col class="col-num">
+<col class="col-num"><col class="col-num">
+<col class="col-work"><col class="col-work">
+</colgroup>
 <thead>
 <tr>
 <th rowspan="2">部门</th>
@@ -1435,12 +1645,14 @@ html += f"""</tbody>
 
 <h3>1.5 {_TP}销售动作 — 行业聚焦度</h3>
 <div class="chart-container">
-<canvas id="chart3"></canvas>
+<img src="{chart3_b64}" style="width:100%;height:auto;" alt="行业聚焦度">
 </div>
 <p>KA客户拜访工作量：<span class="highlight">{ka_visit}</span>次</p>
 
 <h3>1.6 {_TP}新增商机TOP10</h3>
-<table>
+"""
+if wk_new_proj:
+    html += f"""<table>
 <thead>
 <tr>
 <th>项目简称</th><th>客户名称</th><th>行业</th><th>预签金额(万)</th><th>销售员</th><th>渠道</th><th>创建时间</th>
@@ -1448,14 +1660,18 @@ html += f"""</tbody>
 </thead>
 <tbody>
 """
-for p in wk_new_proj[:10]:
-    html += f"""<tr>
-<td><strong>{p.get('项目简称','')}</strong></td><td>{p['客户名称']}</td><td>{p['大行业名称']}</td><td class="amount">{fv(p['预签金额'])}</td><td>{p['销售员名称'].split('z')[0].split('Z')[0]}</td><td>{p.get('渠道名称','')}</td><td>{str(p['创建时间'])[:10]}</td>
+    for p in wk_new_proj[:10]:
+        html += f"""<tr>
+<td><strong>{p.get('项目简称','')}</strong></td><td>{p['客户名称']}</td><td>{p['大行业名称']}</td><td class="amount">{fv(p['预签金额'])}</td><td>{_auto_display(p['销售员名称'])}</td><td>{p.get('渠道名称','')}</td><td>{str(p['创建时间'])[:10]}</td>
 </tr>
 """
-html += f"""</tbody>
+    html += """</tbody>
 </table>
-</div>
+"""
+else:
+    html += f"""<p style="color:var(--muted);text-align:center;padding:24px 0;">{_TP}暂无新增商机项目。</p>
+"""
+html += f"""</div>
 
 <div class="section" id="channel">
 <h2>二、渠道工作</h2>
@@ -1521,7 +1737,7 @@ html += f"""</tbody>
 <div class="value">{ch50}家</div>
 <div class="progress-wrap">
 <div class="progress-bar">
-<div class="progress-fill" style="width:{min(100, pv(ch50,4))}%"></div>
+<div class="progress-fill" style="width:{min(100, pv(ch50,TARGETS['channel_50w_plus']))}%"></div>
 </div>
 <div class="progress-meta"><span class="progress-pct">{pct(ch50,TARGETS['channel_50w_plus'])}</span><span class="progress-total">目标总值：<span class="amount">{TARGETS['channel_50w_plus']}家</span></span></div>
 </div>
@@ -1539,9 +1755,11 @@ html += f"""</tbody>
 </div>
 
 <h3>2.2 渠道工作量透视</h3>
-<div class="chart-row">
-<div class="chart-container"><canvas id="chart4"></canvas></div>
-<div class="chart-container"><canvas id="chart5"></canvas></div>
+<div class="chart-container">
+<img src="{chart4_b64}" style="width:100%;height:auto;" alt="全部渠道工作量">
+</div>
+<div class="chart-container">
+<img src="{chart5_b64}" style="width:100%;height:auto;" alt="沙盘渠道工作量">
 </div>
 </div>
 
@@ -1586,7 +1804,9 @@ html += f"""</tbody>
 </div>
 
 <h3>3.1 {_TP}有拜访的KA客户明细</h3>
-<table>
+"""
+if ka_visited:
+    html += f"""<table>
 <thead>
 <tr>
 <th>客户名称</th><th>客户等级</th><th>行业</th><th>Q2产出(万)</th><th>Q2商机(万)</th><th>拜访次数</th><th>客户经理</th>
@@ -1594,16 +1814,22 @@ html += f"""</tbody>
 </thead>
 <tbody>
 """
-for c in ka_visited:
-    html += f"""<tr>
+    for c in ka_visited:
+        html += f"""<tr>
 <td><strong>{c['客户名称']}</strong></td><td>{c['客户等级']}</td><td>{c['客户行业']}</td><td class="amount">{fv(c.get('当前时间内-客户产出业绩',0))}</td><td class="amount">{fv(c.get('当前时间内-客户商机金额',0))}</td><td class="highlight">{c.get('当前时间内-客户拜访次数',0)}</td><td>{c['客户经理']}</td>
 </tr>
 """
-html += f"""</tbody>
+    html += f"""</tbody>
 </table>
-
+"""
+else:
+    html += f"""<p style="color:var(--muted);padding:20px 0;text-align:center;">{_TP}无KA客户拜访记录。</p>
+"""
+html += f"""
 <h3>3.2 {_TP}KA客户拜访明细</h3>
-<table>
+"""
+if ka_visits_detail:
+    html += f"""<table>
 <thead>
 <tr>
 <th>日期</th><th>客户名称</th><th>行业</th><th>工作计划</th><th>工作结果</th><th>销售</th>
@@ -1611,14 +1837,18 @@ html += f"""</tbody>
 </thead>
 <tbody>
 """
-for d in sorted(ka_visits_detail, key=lambda x:x.get("日报时间",""))[:20]:
-    html += f"""<tr>
+    for d in sorted(ka_visits_detail, key=lambda x:x.get("日报时间",""))[:20]:
+        html += f"""<tr>
 <td>{d.get('日报时间','')}</td><td>{d.get('拜访对象名称','')}</td><td>{d.get('拜访对象所属行业','')}</td><td>{d.get('工作计划','')[:30]}</td><td>{d.get('工作结果','')[:30]}</td><td>{d.get('创建人名称','')}</td>
 </tr>
 """
-html += f"""</tbody>
+    html += f"""</tbody>
 </table>
-</div>
+"""
+else:
+    html += f"""<p style="color:var(--muted);padding:20px 0;text-align:center;">{_TP}无KA客户拜访明细。</p>
+"""
+html += f"""</div>
 
 <div class="section" id="project">
 <h2>四、项目管理</h2>
@@ -1630,7 +1860,9 @@ html += f"""</tbody>
 <h3>4.1 Q2必签+可控+勾选 （Q2累计：{round(bq_q2,1)}万）</h3>
 
 <h3>4.2 {_TP}有明显进展的项目</h3>
-<table>
+"""
+if good_proj:
+    html += f"""<table>
 <thead>
 <tr>
 <th>项目简称</th><th>客户</th><th>行业</th><th>预签金额(万)</th><th>预签日期</th><th>销售员</th><th>风险状态</th>
@@ -1638,34 +1870,44 @@ html += f"""</tbody>
 </thead>
 <tbody>
 """
-for p in good_proj[:15]:
-    html += f"""<tr>
+    for p in good_proj[:15]:
+        html += f"""<tr>
 <td><strong>{p.get('项目简称','')}</strong></td><td>{p['客户名称']}</td><td>{p['大行业名称']}</td><td class="amount">{fv(p['预签金额'])}</td><td>{fmt_date_short(p.get('预签日期'))}</td><td>{p['销售员名称']}</td><td>{p.get('风险状态名称','')}</td>
 </tr>
 """
-html += f"""</tbody>
+    html += f"""</tbody>
 </table>
-
+"""
+else:
+    html += f"""<p style="color:var(--muted);padding:20px 0;text-align:center;">{_TP}无明显进展项目。</p>
+"""
+html += f"""
 <h3>4.3 {_TP}无明显进展的重点项目（≥10万）</h3>
-<table>
+"""
+if bad_proj:
+    html += f"""<table>
 <thead>
 <tr>
-<th>项目简称</th><th>客户</th><th>预签金额(万)</th><th>预签日期</th><th>销售员</th><th>风险状态</th><th style="min-width:200px;">综合项目风险</th><th style="min-width:200px;">下一步建议</th>
+<th>项目简称</th><th>客户</th><th>预签金额(万)</th><th>预签日期</th><th>销售员</th><th>风险状态</th><th>综合项目风险</th><th>下一步建议</th>
 </tr>
 </thead>
 <tbody>
 """
-for p in bad_proj[:15]:
-    html += f"""<tr>
+    for p in bad_proj[:15]:
+        html += f"""<tr>
 <td><strong>{p.get('项目简称','')}</strong></td><td>{p['客户名称']}</td><td class="highlight">{fv(p['预签金额'])}</td><td>{fmt_date_short(p.get('预签日期'))}</td><td>{p['销售员名称']}</td><td>{p.get('风险状态名称','')}</td><td style="color:#666;">{str(p.get('综合项目风险',''))[:80]}</td><td style="color:#1e3a8a;">{str(p.get('综合项目下一步建议',''))[:80]}</td>
 </tr>
 """
-html += f"""</tbody>
+    html += f"""</tbody>
 </table>
-
+"""
+else:
+    html += f"""<p style="color:var(--muted);padding:20px 0;text-align:center;">{_TP}无≥10万无进展项目。</p>
+"""
+html += f"""
 <h3>4.4 项目跟进健康度</h3>
 <div class="chart-container">
-<canvas id="chart7"></canvas>
+<img src="{chart7_b64}" style="width:100%;height:auto;" alt="项目健康度柱形图">
 </div>
 </div>
 
@@ -1680,18 +1922,7 @@ html += f"""</tbody>
 for p in persons_by_ship_rate:
     rate = pv(p['q2p'], p['tgt'])
     bq_rate = pv(p['bq'], p['tgt'])
-    if rate >= 30:
-        diag = "发货进度良好"
-    elif bq_rate >= 50:
-        diag = "保有充足但签约转化偏慢，需加速签约发货"
-    elif p['opp_q2'] >= p['tgt'] * 0.8:
-        diag = "商机充足但保有不足，需加强项目推进转化"
-    elif p['total'] >= 8:
-        diag = "工作量充足但商机不足，需调整工作方向提升有效性"
-    elif p['total'] >= 4:
-        diag = "工作量和商机均不足，需增加有效拜访量"
-    else:
-        diag = "工作量严重不足，需大幅提升拜访频次"
+    diag = _diagnose_person(p, IS_MONTHLY)
 
     _pr = pv(p['q2p'], p['tgt'])
     _prc = 'rate-good' if _pr>=30 else 'rate-warn' if _pr>=15 else 'rate-bad'
@@ -1717,25 +1948,6 @@ html += """</div>
 
 # ========== 月报专属HTML模块 ==========
 if IS_MONTHLY:
-    # 周度趋势数据
-    wk_labels_js = str([f"第{wi}周({ws_d.strftime('%m/%d')}~{we_d.strftime('%m/%d')})" for wi, ws_d, we_d in weeks_in_month])
-    wk_workload_js = []
-    wk_cust_js = []
-    wk_ch_js = []
-    wk_proj_js = []
-    for wi, ws_d, we_d in weeks_in_month:
-        w_dp = [d for d in dp_wk if (dt := safe_parse_date(d.get("创建时间",""))) and ws_d <= dt <= we_d] if dp_wk else []
-        wk_workload_js.append(len(w_dp))
-        wk_cust_js.append(sum(1 for d in w_dp if "客户" in str(d.get("对象类型名称",""))))
-        wk_ch_js.append(sum(1 for d in w_dp if "渠道" in str(d.get("对象类型名称",""))))
-        wk_proj_js.append(len([p for p in proj_q2 if (dt := safe_parse_date(p.get("创建时间",""))) and ws_d <= dt <= we_d]) if proj_q2 else 0)
-
-    # 人员排行数据
-    p_top5_perf = sorted(persons, key=lambda x: -x["q2p"])[:5]
-    rank_names = str([p['nm'] for p in p_top5_perf])
-    rank_shipped = str([p['q2p'] for p in p_top5_perf])
-    rank_bq = str([p['bq'] for p in p_top5_perf])
-
     # Q2达成预测数据
     team_tgt = sum(p["tgt"] for p in persons)
     team_q2p = sum(p["q2p"] for p in persons)
@@ -1773,7 +1985,7 @@ if IS_MONTHLY:
 <h3>6.1 周度趋势分析</h3>
 <p style="color:#667085;">将本月按周拆分，观察工作量、客户拜访、渠道拜访、新增项目的节奏变化。</p>
 <div class="chart-container">
-<canvas id="chartWeekTrend"></canvas>
+<img src="{chart_week_trend_b64}" style="width:100%;height:auto;" alt="周度趋势柱形图">
 </div>
 
 <h3>6.2 月度里程碑事件</h3>
@@ -1783,7 +1995,7 @@ if IS_MONTHLY:
 
 <h3>6.3 人员月度排行榜</h3>
 <div class="chart-container">
-<canvas id="chartPersonRank"></canvas>
+<img src="{chart_person_rank_b64}" style="width:100%;height:auto;" alt="人员排行柱形图">
 </div>
 
 <h3>6.4 Q2目标达成预测</h3>
@@ -1802,228 +2014,10 @@ if IS_MONTHLY:
 else:
     pass  # 周报不添加月度专题
 
-# 关闭 .container
+# end marker 必须在 .container 内部，weasyprint 才能通过 anchor 检测到正确高度
 html += """
+<div id="__end_marker" style="height:1px;font-size:0;line-height:0;"></div>
 </div>
-"""
-
-html += """
-<script>
-Chart.defaults.font.family = "Helvetica Neue, Helvetica, PingFang SC, Tahoma, Arial, sans-serif";
-Chart.defaults.font.size = 14;
-Chart.defaults.font.weight = "600";
-Chart.defaults.color = "#475467";
-Chart.defaults.borderColor = "#e4e9f0";
-const palette = ['#2563eb', '#0f9f8f', '#f59e0b', '#7c3aed', '#ef4444', '#14b8a6', '#64748b', '#84cc16'];
-
-const industryBarValuePlugin = {
-  id: 'industryBarValuePlugin',
-  afterDatasetsDraw(chart) {
-    const cid = chart.canvas && chart.canvas.id;
-    const ctx = chart.ctx;
-    const fam = (Chart.defaults.font && Chart.defaults.font.family) ? Chart.defaults.font.family : 'sans-serif';
-    const valueColors = ['#1e9fff', '#16b777'];
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    chart.data.datasets.forEach((ds, di) => {
-      const meta = chart.getDatasetMeta(di);
-      if (meta.hidden) return;
-      meta.data.forEach((el, j) => {
-        const v = ds.data[j];
-        if (v === null || v === undefined) return;
-        const { x, y, base } = el.getProps(['x', 'y', 'base'], true);
-        const topY = Math.min(y, base) - 4;
-        ctx.font = '600 14px ' + fam;
-        ctx.fillStyle = cid === 'chart1' ? (valueColors[di] || '#334155') : '#1e293b';
-        ctx.fillText(String(v), x, topY);
-      });
-    });
-    ctx.restore();
-  }
-};
-
-// 1.2 行业维度柱形图
-new Chart(document.getElementById('chart1'), {
-  type: 'bar',
-  data: {
-    labels: ['医疗', '高教', '商企', '制造业', '政府', '金融'],
-    datasets: [
-      {label: '目标', data: [""" + f"{TARGETS['opportunity_medical']}, {TARGETS['opportunity_education']}, 0, 0, 0, 0" + """], backgroundColor: '#1e9fff', borderRadius: 4},
-      {label: '完成', data: [""" + f"{iv(opp_q2,'医疗')}, {iv(opp_q2,'高教')}, {iv(opp_q2,'商企')}, {iv(opp_q2,'制造业')}, {iv(opp_q2,'政府')}, {iv(opp_q2,'金融')}" + """], backgroundColor: '#16b777', borderRadius: 4}
-    ]
-  },
-  options: {
-    responsive: true,
-    maintainAspectRatio: false,
-    layout: { padding: { top: 28 } },
-    plugins: { legend: { position: 'top' } },
-    scales: { x: { grid: { display: false } }, y: { beginAtZero: true } }
-  },
-  plugins: [industryBarValuePlugin]
-});
-
-/** Chart.js 4 与 piechart-outlabels 兼容：插件仍读 defaultFont*（见 piechart-outlabels.netlify.app） */
-(function () {
-  var d = Chart.defaults;
-  if (d && d.font) {
-    if (d.defaultFontSize === undefined) d.defaultFontSize = d.font.size;
-    if (d.defaultFontFamily === undefined) d.defaultFontFamily = d.font.family;
-    if (d.defaultFontStyle === undefined) d.defaultFontStyle = d.font.style;
-  }
-})();
-if (typeof ChartPieChartOutlabels !== 'undefined') {
-  Chart.register(ChartPieChartOutlabels);
-}
-
-/** 报告内饼图共用：外侧标签 + 引导线（npm @energiency/chartjs-plugin-piechart-outlabels） */
-const pieOutlabelsOpts = {
-  text: '%l %v（%p）',
-  percentPrecision: 1,
-  valuePrecision: 1,
-  color: '#1e293b',
-  backgroundColor: 'rgba(255,255,255,0)',
-  borderColor: 'rgba(0,0,0,0)',
-  borderWidth: 0,
-  borderRadius: 0,
-  lineWidth: 1,
-  lineColor: '#94a3b8',
-  stretch: 24,
-  horizontalStrechPad: 14,
-  font: { size: 12, minSize: 9, maxSize: 13, weight: '600', resizable: true }
-};
-
-/** 饼图图例：与原先一致，仅「名称 + 数量」（点击隐藏图例项仍有效） */
-function pieLegendGenerateLabels(chart) {
-  const data = chart.data;
-  const ds = data.datasets[0];
-  if (!data.labels || !ds) return [];
-  return data.labels.map((label, i) => {
-    const v = ds.data[i];
-    const valStr = (typeof v === 'number' && Math.abs(v - Math.round(v)) > 1e-6) ? String(Math.round(v * 10) / 10) : String(v);
-    const lineW = (typeof ds.borderWidth === 'number') ? ds.borderWidth : (Array.isArray(ds.borderWidth) ? (ds.borderWidth[i] || 0) : 0);
-    return {
-      text: String(label) + '  ' + valStr,
-      fillStyle: Array.isArray(ds.backgroundColor) ? ds.backgroundColor[i] : ds.backgroundColor,
-      strokeStyle: Array.isArray(ds.borderColor) ? ds.borderColor[i] : ds.borderColor,
-      lineWidth: lineW,
-      hidden: !chart.getDataVisibility(i),
-      index: i,
-      datasetIndex: 0
-    };
-  });
-}
-
-// 1.3 产品线饼图（数据已按数值从大到小排，图例同序）
-new Chart(document.getElementById('chart2'), {
-  type: 'pie',
-  data: {
-    labels: """ + str(pie2_l) + """,
-    datasets: [{data: """ + str(pie2_v) + """, backgroundColor: """ + str(pie2_bg) + """, borderColor: '#fff', borderWidth: 2}]
-  },
-  options: {responsive: true, maintainAspectRatio: false, layout: { padding: { top: 14, bottom: 14, left: 8, right: 26 } }, plugins: { legend: { position: 'right', maxWidth: 340, labels: { boxWidth: 14, boxHeight: 14, padding: 10, color: '#1e293b', font: { size: 13, weight: '600' }, borderWidth: 1, generateLabels: pieLegendGenerateLabels } }, outlabels: pieOutlabelsOpts }, elements: { arc: { borderWidth: 2 } }, cutout: '0%', radius: '75%' }
-});
-
-// 1.5 行业聚焦度饼图
-new Chart(document.getElementById('chart3'), {
-  type: 'pie',
-  data: {
-    labels: """ + str(pie3_l) + """,
-    datasets: [{data: """ + str(pie3_v) + """, backgroundColor: """ + str(pie3_bg) + """, borderColor: '#fff', borderWidth: 2}]
-  },
-  options: {responsive: true, maintainAspectRatio: false, layout: { padding: { top: 14, bottom: 14, left: 8, right: 26 } }, plugins: { legend: { position: 'right', maxWidth: 340, labels: { boxWidth: 14, boxHeight: 14, padding: 10, color: '#1e293b', font: { size: 13, weight: '600' }, borderWidth: 1, generateLabels: pieLegendGenerateLabels } }, outlabels: pieOutlabelsOpts }, elements: { arc: { borderWidth: 2 } }, cutout: '0%', radius: '75%' }
-});
-
-// 2.2 全部渠道工作量
-new Chart(document.getElementById('chart4'), {
-  type: 'pie',
-  data: {
-    labels: """ + str(pie4_l) + """,
-    datasets: [{data: """ + str(pie4_v) + """, backgroundColor: """ + str(pie4_bg) + """, borderColor: '#fff', borderWidth: 2}]
-  },
-  options: {responsive: true, maintainAspectRatio: false, layout: { padding: { top: 24, bottom: 52, left: 14, right: 14 } }, plugins: { title: { display: true, text: '全部渠道', position: 'top', align: 'end', color: '#1e3a8a', font: { size: 15, weight: '700' } }, legend: { position: 'bottom', labels: { boxWidth: 14, boxHeight: 14, padding: 12, color: '#1e293b', font: { size: 13, weight: '600' }, borderWidth: 1, generateLabels: pieLegendGenerateLabels } }, outlabels: pieOutlabelsOpts }, radius: '70%' }
-});
-
-// 2.2 沙盘渠道工作量
-new Chart(document.getElementById('chart5'), {
-  type: 'pie',
-  data: {
-    labels: """ + str(pie5_l) + """,
-    datasets: [{data: """ + str(pie5_v) + """, backgroundColor: """ + str(pie5_bg) + """, borderColor: '#fff', borderWidth: 2}]
-  },
-  options: {responsive: true, maintainAspectRatio: false, layout: { padding: { top: 24, bottom: 52, left: 14, right: 14 } }, plugins: { title: { display: true, text: '沙盘渠道', position: 'top', align: 'end', color: '#1e3a8a', font: { size: 15, weight: '700' } }, legend: { position: 'bottom', labels: { boxWidth: 14, boxHeight: 14, padding: 12, color: '#1e293b', font: { size: 13, weight: '600' }, borderWidth: 1, generateLabels: pieLegendGenerateLabels } }, outlabels: pieOutlabelsOpts }, radius: '70%' }
-});
-
-// 4.4 项目健康度
-new Chart(document.getElementById('chart7'), {
-  type: 'bar',
-  data: {
-    labels: ['超7天未跟进', '≥10万未拜访客户', '≥10万未做POC'],
-    datasets: [{label: '数量', data: [""" + f"{len(overdue)}, {len(big_no_visit)}, {len(big_no_poc)}" + """], backgroundColor: ['#ef4444', '#f59e0b', '#7c3aed'], borderRadius: 4}]
-  },
-  options: {
-    responsive: true,
-    maintainAspectRatio: false,
-    layout: { padding: { top: 24 } },
-    plugins: { legend: { display: false } },
-    scales: { x: { grid: { display: false } }, y: { beginAtZero: true } }
-  },
-  plugins: [industryBarValuePlugin]
-});
-"""
-
-# 月报专属Chart.js图表
-if IS_MONTHLY:
-    html += f"""
-// === 月报专属图表 ===
-// 6.1 周度趋势柱形图
-if (document.getElementById('chartWeekTrend')) {{
-  new Chart(document.getElementById('chartWeekTrend'), {{
-    type: 'bar',
-    data: {{
-      labels: {wk_labels_js},
-      datasets: [
-        {{label: '工作量', data: {wk_workload_js}, backgroundColor: '#2563eb', borderRadius: 4}},
-        {{label: '客户拜访', data: {wk_cust_js}, backgroundColor: '#16b777', borderRadius: 4}},
-        {{label: '渠道拜访', data: {wk_ch_js}, backgroundColor: '#f59e0b', borderRadius: 4}},
-        {{label: '新增项目', data: {wk_proj_js}, backgroundColor: '#7c3aed', borderRadius: 4}}
-      ]
-    }},
-    options: {{
-      responsive: true,
-      maintainAspectRatio: false,
-      layout: {{ padding: {{ top: 28 }} }},
-      plugins: {{ legend: {{ position: 'top' }} }},
-      scales: {{ x: {{ grid: {{ display: false }} }}, y: {{ beginAtZero: true }} }}
-    }},
-    plugins: [industryBarValuePlugin]
-  }});
-}}
-
-// 6.3 人员排行柱形图
-if (document.getElementById('chartPersonRank')) {{
-  new Chart(document.getElementById('chartPersonRank'), {{
-    type: 'bar',
-    data: {{
-      labels: {rank_names},
-      datasets: [
-        {{label: '已发货(万)', data: {rank_shipped}, backgroundColor: '#2563eb', borderRadius: 4}},
-        {{label: '必签可控(万)', data: {rank_bq}, backgroundColor: '#16b777', borderRadius: 4}}
-      ]
-    }},
-    options: {{
-      responsive: true,
-      maintainAspectRatio: false,
-      layout: {{ padding: {{ top: 28 }} }},
-      plugins: {{ legend: {{ position: 'top' }} }},
-      scales: {{ x: {{ grid: {{ display: false }} }}, y: {{ beginAtZero: true }} }}
-    }},
-    plugins: [industryBarValuePlugin]
-  }});
-}}
-"""
-
-html += """</script>
 </body>
 </html>
 """
@@ -2036,22 +2030,112 @@ print(f"✅ HTML报告已生成：{html_path}")
 # ========== 生成PDF报告 ==========
 print("=== 生成PDF报告 ===")
 try:
-    from playwright.sync_api import sync_playwright
+    import traceback as _tb
+    from weasyprint import HTML, CSS
     pdf_path = os.path.join(OUT_DIR, "report.pdf")
     try:
         with open(pdf_path, 'ab') as _test: pass
     except PermissionError:
         pdf_path = os.path.join(OUT_DIR, "report_备用.pdf")
         print(f"  原PDF被占用，使用备用路径：{pdf_path}")
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 2360, "height": 2160}, device_scale_factor=3)
-        page.goto(f"file:///{html_path.replace(os.sep, '/')}")
-        page.wait_for_timeout(3000)
-        h = page.evaluate("document.body.scrollHeight")
-        page.add_style_tag(content=f"@page {{ size: 1180px {h}px; margin: 0; }}")
-        page.pdf(path=pdf_path, width="1180px", height=f"{h}px", print_background=True, prefer_css_page_size=True)
-        browser.close()
-    print(f"✅ PDF报告已生成：{pdf_path} (1180px × {h}px)")
+
+    # 单页长 PDF 生成策略：
+    # 1. HTML 末尾已注入 <div id="__end_marker">，作为内容底部标记
+    # 2. 先用大高度渲染，获取标记位置确定实际内容高度
+    # 3. 用精确高度重新渲染，消除底部空白
+    # 宽度 = container max-width(1180) + 左右 padding(24*2) = 1228
+    PAGE_WIDTH = 1228
+    PROBE_HEIGHT = 50000
+    PADDING_BOTTOM = 60
+
+    # Step 1: 探测渲染
+    probe_css = CSS(string=f'@page {{ size: {PAGE_WIDTH}px {PROBE_HEIGHT}px; margin: 0; }}')
+    html_doc = HTML(filename=html_path)
+    doc = html_doc.render(stylesheets=[probe_css])
+
+    content_bottom = 0
+
+    # 方法1: 通过 page.anchors 获取 __end_marker 位置（公开 API）
+    for page in doc.pages:
+        anchors = getattr(page, 'anchors', {}) or {}
+        marker = anchors.get('__end_marker')
+        if marker:
+            print(f"  [debug] __end_marker anchor = {marker}")
+            # anchors 格式可能是 (x1, y1, x2, y2) 或 (x, y) 或其他
+            if isinstance(marker, (list, tuple)):
+                if len(marker) == 4:
+                    content_bottom = max(content_bottom, marker[3])  # y2
+                elif len(marker) == 2:
+                    content_bottom = max(content_bottom, marker[1])  # y
+                else:
+                    content_bottom = max(content_bottom, marker[-1])  # 取最后一个值
+            elif isinstance(marker, (int, float)):
+                content_bottom = max(content_bottom, marker)
+
+    # 方法2: 兜底 — 遍历 box tree 获取最大 y+h
+    if content_bottom < 500:
+        print(f"  [debug] anchors 方式未获取到有效高度，尝试 box tree 遍历")
+        for page in doc.pages:
+            page_box = getattr(page, '_page_box', None)
+            if not page_box:
+                continue
+            stack = [page_box]
+            while stack:
+                box = stack.pop()
+                y = getattr(box, 'position_y', 0) or 0
+                h = getattr(box, 'height', 0) or 0
+                bottom = y + h
+                if bottom > content_bottom and bottom < PROBE_HEIGHT:
+                    content_bottom = bottom
+                children = getattr(box, 'children', None)
+                if children:
+                    try:
+                        stack.extend(children)
+                    except TypeError:
+                        pass
+
+    # 方法3: 最终兜底 — 根据 HTML 文件大小动态估算高度
+    if content_bottom < 500:
+        html_size_kb = os.path.getsize(html_path) / 1024
+        # 经验公式：每 KB HTML 约对应 15px 渲染高度，基础高度 5000px
+        estimated = max(15000, int(5000 + html_size_kb * 15))
+        print(f"  ⚠️ 内容高度检测失败，根据HTML大小({html_size_kb:.0f}KB)估算为 {estimated}px")
+        content_bottom = estimated
+
+    final_height = int(content_bottom + PADDING_BOTTOM)
+    print(f"  内容高度: {content_bottom:.0f}px → PDF高度: {final_height}px")
+
+    # Step 2: 用精确高度重新渲染 — 用 render() + write_pdf() 避免额外渲染
+    final_css = CSS(string=f'@page {{ size: {PAGE_WIDTH}px {final_height}px; margin: 0; }}')
+    final_doc = html_doc.render(stylesheets=[final_css])
+    final_doc.write_pdf(pdf_path)
+
+    pdf_size_kb = os.path.getsize(pdf_path) / 1024
+    print(f"✅ PDF报告已生成：{pdf_path} ({PAGE_WIDTH}px × {final_height}px, {pdf_size_kb:.1f} KB)")
+
+    # Step 3: 上传 PDF 到 OSS
+    try:
+        from oss_upload import upload_one
+        print(f"=== 上传PDF到OSS ===")
+        result = upload_one(pdf_path, folder_root="sales-report")
+        pdf_url = result["url"]
+        print(f"✅ PDF已上传：{pdf_url}")
+    except Exception as ue:
+        pdf_url = ""
+        print(f"⚠️ PDF上传失败：{ue}")
+        _tb.print_exc()
+
+except ImportError as e:
+    import traceback as _tb
+    _tb.print_exc()
+    print(f"⚠️ 未安装 weasyprint，跳过 PDF 生成。HTML 报告已完整生成，可在浏览器中打开查看。", flush=True)
 except Exception as e:
-    print(f"⚠️ PDF生成失败：{e}")
+    import traceback as _tb
+    _tb.print_exc()
+    try:
+        err_log = os.path.join(OUT_DIR, "pdf_error.log")
+        with open(err_log, "w", encoding="utf-8") as _ef:
+            _tb.print_exc(file=_ef)
+        print(f"⚠️ PDF生成失败：{e}（详见 {err_log}）", flush=True)
+    except Exception:
+        print(f"⚠️ PDF生成失败：{e}", flush=True)

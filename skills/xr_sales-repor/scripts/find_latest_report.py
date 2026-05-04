@@ -76,11 +76,13 @@ def find_reports(output_dir, region=None, report_type=None):
         if report_type and r_type != report_type:
             continue
 
-        # 检查关键文件
-        has_pdf = os.path.exists(os.path.join(full_path, "report.pdf"))
+        # 检查关键文件（兼容 report_备用.xlsx / report_备用.pdf）
+        has_pdf = (os.path.exists(os.path.join(full_path, "report.pdf"))
+                   or os.path.exists(os.path.join(full_path, "report_备用.pdf")))
         has_md = os.path.exists(os.path.join(full_path, "report.md"))
         has_html = os.path.exists(os.path.join(full_path, "report.html"))
-        has_xlsx = os.path.exists(os.path.join(full_path, "report.xlsx"))
+        has_xlsx = (os.path.exists(os.path.join(full_path, "report.xlsx"))
+                    or os.path.exists(os.path.join(full_path, "report_备用.xlsx")))
         summary_dir = os.path.join(full_path, "data", "summary")
         has_summary = os.path.isdir(summary_dir)
 

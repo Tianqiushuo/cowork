@@ -64,13 +64,21 @@ except ImportError:
     missing.append("openpyxl")
     print("❌ 缺少 openpyxl")
 
-# 检查 playwright
+# 检查 matplotlib
 try:
-    from playwright.sync_api import sync_playwright
-    print("✅ playwright 已安装")
+    import matplotlib
+    print("✅ matplotlib 已安装")
 except ImportError:
-    missing.append("playwright")
-    print("❌ 缺少 playwright")
+    missing.append("matplotlib")
+    print("❌ 缺少 matplotlib")
+
+# 检查 weasyprint
+try:
+    from weasyprint import HTML
+    print("✅ weasyprint 已安装")
+except ImportError:
+    missing.append("weasyprint")
+    print("❌ 缺少 weasyprint")
 
 if missing:
     print(f"\n需要安装: {', '.join(missing)}")
@@ -86,14 +94,10 @@ EOF
 ```bash
 # 1. 安装 Python 包
 echo "正在安装必需的 Python 包..."
-pip install openpyxl playwright
+pip install openpyxl matplotlib weasyprint
 
-# 2. 安装 Playwright 浏览器（Chromium，用于 PDF 生成）
-echo "正在安装 Chromium 浏览器（用于 PDF 渲染）..."
-playwright install chromium
-
-# 3. 验证安装
-python3 -c "import openpyxl; from playwright.sync_api import sync_playwright; print('✅ 依赖安装成功')"
+# 2. 验证安装
+python3 -c "import openpyxl; import matplotlib; from weasyprint import HTML; print('✅ 依赖安装成功')"
 ```
 
 **安装完成后，Agent 应向用户输出：**
@@ -101,8 +105,8 @@ python3 -c "import openpyxl; from playwright.sync_api import sync_playwright; pr
 ```
 📦 首次使用检测到缺失依赖，已自动安装以下包：
 - openpyxl（Excel 读写）
-- playwright（PDF 生成）
-- Chromium 浏览器
+- matplotlib（图表生成）
+- weasyprint（PDF 生成）
 
 ✅ 环境配置完成，可以开始生成报告。
 ```
@@ -154,12 +158,13 @@ ls output/
 | 问题 | 原因 | 解决 |
 |------|------|------|
 | `No such file or directory` | 路径拼错，没先 `ls` 确认 | **先 `ls` 再操作**，别猜目录结构 |
-| `ModuleNotFoundError: openpyxl` | 首次执行未装依赖 | `pip install openpyxl playwright && playwright install chromium` |
+| `ModuleNotFoundError: openpyxl` | 首次执行未装依赖 | `pip install openpyxl matplotlib weasyprint` |
 | `fetch_config.py` 返回 404 | API 端点名写错 | 正确端点是 `getReportInfo`（不是 `getReportConfig`） |
 | 配置文件找不到 | 配置在 `configs/` 子目录，不在根目录 | `gen_report.py configs/config_xxx.json`（带 `configs/` 前缀） |
-| PDF 生成失败 | Chromium 未安装 | `playwright install chromium` |
+| PDF 生成失败 | weasyprint 未安装或缺系统依赖 | `pip install weasyprint` + 容器里装 `libpango` 等 |
 | 脚本无输出或报错 | 没 `cd` 到 BASE_DIR | 所有命令都在技能根目录下执行 |
 | `gen_report.py` 不带参数报错 | 必须传配置文件路径 | `python scripts/gen_report.py configs/<文件名>.json` |
+| 图表中文显示方块 | 容器缺中文字体 | 安装字体包：`apt install fonts-wqy-microhei` 或 `fonts-noto-cjk` |
 
 ---
 
@@ -313,8 +318,8 @@ cd {BASE_DIR} && python scripts/gen_report.py configs/config_{配置文件名}.j
 4. 计算50+个KPI指标
 5. 生成汇总JSON（data/summary/ 6个文件）
 6. 生成Markdown报告
-7. 生成HTML报告（含Chart.js图表）
-8. 生成PDF报告（Playwright渲染）
+7. 生成HTML报告（含matplotlib图表，base64内嵌）
+8. 生成PDF报告（weasyprint渲染）
 
 超时设置建议 300 秒，脚本需要调用多个API并渲染PDF。
 
@@ -472,13 +477,15 @@ python scripts/find_latest_report.py
 ```
 Python 3.8+
 openpyxl          # Excel读写
-playwright        # PDF渲染（需要 playwright install chromium）
+matplotlib        # 图表生成（静态 PNG，base64 内嵌 HTML）
+weasyprint        # PDF渲染（纯 Python，无需浏览器）
 ```
 
 首次部署到服务器时：
 ```bash
-pip install openpyxl playwright
-playwright install chromium
+pip install openpyxl matplotlib weasyprint
+# 如果容器中缺中文字体：
+# apt install -y fonts-wqy-microhei  # 或 fonts-noto-cjk
 ```
 
 ---
