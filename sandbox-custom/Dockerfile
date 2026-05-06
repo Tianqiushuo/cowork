@@ -3,13 +3,19 @@ FROM agentscope-registry.ap-southeast-1.cr.aliyuncs.com/agentscope/runtime-sandb
 # 避免 apt 交互式提示
 ENV DEBIAN_FRONTEND=noninteractive
 
-# 安装中文字体
+# 安装中文字体 + weasyprint 系统依赖
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       fonts-wqy-zenhei \
       fonts-noto-cjk \
       wget \
       cabextract \
+      libpango-1.0-0 \
+      libpangocairo-1.0-0 \
+      libcairo2 \
+      libgdk-pixbuf-2.0-0 \
+      libffi-dev \
+      libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* \
     && fc-cache -fv
 
@@ -25,7 +31,7 @@ RUN mkdir -p /usr/share/fonts/truetype/msttcorefonts && \
 RUN npm install -g react react-dom sharp react-icons
 
 # 安装 Python 包
-RUN pip install matplotlib python-docx --break-system-packages
+RUN pip install matplotlib python-docx openpyxl weasyprint requests --break-system-packages
 
 # 保留原镜像的 ENTRYPOINT 和 CMD（启动 nginx + supervisord）
 ENTRYPOINT ["/bin/bash"]
